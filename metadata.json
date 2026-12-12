@@ -1,0 +1,6 @@
+{
+  "name": "Zenni Optical — Eyewear & Prescription Glasses",
+  "description": "Shop prescription eyeglasses, sunglasses, and blue light frames starting at $6.95 with 3D Virtual Try-On.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
