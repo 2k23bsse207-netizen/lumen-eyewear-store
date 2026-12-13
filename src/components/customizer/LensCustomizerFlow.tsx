@@ -1,3 +1,5 @@
+'use client';
+
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import {
@@ -12,7 +14,7 @@ import {
   LENS_INDEX_OPTIONS,
   LENS_TYPE_OPTIONS,
   USAGE_OPTIONS,
-} from '../../lib/lensConfig';
+} from '@/lib/lensConfig';
 import {
   CoatingId,
   EngravingConfig,
@@ -23,12 +25,12 @@ import {
   LensTypeId,
   LensUsageId,
   PrescriptionData,
-} from '../../types/eyewear';
-import { CustomizerSidebarSummary } from './CustomizerSidebarSummary';
-import { StepUsageSelector } from './StepUsageSelector';
-import { StepPrescriptionForm } from './StepPrescriptionForm';
-import { StepLensEnhancements } from './StepLensEnhancements';
-import { StepAddOnsAndReview } from './StepAddOnsAndReview';
+} from '@/types/eyewear';
+import { CustomizerSidebarSummary } from '@/components/customizer/CustomizerSidebarSummary';
+import { StepUsageSelector } from '@/components/customizer/StepUsageSelector';
+import { StepPrescriptionForm } from '@/components/customizer/StepPrescriptionForm';
+import { StepLensEnhancements } from '@/components/customizer/StepLensEnhancements';
+import { StepAddOnsAndReview } from '@/components/customizer/StepAddOnsAndReview';
 
 export type CustomizerStepIndex = 0 | 1 | 2 | 3;
 
@@ -66,13 +68,9 @@ export function LensCustomizerFlow({
   const [maxUnlockedStep, setMaxUnlockedStep] = useState<CustomizerStepIndex>(0);
   const [quantity, setQuantity] = useState(initialQuantity);
 
-  // Step 1 state
   const [usageId, setUsageId] = useState<LensUsageId>(initialUsageId);
-
-  // Step 2 state
   const [prescription, setPrescription] = useState<PrescriptionData>(DEFAULT_PRESCRIPTION);
 
-  // Step 3 state
   const defaultLensType: LensTypeId =
     product.lensType === 'sun-green' || product.lensType === 'sport-iridium'
       ? 'sunglasses'
@@ -90,7 +88,6 @@ export function LensCustomizerFlow({
   );
   const [coatingId, setCoatingId] = useState<CoatingId>('standard-uv');
 
-  // Step 4 state
   const [engraving, setEngraving] = useState<EngravingConfig>({
     insideEnabled: false,
     insideText: '',
@@ -101,7 +98,6 @@ export function LensCustomizerFlow({
   });
   const [extraAddOns, setExtraAddOns] = useState<Array<'clip-on-sun' | 'premium-care-kit'>>([]);
 
-  // Enforce compatibility automatically when Usage or Lens Type changes
   useEffect(() => {
     const validIndexes = getCompatibleIndexes(lensTypeId, usageId);
     if (!validIndexes.some((i) => i.id === indexId)) {
@@ -113,7 +109,6 @@ export function LensCustomizerFlow({
       setCoatingId(validCoatings[0].id);
     }
 
-    // Set sensible default tint shade when switching lensTypeId
     const typeObj = LENS_TYPE_OPTIONS.find((t) => t.id === lensTypeId);
     if (typeObj?.tintChoices && !typeObj.tintChoices.some((s) => s.label === tintColor)) {
       setTintColor(typeObj.tintChoices[0].label);
@@ -126,7 +121,6 @@ export function LensCustomizerFlow({
     }
   }, [lensTypeId, usageId, indexId, coatingId, tintColor, isPolarized, extraAddOns]);
 
-  // Suggest optician high-index smoothly when moving from Prescription -> Lens
   const handlePrescriptionContinue = () => {
     const recommended = getRecommendedHighIndex(prescription);
     const validIndexes = getCompatibleIndexes(lensTypeId, usageId);
@@ -313,7 +307,6 @@ export function LensCustomizerFlow({
   return (
     <section className="max-w-[1400px] mx-auto px-4 lg:px-8 py-6 sm:py-10">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 xl:gap-12 items-start">
-        {/* Left Sticky Preview & Dynamic Breakdown */}
         <div className="lg:col-span-5">
           <CustomizerSidebarSummary
             product={product}
@@ -333,9 +326,7 @@ export function LensCustomizerFlow({
           />
         </div>
 
-        {/* Right 4-Step Optical Customizer */}
         <div className="lg:col-span-7 space-y-6">
-          {/* Top 4-Step Progress Bar matching screenshots */}
           <nav
             aria-label="Lens customization steps"
             className="grid grid-cols-4 gap-2 border-b border-gray-200 pb-1"
@@ -363,7 +354,6 @@ export function LensCustomizerFlow({
             })}
           </nav>
 
-          {/* Back to Previous Step Button */}
           {currentStep > 0 && (
             <div>
               <button
@@ -377,7 +367,6 @@ export function LensCustomizerFlow({
             </div>
           )}
 
-          {/* Active Step Content */}
           {currentStep === 0 && (
             <StepUsageSelector
               selectedUsageId={usageId}

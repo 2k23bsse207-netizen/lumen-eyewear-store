@@ -1,13 +1,15 @@
+'use client';
+
 import { useEffect, useState } from 'react';
 import { Plus, Trash2, X } from 'lucide-react';
-import {
+import type {
   EyewearProduct,
   FrameShape,
   FrameSwatch,
   LensTintType,
-} from '../../types/eyewear';
-import { EyewearFrameSVG } from '../ui/EyewearFrameSVG';
-import { sanitizeImageUrl } from '../../lib/urlSafety';
+} from '@/types/eyewear';
+import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { sanitizeImageUrl } from '@/lib/urlSafety';
 
 interface ProductEditorModalProps {
   open: boolean;
@@ -161,6 +163,15 @@ export function ProductEditorModal({
     }
     setErrors({});
   }, [open, editingProduct]);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -321,7 +332,7 @@ export function ProductEditorModal({
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-6">
+        <form onSubmit={handleSubmit} noValidate className="flex-1 overflow-y-auto p-6 space-y-6">
           {/* Live Frame Preview Strip */}
           <div className="rounded-xl border border-slate-200 bg-[#F8FAFB] p-4 flex items-center gap-5">
             <div className="w-28 h-16 rounded-lg bg-white border border-slate-200 p-2 flex items-center justify-center shrink-0 overflow-hidden">
@@ -532,7 +543,7 @@ export function ProductEditorModal({
                 Custom Image URL <span className="text-slate-400 font-normal">(optional)</span>
               </label>
               <input
-                type="url"
+                type="text"
                 value={imageUrl}
                 onChange={(e) => setImageUrl(e.target.value)}
                 placeholder="Uses built-in eyewear studio graphic if blank"

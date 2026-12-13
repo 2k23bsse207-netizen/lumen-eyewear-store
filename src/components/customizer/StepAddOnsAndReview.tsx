@@ -1,15 +1,17 @@
+'use client';
+
 import { Check, Pencil, ShoppingBag, Sparkles } from 'lucide-react';
 import {
   ENGRAVING_COLORS,
   ENGRAVING_FONTS,
   EXTRA_ADD_ONS,
-} from '../../lib/lensConfig';
+} from '@/lib/lensConfig';
 import {
   EngravingConfig,
   EyewearProduct,
   FrameSwatch,
   LensTypeId,
-} from '../../types/eyewear';
+} from '@/types/eyewear';
 
 interface StepAddOnsAndReviewProps {
   product: EyewearProduct;
@@ -63,7 +65,6 @@ export function StepAddOnsAndReview({
         </p>
       </div>
 
-      {/* Engraving Card matching screenshot 336ef12d */}
       <div className="rounded-2xl border border-gray-200 bg-white p-5 space-y-4 shadow-xs">
         <div className="flex items-start gap-3">
           <div className="w-9 h-9 rounded-full bg-[#E3F2F6] text-[#054A50] flex items-center justify-center shrink-0">
@@ -79,7 +80,6 @@ export function StepAddOnsAndReview({
           </div>
         </div>
 
-        {/* Inside Arm Text */}
         <div className="rounded-xl border border-gray-200 p-4 space-y-3">
           <label className="flex items-start justify-between gap-3 cursor-pointer">
             <div className="flex items-start gap-2.5">
@@ -119,7 +119,6 @@ export function StepAddOnsAndReview({
           )}
         </div>
 
-        {/* Outside Arm Text */}
         <div className="rounded-xl border border-gray-200 p-4 space-y-3">
           <div className="flex items-start justify-between gap-3">
             <label className="flex items-start gap-2.5 cursor-pointer">
@@ -228,7 +227,6 @@ export function StepAddOnsAndReview({
         </div>
       </div>
 
-      {/* Compatible Extra Accessories */}
       <div className="space-y-2.5">
         <p className="text-xs font-bold uppercase tracking-wider text-gray-700">
           Compatible Accessories
@@ -264,15 +262,12 @@ export function StepAddOnsAndReview({
         })}
       </div>
 
-      {/* Live Final Order Summary Box */}
       <div className="rounded-2xl border border-[#CBE6EE] bg-[#F7FAFB] p-5 space-y-4">
         <div className="flex items-center justify-between border-b border-gray-200 pb-3">
           <h3 className="font-display font-extrabold text-base text-gray-950 uppercase tracking-tight">
             Your Custom Eyewear Summary
           </h3>
-          <span className="text-xs font-bold text-[#054A50]">
-            Qty: {quantity}
-          </span>
+          <span className="text-xs font-bold text-[#054A50]">Qty: {quantity}</span>
         </div>
 
         <div className="space-y-2.5 text-xs">
@@ -302,7 +297,6 @@ export function StepAddOnsAndReview({
           ))}
         </div>
 
-        {/* Itemized Price Breakdown */}
         <div className="pt-3 border-t border-gray-200 space-y-1.5 text-xs">
           {breakdown.map((b) => (
             <div key={b.label} className="flex items-center justify-between text-gray-700">
@@ -313,7 +307,9 @@ export function StepAddOnsAndReview({
             </div>
           ))}
           <div className="pt-2 border-t border-gray-200 flex items-center justify-between text-sm font-extrabold text-gray-950">
-            <span>Final Total ({quantity} {quantity === 1 ? 'pair' : 'pairs'})</span>
+            <span>
+              Final Total ({quantity} {quantity === 1 ? 'pair' : 'pairs'})
+            </span>
             <span className="text-lg tabular-nums">${totalPrice.toFixed(2)}</span>
           </div>
         </div>
@@ -323,7 +319,6 @@ export function StepAddOnsAndReview({
         By adding to bag, you confirm your lens selections and prescription preferences are accurate.
       </p>
 
-      {/* Prominent Final Add to Bag CTA matching reference */}
       <button
         type="button"
         onClick={onAddToBag}

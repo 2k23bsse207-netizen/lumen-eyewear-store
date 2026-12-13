@@ -1,13 +1,12 @@
 /**
- * Validates user- or storage-supplied image URLs so unsafe schemes
- * (e.g., `javascript:`, `vbscript:`, or `data:text/html`) cannot reach `<img src>`.
+ * Validates user- or storage-supplied image URLs so unsafe protocols
+ * (e.g., `javascript:`, `vbscript:`, or `data:text/html`) cannot be rendered.
  */
 export function sanitizeImageUrl(raw?: string | null): string | undefined {
   if (!raw) return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;
 
-  // Allow safe root-relative asset paths (disallow protocol-relative `//`)
   if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
     return trimmed;
   }

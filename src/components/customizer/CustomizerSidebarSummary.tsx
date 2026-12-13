@@ -1,3 +1,5 @@
+'use client';
+
 import { useState } from 'react';
 import {
   ArrowLeft,
@@ -12,8 +14,8 @@ import {
   FrameSwatch,
   LensTintType,
   LensTypeId,
-} from '../../types/eyewear';
-import { EyewearFrameSVG } from '../ui/EyewearFrameSVG';
+} from '@/types/eyewear';
+import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 interface CustomizerSidebarSummaryProps {
   product: EyewearProduct;
@@ -49,7 +51,6 @@ export function CustomizerSidebarSummary({
 
   return (
     <div className="lg:sticky lg:top-28 space-y-5">
-      {/* Back to Frame Overview */}
       <button
         type="button"
         onClick={onBackToFrame}
@@ -59,7 +60,6 @@ export function CustomizerSidebarSummary({
         <span>Back to Frame</span>
       </button>
 
-      {/* Studio Preview Stage */}
       <div className="rounded-2xl bg-gradient-to-b from-[#EDF6F9] to-[#F7FAFB] border border-gray-200/80 p-6 sm:p-8 flex flex-col items-center justify-center relative">
         <div className="w-full max-w-[360px] py-4">
           <EyewearFrameSVG
@@ -70,7 +70,6 @@ export function CustomizerSidebarSummary({
           />
         </div>
 
-        {/* Lens Coat Badge */}
         <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
           {isPolarized && (
             <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded bg-[#054A50] text-white">
@@ -84,8 +83,11 @@ export function CustomizerSidebarSummary({
           )}
         </div>
 
-        {/* Quick Color Switcher right inside Customizer */}
-        <div className="mt-4 flex items-center gap-2" role="radiogroup" aria-label="Switch frame color">
+        <div
+          className="mt-4 flex items-center gap-2"
+          role="radiogroup"
+          aria-label="Switch frame color"
+        >
           {product.swatches.map((sw) => {
             const active = sw.id === selectedSwatch.id;
             return (
@@ -113,14 +115,12 @@ export function CustomizerSidebarSummary({
         </div>
       </div>
 
-      {/* Special ID Guard Iridescent Sheen Notice matching reference */}
       {lensTypeId === 'id-guard' && (
         <div className="rounded-xl border border-gray-300 bg-[#F4F6F7] px-4 py-3 text-xs text-gray-700 leading-relaxed">
           This advanced coating adds an iridescent pink sheen to your lenses at all times. The pink reflection is a visible sign of the anti-infrared protection at work on the lens.
         </div>
       )}
 
-      {/* Frame Title & Live Breakdown */}
       <div className="rounded-2xl border border-gray-200 bg-white p-5 space-y-4 shadow-xs">
         <div className="text-center border-b border-gray-100 pb-4">
           <h2 className="font-display font-extrabold text-lg text-gray-950">
@@ -131,7 +131,6 @@ export function CustomizerSidebarSummary({
           </p>
         </div>
 
-        {/* Collapsible Line-Item Breakdown */}
         <div>
           <button
             type="button"
@@ -160,7 +159,6 @@ export function CustomizerSidebarSummary({
           )}
         </div>
 
-        {/* Quantity + Dynamic Total Price */}
         <div className="pt-3 border-t border-gray-200 flex items-center justify-between gap-3">
           <div className="space-y-0.5">
             <span className="block text-xs text-gray-500 font-medium">Price (USD)</span>
@@ -199,7 +197,6 @@ export function CustomizerSidebarSummary({
           </div>
         </div>
 
-        {/* Subject to change notice matching reference */}
         {showSubjectToChangeNotice && (
           <div className="rounded-xl border border-sky-200 bg-sky-50/90 p-3.5 flex items-start gap-2.5 text-xs text-slate-800">
             <CheckCircle2 className="w-4 h-4 text-sky-600 shrink-0 mt-0.5" />

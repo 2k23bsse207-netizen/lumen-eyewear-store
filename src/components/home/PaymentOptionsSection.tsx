@@ -1,3 +1,5 @@
+'use client';
+
 interface PaymentOptionsSectionProps {
   onSelectPaymentInfo: (provider: string, description: string) => void;
 }

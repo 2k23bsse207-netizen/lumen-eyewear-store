@@ -1,12 +1,15 @@
+'use client';
+
 import { useState } from 'react';
-import { PromoCardItem } from '../../types/eyewear';
+import Image from 'next/image';
+import Link from 'next/link';
+import { PromoCardItem } from '@/types/eyewear';
 
 interface PromoCarouselSectionProps {
   cards: PromoCardItem[];
-  onSelectPromo: (filterTag: string) => void;
 }
 
-export function PromoCarouselSection({ cards, onSelectPromo }: PromoCarouselSectionProps) {
+export function PromoCarouselSection({ cards }: PromoCarouselSectionProps) {
   const [activeDot, setActiveDot] = useState(0);
 
   return (
@@ -20,15 +23,24 @@ export function PromoCarouselSection({ cards, onSelectPromo }: PromoCarouselSect
               index === activeDot ? 'ring-2 ring-offset-2 ring-[#054A50]/30' : ''
             }`}
           >
-            {/* Photographic Background if supplied */}
             {card.imageUrl && (
               <>
-                <img
-                  src={card.imageUrl}
-                  alt={card.title}
-                  referrerPolicy="no-referrer"
-                  className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
-                />
+                {card.imageUrl.startsWith('/') ? (
+                  <Image
+                    src={card.imageUrl}
+                    alt={card.title}
+                    fill
+                    sizes="(max-width: 768px) 100vw, 33vw"
+                    className="object-cover object-center transition-transform duration-500 group-hover:scale-105"
+                  />
+                ) : (
+                  <img
+                    src={card.imageUrl}
+                    alt={card.title}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
+                  />
+                )}
                 <div
                   className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/40 to-transparent"
                   aria-hidden="true"
@@ -36,7 +48,6 @@ export function PromoCarouselSection({ cards, onSelectPromo }: PromoCarouselSect
               </>
             )}
 
-            {/* Custom Graphic Art Backdrops for non-photo cards */}
             {!card.imageUrl && card.graphicTheme === 'holiday-sparkle' && (
               <svg
                 className="absolute inset-0 w-full h-full pointer-events-none"
@@ -95,7 +106,6 @@ export function PromoCarouselSection({ cards, onSelectPromo }: PromoCarouselSect
               </svg>
             )}
 
-            {/* Card Copy Overlay */}
             <div className="relative z-10 max-w-[230px]">
               <h3 className="font-display font-extrabold text-xl sm:text-2xl leading-[1.08] tracking-tight uppercase text-balance">
                 {card.title}
@@ -106,19 +116,17 @@ export function PromoCarouselSection({ cards, onSelectPromo }: PromoCarouselSect
             </div>
 
             <div className="relative z-10 mt-5">
-              <button
-                type="button"
-                onClick={() => onSelectPromo(card.collectionSlug)}
+              <Link
+                href={`/collections/${card.collectionSlug}`}
                 className="inline-flex items-center justify-center px-4 py-1.5 rounded-full bg-white text-gray-950 text-xs font-bold hover:bg-gray-100 transition-colors cursor-pointer whitespace-nowrap"
               >
                 {card.ctaLabel}
-              </button>
+              </Link>
             </div>
           </div>
         ))}
       </div>
 
-      {/* Pagination Dots */}
       <div className="flex items-center justify-center gap-2 mt-4" role="tablist" aria-label="Collection slides">
         {cards.map((c, idx) => (
           <button

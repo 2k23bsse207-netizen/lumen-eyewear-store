@@ -3,7 +3,7 @@ import {
   CheckoutDraft,
   LensTintType,
   ShippingMethodId,
-} from '../types/eyewear';
+} from '@/types/eyewear';
 
 export const FREE_SHIPPING_THRESHOLD = 65;
 

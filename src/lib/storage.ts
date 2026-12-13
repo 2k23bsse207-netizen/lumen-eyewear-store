@@ -6,7 +6,7 @@ import {
   DemoAdminSession,
   EyewearProduct,
   ProductReview,
-} from '../types/eyewear';
+} from '@/types/eyewear';
 
 const CART_STORAGE_KEY = 'zenni_eyewear_cart_v1';
 const FAVORITES_STORAGE_KEY = 'zenni_eyewear_favorites_v1';

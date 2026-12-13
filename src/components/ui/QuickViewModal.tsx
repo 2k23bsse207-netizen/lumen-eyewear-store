@@ -1,7 +1,9 @@
-import { useState } from 'react';
+'use client';
+
+import { useEffect, useState } from 'react';
 import { Box, Check, RotateCcw, ShoppingBag, Star, X } from 'lucide-react';
-import { EyewearProduct, FrameSwatch, LensTintType } from '../../types/eyewear';
-import { EyewearFrameSVG } from './EyewearFrameSVG';
+import { EyewearProduct, FrameSwatch, LensTintType } from '@/types/eyewear';
+import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 interface QuickViewModalProps {
   product: EyewearProduct | null;
@@ -30,6 +32,15 @@ export function QuickViewModal({
   const [selectedLensId, setSelectedLensId] = useState('single-vision');
   const [addedFeedback, setAddedFeedback] = useState(false);
 
+  useEffect(() => {
+    if (!product) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [product, onClose]);
+
   if (!product) return null;
 
   const activeSwatch = selectedSwatch || product.swatches[0];
@@ -56,7 +67,6 @@ export function QuickViewModal({
         aria-label={product.name}
         className="relative z-10 w-full max-w-3xl bg-white rounded-2xl shadow-2xl overflow-hidden grid grid-cols-1 md:grid-cols-2"
       >
-        {/* Left Preview Stage */}
         <div className="bg-[#E3F2F6] p-6 sm:p-8 flex flex-col justify-between relative">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#054A50]">
@@ -88,7 +98,6 @@ export function QuickViewModal({
           <div className="my-8 flex items-center justify-center min-h-[190px]">
             {tryOnMode ? (
               <div className="relative w-52 h-52 rounded-full bg-white shadow-inner flex items-center justify-center overflow-hidden border-4 border-white">
-                {/* Interactive Virtual Face Silhouette + Live Swatch Glasses */}
                 <svg viewBox="0 0 180 180" className="w-full h-full">
                   <rect width="180" height="180" fill="#F1F5F9" />
                   <path d="M 40,180 C 44,142 66,132 90,132 C 114,132 136,142 140,180 Z" fill="#054A50" />
@@ -135,7 +144,6 @@ export function QuickViewModal({
           </div>
         </div>
 
-        {/* Right Purchase Configuration */}
         <div className="p-6 sm:p-8 flex flex-col justify-between relative">
           <button
             type="button"
@@ -164,7 +172,6 @@ export function QuickViewModal({
               </span>
             </div>
 
-            {/* Frame Colorway Selector */}
             <div className="mt-5">
               <p className="text-xs font-semibold text-gray-800 mb-2">
                 Frame Color: <span className="font-normal text-gray-600">{activeSwatch.name}</span>
@@ -191,7 +198,6 @@ export function QuickViewModal({
               </div>
             </div>
 
-            {/* Lens Package Selector */}
             <div className="mt-5">
               <p className="text-xs font-semibold text-gray-800 mb-2">Select Lens Type</p>
               <div className="space-y-2">

@@ -1,6 +1,14 @@
 # Dependencies
 node_modules/
 
+# Next.js & Build Outputs
+.next/
+out/
+build/
+dist/
+coverage/
+next-env.d.ts
+
 # Environment & Secret Files (keep .env.example tracked)
 .env
 .env.local
@@ -14,17 +22,8 @@ node_modules/
 *.key
 *.p12
 
-# Build & Coverage Outputs
-dist/
-dist-ssr/
-build/
-out/
-coverage/
-
-# Cache & Temporary Files
-.vite/
+# Caches, Logs & Temporary Files
 .cache/
-.parcel-cache/
 .turbo/
 .eslintcache
 *.tsbuildinfo
@@ -32,8 +31,6 @@ tmp/
 temp/
 *.tmp
 *.bak
-
-# Logs & Debug Files
 logs/
 *.log
 npm-debug.log*
@@ -41,23 +38,12 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 bun-debug.log*
-lerna-debug.log*
 
-# IDE & Editor Files
+# IDE & OS Files
 .vscode/*
 !.vscode/extensions.json
 .idea/
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
 *.sw?
-
-# OS-Generated Files
 .DS_Store
 Thumbs.db
 Desktop.ini
-
-# AI Studio Workspace & Reference Screenshots (not part of app bundle)
-.aistudio/
-public/assets/aistudio/

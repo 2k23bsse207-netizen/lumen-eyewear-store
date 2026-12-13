@@ -1,5 +1,7 @@
+'use client';
+
 import { useId } from 'react';
-import { FrameShape, FrameSwatch, LensTintType } from '../../types/eyewear';
+import { FrameShape, FrameSwatch, LensTintType } from '@/types/eyewear';
 
 interface EyewearFrameSVGProps {
   shape: FrameShape;
@@ -86,7 +88,6 @@ export function EyewearFrameSVG({
     }
   };
 
-  // Returns SVG paths for left lens, right lens, outer rim paths, and bridge
   const getGeometry = () => {
     switch (shape) {
       case 'round':
@@ -200,7 +201,6 @@ export function EyewearFrameSVG({
         </radialGradient>
       </defs>
 
-      {/* Soft Studio Ground Shadow */}
       <ellipse
         cx="140"
         cy={isAngled ? '118' : '107'}
@@ -210,7 +210,6 @@ export function EyewearFrameSVG({
       />
 
       <g transform={isAngled ? 'translate(8, 6) skewY(-3) scale(0.95)' : 'translate(0, 2)'}>
-        {/* Back Temple Arms for Studio Perspective */}
         {isAngled && (
           <g opacity="0.88">
             <path
@@ -228,11 +227,9 @@ export function EyewearFrameSVG({
           </g>
         )}
 
-        {/* Lenses */}
         <path d={geo.leftLens} fill={`url(#${lensGradId})`} />
         <path d={geo.rightLens} fill={`url(#${lensGradId})`} />
 
-        {/* Subtle Specular Glare Reflection on Lenses */}
         <path
           d="M 58,34 L 74,34 L 54,74 L 46,74 Z"
           fill="#FFFFFF"
@@ -244,11 +241,9 @@ export function EyewearFrameSVG({
           opacity={lensType === 'clear' ? '0.45' : '0.22'}
         />
 
-        {/* Nose Pads */}
         <ellipse cx="127" cy="58" rx="2.5" ry="5" fill="#CBD5E1" opacity="0.7" />
         <ellipse cx="153" cy="58" rx="2.5" ry="5" fill="#CBD5E1" opacity="0.7" />
 
-        {/* Frame Rims */}
         {geo.isMetalAviator ? (
           <>
             <path
@@ -323,7 +318,6 @@ export function EyewearFrameSVG({
           </>
         )}
 
-        {/* Endpiece Lugs & Hinge Rivets */}
         <path d={geo.leftLug} fill={frameFill} opacity={frameOpacity} />
         <path d={geo.rightLug} fill={frameFill} opacity={frameOpacity} />
         <circle cx="38" cy="36" r="1.5" fill="#E2E8F0" />

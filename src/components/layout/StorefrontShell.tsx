@@ -136,7 +136,7 @@ export function StorefrontShell({ children }: { children: ReactNode }) {
         onClick={() =>
           setInfoModal({
             title: 'Accessibility Tools',
-            body: 'Zenni Optical is committed to digital accessibility (WCAG 2.1 AA). Keyboard navigation, high-contrast focus outlines, and screen-reader labels are enabled across this storefront.',
+            body: 'Lumen Eyewear is committed to digital accessibility (WCAG 2.1 AA). Keyboard navigation, high-contrast focus outlines, and screen-reader labels are enabled across this storefront.',
           })
         }
         className="fixed bottom-4 left-4 z-30 hidden sm:inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#D2ECF3] border border-[#9DCAD8] text-[#054A50] text-[11px] font-semibold shadow-sm hover:bg-[#BFE3ED] transition-colors cursor-pointer"

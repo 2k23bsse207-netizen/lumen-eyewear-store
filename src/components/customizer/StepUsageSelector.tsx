@@ -1,3 +1,5 @@
+'use client';
+
 import { useState } from 'react';
 import {
   ChevronDown,
@@ -11,8 +13,8 @@ import {
 import {
   USAGE_COMPARISON_ROWS,
   USAGE_OPTIONS,
-} from '../../lib/lensConfig';
-import { LensUsageId } from '../../types/eyewear';
+} from '@/lib/lensConfig';
+import { LensUsageId } from '@/types/eyewear';
 
 interface StepUsageSelectorProps {
   selectedUsageId: LensUsageId;
@@ -55,7 +57,6 @@ export function StepUsageSelector({
         </button>
       </div>
 
-      {/* Collapsible Lens Comparison Table */}
       {showCompare && (
         <div className="rounded-xl border border-gray-200 bg-white overflow-x-auto shadow-xs">
           <table className="w-full text-left text-xs border-collapse">
@@ -83,7 +84,6 @@ export function StepUsageSelector({
         </div>
       )}
 
-      {/* Not sure? Helper Banner matching reference */}
       <div className="rounded-xl border border-[#054A50]/40 bg-[#F7FAFB] p-4">
         <button
           type="button"
@@ -142,7 +142,6 @@ export function StepUsageSelector({
         <div className="flex-1 h-px bg-gray-200" />
       </div>
 
-      {/* Single Vision */}
       <button
         type="button"
         onClick={() => {
@@ -167,7 +166,6 @@ export function StepUsageSelector({
         <span className="text-xs font-bold text-[#054A50] shrink-0">Included</span>
       </button>
 
-      {/* Expandable Progressives (No Line) Card matching screenshot 59f69ad6 */}
       <div
         className={`rounded-xl border transition-all ${
           isProgressiveSelected || progressiveExpanded
@@ -287,7 +285,6 @@ export function StepUsageSelector({
         )}
       </div>
 
-      {/* Readers, Bifocal, Non-Prescription */}
       {[readers, bifocal, nonRx].map((opt) => {
         const active = selectedUsageId === opt.id;
         return (
@@ -315,7 +312,6 @@ export function StepUsageSelector({
         );
       })}
 
-      {/* Continue Button */}
       <button
         type="button"
         onClick={onContinue}

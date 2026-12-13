@@ -1,4 +1,7 @@
+'use client';
+
 import { ReactNode } from 'react';
+import Link from 'next/link';
 import {
   Heart,
   LayoutDashboard,
@@ -8,7 +11,7 @@ import {
   Settings,
   User as UserIcon,
 } from 'lucide-react';
-import { DemoUser } from '../../types/eyewear';
+import { DemoUser } from '@/types/eyewear';
 
 export type AccountTabId =
   | 'overview'
@@ -24,7 +27,6 @@ interface AccountLayoutProps {
   ordersCount: number;
   wishlistCount: number;
   addressesCount: number;
-  onNavigateTab: (tab: AccountTabId) => void;
   onSignOut: () => void;
   children: ReactNode;
 }
@@ -49,7 +51,6 @@ export function AccountLayout({
   ordersCount,
   wishlistCount,
   addressesCount,
-  onNavigateTab,
   onSignOut,
   children,
 }: AccountLayoutProps) {
@@ -97,11 +98,10 @@ export function AccountLayout({
             const active = activeTab === item.id;
             const count = getCountBadge(item.id);
             return (
-              <button
+              <Link
                 key={item.id}
-                type="button"
-                onClick={() => onNavigateTab(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors cursor-pointer ${
+                href={item.path}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold whitespace-nowrap shrink-0 border transition-colors ${
                   active
                     ? 'bg-[#054A50] text-white border-[#054A50]'
                     : 'bg-white text-gray-700 border-gray-200 hover:border-gray-300'
@@ -118,7 +118,7 @@ export function AccountLayout({
                     ({count})
                   </span>
                 )}
-              </button>
+              </Link>
             );
           })}
         </nav>
@@ -136,11 +136,10 @@ export function AccountLayout({
                 const active = activeTab === item.id;
                 const count = getCountBadge(item.id);
                 return (
-                  <button
+                  <Link
                     key={item.id}
-                    type="button"
-                    onClick={() => onNavigateTab(item.id)}
-                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition-colors cursor-pointer ${
+                    href={item.path}
+                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition-colors ${
                       active
                         ? 'bg-[#E3F2F6] text-[#054A50] font-bold'
                         : 'text-gray-700 font-medium hover:bg-gray-50 hover:text-gray-950'
@@ -155,7 +154,7 @@ export function AccountLayout({
                         {count}
                       </span>
                     )}
-                  </button>
+                  </Link>
                 );
               })}
 

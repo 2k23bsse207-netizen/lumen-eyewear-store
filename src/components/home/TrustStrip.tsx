@@ -1,3 +1,5 @@
+'use client';
+
 import { Award, CheckCircle2, CreditCard, Glasses, Star, Truck } from 'lucide-react';
 
 interface TrustStripProps {
@@ -9,7 +11,6 @@ export function TrustStrip({ onOpenTryOn, onShowGuarantee }: TrustStripProps) {
   return (
     <section className="max-w-[1400px] mx-auto px-4 lg:px-8 mt-4">
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-        {/* Card 1: Dark Teal Free Shipping */}
         <button
           type="button"
           onClick={() =>
@@ -26,7 +27,6 @@ export function TrustStrip({ onOpenTryOn, onShowGuarantee }: TrustStripProps) {
           <span className="text-xs text-teal-100 mt-0.5">Orders $65+</span>
         </button>
 
-        {/* Card 2: Trustpilot */}
         <button
           type="button"
           onClick={() =>
@@ -46,7 +46,6 @@ export function TrustStrip({ onOpenTryOn, onShowGuarantee }: TrustStripProps) {
           </span>
         </button>
 
-        {/* Card 3: 14-Day Delivery */}
         <button
           type="button"
           onClick={() =>
@@ -63,7 +62,6 @@ export function TrustStrip({ onOpenTryOn, onShowGuarantee }: TrustStripProps) {
           </span>
         </button>
 
-        {/* Card 4: FSA / HSA */}
         <button
           type="button"
           onClick={() =>
@@ -80,7 +78,6 @@ export function TrustStrip({ onOpenTryOn, onShowGuarantee }: TrustStripProps) {
           </span>
         </button>
 
-        {/* Card 5: 100% Fit & Vision Guarantee */}
         <button
           type="button"
           onClick={() =>
@@ -97,7 +94,6 @@ export function TrustStrip({ onOpenTryOn, onShowGuarantee }: TrustStripProps) {
           </span>
         </button>
 
-        {/* Card 6: Virtual Try-On */}
         <button
           type="button"
           onClick={onOpenTryOn}

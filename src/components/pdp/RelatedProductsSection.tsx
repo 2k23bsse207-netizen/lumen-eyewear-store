@@ -1,6 +1,8 @@
-import { EyewearProduct, FrameSwatch } from '../../types/eyewear';
-import { ProductCard } from '../ui/ProductCard';
-import { SectionHeader } from '../ui/SectionHeader';
+'use client';
+
+import { EyewearProduct, FrameSwatch } from '@/types/eyewear';
+import { ProductCard } from '@/components/ui/ProductCard';
+import { SectionHeader } from '@/components/ui/SectionHeader';
 
 interface RelatedProductsSectionProps {
   products: EyewearProduct[];
@@ -8,8 +10,7 @@ interface RelatedProductsSectionProps {
   onToggleFavorite: (id: string) => void;
   onOpenQuickView: (product: EyewearProduct, swatch: FrameSwatch, startTryOn?: boolean) => void;
   onAddToCart: (product: EyewearProduct, swatch: FrameSwatch) => void;
-  onNavigateToProduct: (slug: string, swatchId?: string) => void;
-  onShopAll: () => void;
+  shopAllHref: string;
 }
 
 export function RelatedProductsSection({
@@ -18,8 +19,7 @@ export function RelatedProductsSection({
   onToggleFavorite,
   onOpenQuickView,
   onAddToCart,
-  onNavigateToProduct,
-  onShopAll,
+  shopAllHref,
 }: RelatedProductsSectionProps) {
   return (
     <section className="bg-[#E3F2F6] py-12">
@@ -28,7 +28,7 @@ export function RelatedProductsSection({
           title="RELATED PRODUCTS"
           subtitle="Similar silhouettes and customer favorites picked for this frame."
           ctaLabel="View all frames"
-          onCtaClick={onShopAll}
+          ctaHref={shopAllHref}
         />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -40,7 +40,6 @@ export function RelatedProductsSection({
               onToggleFavorite={onToggleFavorite}
               onOpenQuickView={onOpenQuickView}
               onAddToCart={onAddToCart}
-              onNavigateToProduct={onNavigateToProduct}
             />
           ))}
         </div>

@@ -130,8 +130,8 @@ export function HomePageClient() {
       <DualFeatureSection
         onLearnMoreGift={() =>
           setInfoModal({
-            title: 'Zenni Gives — The Gift of Sight',
-            body: 'Through our Zenni Gives partnership, every eyewear order helps fund free vision screenings and prescription glasses for students and underserved communities.',
+            title: 'Lumen Gives — The Gift of Sight',
+            body: 'Through our Lumen Gives partnership, every eyewear order helps fund free vision screenings and prescription glasses for students and underserved communities.',
           })
         }
       />
@@ -145,7 +145,7 @@ export function HomePageClient() {
       <AppDownloadBanner
         onShowAppInfo={() =>
           setInfoModal({
-            title: 'Get the Zenni Eyewear App',
+            title: 'Get the Lumen Eyewear App',
             body: 'Try on 3,000+ frames in real-time 3D, scan your pupillary distance (PD) in seconds, and track your orders on iOS and Android.',
           })
         }

@@ -1,8 +1,11 @@
+'use client';
+
 import { useState } from 'react';
+import Link from 'next/link';
 import { Box, Heart, ShoppingBag, Star } from 'lucide-react';
-import { EyewearProduct, FrameSwatch } from '../../types/eyewear';
-import { EyewearFrameSVG } from './EyewearFrameSVG';
-import { sanitizeImageUrl } from '../../lib/urlSafety';
+import { EyewearProduct, FrameSwatch } from '@/types/eyewear';
+import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { sanitizeImageUrl } from '@/lib/urlSafety';
 
 interface ProductCardProps {
   product: EyewearProduct;
@@ -30,19 +33,20 @@ export function ProductCard({
   const selectedSwatch =
     product.swatches.find((s) => s.id === selectedSwatchId) || product.swatches[0];
 
-  const handleCardNavigate = (e: React.MouseEvent) => {
-    if (!onNavigateToProduct) {
-      onOpenQuickView(product, selectedSwatch, false);
-      return;
+  const productHref = `/products/${product.slug}?color=${encodeURIComponent(
+    selectedSwatch.id
+  )}`;
+
+  const handleLinkClick = (e: React.MouseEvent) => {
+    if (onNavigateToProduct) {
+      e.preventDefault();
+      onNavigateToProduct(product.slug, selectedSwatch.id);
     }
-    e.preventDefault();
-    onNavigateToProduct(product.slug, selectedSwatch.id);
   };
 
   return (
     <article className="bg-white rounded-xl border border-gray-200/80 p-4 flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md min-w-[250px] sm:min-w-[265px] flex-1">
       <div>
-        {/* Top Row: Optional Tag & Favorite Button */}
         <div className="flex items-center justify-between gap-2 mb-2 min-h-[24px]">
           {product.badge ? (
             <span className="text-[10px] font-bold tracking-wider uppercase text-[#054A50] bg-[#E3F2F6] px-2 py-0.5 rounded">
@@ -69,10 +73,9 @@ export function ProductCard({
           </button>
         </div>
 
-        {/* Product Studio Visual Link */}
-        <a
-          href={`/products/${product.slug}`}
-          onClick={handleCardNavigate}
+        <Link
+          href={productHref}
+          onClick={handleLinkClick}
           className="w-full py-4 px-2 flex items-center justify-center cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#054A50] rounded-lg"
           aria-label={`View ${product.name} details`}
         >
@@ -94,9 +97,8 @@ export function ProductCard({
               />
             )}
           </div>
-        </a>
+        </Link>
 
-        {/* Centered 3D Try-On Button */}
         <div className="flex justify-center mt-1 mb-3.5">
           <button
             type="button"
@@ -112,7 +114,6 @@ export function ProductCard({
         </div>
       </div>
 
-      {/* Product Info Footer */}
       <div className="pt-2 border-t border-gray-100">
         <div className="flex items-center justify-between gap-2 text-xs">
           <span className="text-[11px] font-medium uppercase tracking-wider text-gray-500 truncate">
@@ -126,13 +127,13 @@ export function ProductCard({
         </div>
 
         <div className="flex items-baseline justify-between gap-2 mt-1">
-          <a
-            href={`/products/${product.slug}`}
-            onClick={handleCardNavigate}
+          <Link
+            href={productHref}
+            onClick={handleLinkClick}
             className="font-semibold text-sm text-gray-950 hover:text-[#054A50] hover:underline text-left truncate cursor-pointer"
           >
             {product.name}
-          </a>
+          </Link>
           <div className="flex items-baseline gap-1.5 shrink-0 tabular-nums">
             <span className="font-bold text-sm text-gray-950">
               ${product.price.toFixed(2)}
@@ -149,7 +150,6 @@ export function ProductCard({
           {product.deliveryNote}
         </p>
 
-        {/* Color Swatches & Quick Add */}
         <div className="flex items-center justify-between gap-2 mt-3">
           <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Frame color">
             {product.swatches.map((sw) => {

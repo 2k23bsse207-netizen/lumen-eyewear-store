@@ -1,3 +1,5 @@
+'use client';
+
 import { useState } from 'react';
 import {
   Check,
@@ -14,14 +16,14 @@ import {
   getCompatibleIndexes,
   getRecommendedHighIndex,
   LENS_TYPE_OPTIONS,
-} from '../../lib/lensConfig';
+} from '@/lib/lensConfig';
 import {
   CoatingId,
   LensIndexId,
   LensTypeId,
   LensUsageId,
   PrescriptionData,
-} from '../../types/eyewear';
+} from '@/types/eyewear';
 
 interface StepLensEnhancementsProps {
   usageId: LensUsageId;
@@ -63,7 +65,6 @@ export function StepLensEnhancements({
 
   return (
     <div className="space-y-6">
-      {/* Sub-step Quick Tabs inside Lens Stage */}
       <div className="grid grid-cols-3 gap-2 bg-[#F4F7F8] p-1 rounded-xl border border-gray-200">
         {[
           { id: 'type' as const, label: '1. Lens Type' },
@@ -88,7 +89,6 @@ export function StepLensEnhancements({
         })}
       </div>
 
-      {/* Sub-stage A: Lens Type */}
       {subStep === 'type' && (
         <div className="space-y-3.5">
           <div className="text-center">
@@ -153,13 +153,13 @@ export function StepLensEnhancements({
                     </div>
                   </button>
 
-                  {/* Sub-options when active (Tint swatches / Polarized upgrade) */}
                   {active && (opt.tintChoices || opt.allowsPolarized) && (
                     <div className="px-4 pb-4 pt-3 border-t border-gray-200/80 space-y-3">
                       {opt.tintChoices && (
                         <div>
                           <span className="block text-[11px] font-bold uppercase tracking-wider text-gray-700 mb-2">
-                            Select Tint Shade: <strong className="text-gray-950">{selectedTintColor}</strong>
+                            Select Tint Shade:{' '}
+                            <strong className="text-gray-950">{selectedTintColor}</strong>
                           </span>
                           <div className="flex flex-wrap gap-2">
                             {opt.tintChoices.map((shade) => {
@@ -231,7 +231,6 @@ export function StepLensEnhancements({
         </div>
       )}
 
-      {/* Sub-stage B: Lens Index / Thickness matching screenshot 7d24cd81 */}
       {subStep === 'index' && (
         <div className="space-y-4">
           <div className="text-center">
@@ -302,7 +301,6 @@ export function StepLensEnhancements({
         </div>
       )}
 
-      {/* Sub-stage C: Protective Coatings matching screenshot 9c153d7d */}
       {subStep === 'coating' && (
         <div className="space-y-4">
           <div className="text-center">

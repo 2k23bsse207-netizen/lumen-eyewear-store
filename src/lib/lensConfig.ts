@@ -6,7 +6,7 @@ import {
   LensTypeId,
   LensUsageId,
   PrescriptionData,
-} from '../types/eyewear';
+} from '@/types/eyewear';
 
 export interface UsageOption {
   id: LensUsageId;
@@ -417,9 +417,7 @@ export function getCompatibleIndexes(
   lensTypeId: LensTypeId,
   usageId: LensUsageId
 ): LensIndexOption[] {
-  // Progressives & Ultra-thin prescriptions perform best at 1.57+ or higher
   if (lensTypeId === 'sunglasses') {
-    // 1.59 Polycarbonate, 1.61 High-Index, 1.67 Ultra-Thin are great for sunglasses
     return LENS_INDEX_OPTIONS.filter((idx) => idx.id !== '1.57-standard');
   }
   if (usageId.startsWith('progressive')) {
@@ -428,7 +426,6 @@ export function getCompatibleIndexes(
   return LENS_INDEX_OPTIONS;
 }
 
-// Prescription dropdown value builders
 function buildRangeOptions(min: number, max: number, step: number, includePlus = true): string[] {
   const out: string[] = [];
   for (let v = min; v <= max + 0.001; v += step) {
@@ -478,7 +475,6 @@ export function validatePrescription(
     return { valid: errors.length === 0, errors };
   }
 
-  // Manual validation
   const checkAxis = (eyeLabel: string, cyl: string, axis: string) => {
     const cylVal = parseFloat(cyl);
     if (!Number.isNaN(cylVal) && Math.abs(cylVal) > 0) {

@@ -3,16 +3,11 @@ import {
   DemoAccountSession,
   DemoUser,
   SavedAddress,
-} from '../types/eyewear';
-import { appConfig } from '../config/env';
+} from '@/types/eyewear';
+import { appConfig } from '@/config/env';
 
 /**
  * Frontend-only Demo Authentication Boundary.
- *
- * This module simulates sign-in, account creation, password reset, and per-customer
- * preferences solely in browser memory and localStorage so the UI can be exercised
- * without a backend server. When connecting real authentication later, swap these
- * handlers for backend API / OAuth calls and never persist credentials client-side.
  */
 
 export const DEMO_DEFAULT_USER: DemoUser = {

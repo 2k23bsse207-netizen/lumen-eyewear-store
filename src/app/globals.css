@@ -1,14 +1,14 @@
 @import "tailwindcss";
 
 @theme {
-  --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
-  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
-  --color-zenni-teal: #054A50;
-  --color-zenni-teal-dark: #03373C;
-  --color-zenni-ice: #E3F2F6;
-  --color-zenni-ice-deep: #CBE6EE;
-  --color-zenni-yellow: #F7D426;
-  --color-zenni-yellow-hover: #EBC615;
+  --font-display: var(--font-outfit), ui-sans-serif, system-ui, sans-serif;
+  --font-sans: var(--font-dm-sans), ui-sans-serif, system-ui, sans-serif;
+  --color-lumen-teal: #054A50;
+  --color-lumen-teal-dark: #03373C;
+  --color-lumen-ice: #E3F2F6;
+  --color-lumen-ice-deep: #CBE6EE;
+  --color-lumen-yellow: #F7D426;
+  --color-lumen-yellow-hover: #EBC615;
 }
 
 @layer base {
@@ -20,7 +20,10 @@
     -webkit-font-smoothing: antialiased;
   }
 
-  h1, h2, h3, .font-display {
+  h1,
+  h2,
+  h3,
+  .font-display {
     font-family: var(--font-display);
   }
 }
@@ -34,7 +37,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  *,
+  *::before,
+  *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

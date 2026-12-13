@@ -1,8 +1,10 @@
+'use client';
+
 import { useState } from 'react';
 import { Box, Heart, Maximize2 } from 'lucide-react';
-import { EyewearProduct, FrameSwatch, LensTintType } from '../../types/eyewear';
-import { EyewearFrameSVG } from '../ui/EyewearFrameSVG';
-import { sanitizeImageUrl } from '../../lib/urlSafety';
+import { EyewearProduct, FrameSwatch, LensTintType } from '@/types/eyewear';
+import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { sanitizeImageUrl } from '@/lib/urlSafety';
 
 export type GalleryViewId = 'front' | 'angled' | 'side' | 'tryon' | 'case';
 
@@ -46,21 +48,17 @@ export function ProductGallery({
       aria-label={`${selectedSwatch.name} ${product.name} side temple profile`}
     >
       <ellipse cx="140" cy="104" rx="108" ry="6" fill="#0F172A" opacity="0.1" />
-      {/* Front Rim Edge */}
       <path
         d="M 46,34 L 54,34 C 58,48 56,74 48,80 L 42,78 C 44,64 44,46 46,34 Z"
         fill={selectedSwatch.hex}
       />
-      {/* Hinge Plate */}
       <rect x="52" y="42" width="14" height="7" rx="2" fill="#CBD5E1" />
       <circle cx="57" cy="45.5" r="1.5" fill="#475569" />
-      {/* Sculpted Temple Arm */}
       <path
         d="M 64,42 L 210,41 C 228,41 242,48 248,66 L 252,78 C 246,81 240,78 238,70 C 234,58 224,52 208,52 L 64,50 Z"
         fill={selectedSwatch.hex}
         opacity={selectedSwatch.pattern === 'crystal' ? 0.68 : 0.96}
       />
-      {/* Internal Metal Core Wire for Crystal/Acetate Craft */}
       <path
         d="M 70,46 L 212,46 C 224,46 232,51 236,60"
         stroke="#94A3B8"
@@ -77,10 +75,9 @@ export function ProductGallery({
       className={compact ? 'w-full h-full' : 'w-full max-w-[400px] h-auto'}
       fill="none"
       role="img"
-      aria-label={`${product.name} with Zenni protective hard case`}
+      aria-label={`${product.name} with Lumen protective hard case`}
     >
       <ellipse cx="145" cy="124" rx="115" ry="7" fill="#0F172A" opacity="0.1" />
-      {/* Hard Case Base */}
       <rect x="38" y="64" width="196" height="52" rx="18" fill="#054A50" />
       <rect x="44" y="68" width="184" height="14" rx="7" fill="#096B73" opacity="0.55" />
       <text
@@ -92,9 +89,8 @@ export function ProductGallery({
         fontWeight="700"
         letterSpacing="3"
       >
-        ZENNI
+        LUMEN
       </text>
-      {/* Microfiber Cloth */}
       <path d="M 190,82 L 246,72 L 256,112 L 200,118 Z" fill="#F7D426" opacity="0.92" />
     </svg>
   );
@@ -127,7 +123,11 @@ export function ProductGallery({
           strokeLinecap="round"
         />
       </svg>
-      <div className={`absolute inset-x-0 top-[42%] -translate-y-1/2 pointer-events-none ${compact ? 'px-2' : 'px-8'}`}>
+      <div
+        className={`absolute inset-x-0 top-[42%] -translate-y-1/2 pointer-events-none ${
+          compact ? 'px-2' : 'px-8'
+        }`}
+      >
         <EyewearFrameSVG
           shape={product.shape}
           swatch={selectedSwatch}
@@ -185,7 +185,6 @@ export function ProductGallery({
 
   return (
     <div className="space-y-4">
-      {/* Main Product Showcase Frame */}
       <div className="relative rounded-2xl bg-gradient-to-b from-[#EDF6F9] to-[#F7FAFB] border border-gray-200/80 min-h-[320px] sm:min-h-[420px] lg:min-h-[470px] flex flex-col justify-between p-6 sm:p-8">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs">
@@ -194,9 +193,7 @@ export function ProductGallery({
                 {product.badge}
               </span>
             )}
-            <span className="text-gray-500 font-medium">
-              {selectedSwatch.name}
-            </span>
+            <span className="text-gray-500 font-medium">{selectedSwatch.name}</span>
           </div>
 
           <button
@@ -206,24 +203,21 @@ export function ProductGallery({
             className="w-10 h-10 rounded-full bg-white border border-gray-200 flex items-center justify-center text-gray-600 hover:text-rose-600 hover:border-rose-200 transition-colors cursor-pointer shadow-xs"
           >
             <Heart
-              className={`w-5 h-5 ${
-                isFavorite ? 'fill-rose-600 text-rose-600' : ''
-              }`}
+              className={`w-5 h-5 ${isFavorite ? 'fill-rose-600 text-rose-600' : ''}`}
             />
           </button>
         </div>
 
-        {/* Centered Eyewear Stage */}
         <div className="my-auto py-6 flex items-center justify-center">
           {renderStage(activeView, false)}
         </div>
 
-        {/* Bottom Caption & Try-On Toggle */}
         <div className="flex items-center justify-between gap-3 pt-2 text-xs text-gray-500">
           <span className="inline-flex items-center gap-1.5 font-medium">
             <Maximize2 className="w-3.5 h-3.5 text-[#054A50]" />
             <span>
-              {THUMBNAILS.find((t) => t.id === activeView)?.label} · {product.specifications.sizeLabel} Fit ({product.specifications.frameWidthMm} mm)
+              {THUMBNAILS.find((t) => t.id === activeView)?.label} ·{' '}
+              {product.specifications.sizeLabel} Fit ({product.specifications.frameWidthMm} mm)
             </span>
           </span>
 
@@ -242,8 +236,11 @@ export function ProductGallery({
         </div>
       </div>
 
-      {/* Selectable Thumbnails Strip */}
-      <div className="grid grid-cols-5 gap-2.5 sm:gap-3" role="tablist" aria-label="Product views">
+      <div
+        className="grid grid-cols-5 gap-2.5 sm:gap-3"
+        role="tablist"
+        aria-label="Product views"
+      >
         {THUMBNAILS.map((thumb) => {
           const isActive = activeView === thumb.id;
           return (

@@ -1,8 +1,10 @@
+'use client';
+
 import { useRef } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { EyewearProduct, FrameSwatch } from '../../types/eyewear';
-import { ProductCard } from '../ui/ProductCard';
-import { SectionHeader } from '../ui/SectionHeader';
+import { EyewearProduct, FrameSwatch } from '@/types/eyewear';
+import { ProductCard } from '@/components/ui/ProductCard';
+import { SectionHeader } from '@/components/ui/SectionHeader';
 
 interface ProductCarouselSectionProps {
   id?: string;
@@ -14,7 +16,8 @@ interface ProductCarouselSectionProps {
   onOpenQuickView: (product: EyewearProduct, swatch: FrameSwatch, startTryOn?: boolean) => void;
   onAddToCart: (product: EyewearProduct, swatch: FrameSwatch) => void;
   onNavigateToProduct?: (slug: string, swatchId?: string) => void;
-  onShopAll: () => void;
+  shopAllHref?: string;
+  onShopAll?: () => void;
 }
 
 export function ProductCarouselSection({
@@ -27,6 +30,7 @@ export function ProductCarouselSection({
   onOpenQuickView,
   onAddToCart,
   onNavigateToProduct,
+  shopAllHref,
   onShopAll,
 }: ProductCarouselSectionProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -49,6 +53,7 @@ export function ProductCarouselSection({
         <SectionHeader
           title={title}
           ctaLabel="Shop all"
+          ctaHref={shopAllHref}
           onCtaClick={onShopAll}
           theme={isTeal ? 'dark' : 'light'}
         />

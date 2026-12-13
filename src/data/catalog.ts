@@ -5,15 +5,15 @@ import {
   NavCategory,
   PromoCardItem,
   QuickFilterChip,
-} from '../types/eyewear';
-export { HOLIDAY_BEST_SELLERS, TRENDING_NOW_PRODUCTS, ALL_PRODUCTS } from '../lib/data';
+} from '@/types/eyewear';
+export { HOLIDAY_BEST_SELLERS, TRENDING_NOW_PRODUCTS, ALL_PRODUCTS } from '@/lib/data';
 
-export const HERO_IMAGE_URL = '/src/assets/images/hero_friends_family_eyewear_1797063695202.jpg';
-export const MENS_PROMO_IMAGE_URL = '/src/assets/images/promo_mens_fall_winter_1797063692400.jpg';
-export const WOMENS_PROMO_IMAGE_URL = '/src/assets/images/promo_womens_fall_winter_1797063693109.jpg';
-export const BLING_PROMO_IMAGE_URL = '/src/assets/images/promo_bling_collection_1797063694466.jpg';
-export const NIGHT_DRIVING_IMAGE_URL = '/src/assets/images/promo_night_driving_1797063693799.jpg';
-export const ALL_IN_ONE_SUN_IMAGE_URL = '/src/assets/images/promo_all_in_one_sun_1797063695187.jpg';
+export const HERO_IMAGE_URL = '/images/hero_friends_family_eyewear_1797063695202.webp';
+export const MENS_PROMO_IMAGE_URL = '/images/promo_mens_fall_winter_1797063692400.webp';
+export const WOMENS_PROMO_IMAGE_URL = '/images/promo_womens_fall_winter_1797063693109.webp';
+export const BLING_PROMO_IMAGE_URL = '/images/promo_bling_collection_1797063694466.webp';
+export const NIGHT_DRIVING_IMAGE_URL = '/images/promo_night_driving_1797063693799.webp';
+export const ALL_IN_ONE_SUN_IMAGE_URL = '/images/promo_all_in_one_sun_1797063695187.webp';
 
 export const PRIMARY_NAV_CATEGORIES: NavCategory[] = [
   { id: 'eyeglasses', label: 'Eyeglasses', filterTag: 'eyeglasses', collectionSlug: 'eyeglasses' },
@@ -300,8 +300,8 @@ export const FOOTER_COLUMNS = [
     title: 'ABOUT',
     links: [
       'Our Story',
-      'Why Zenni',
-      'Zenni Gives',
+      'Why Lumen',
+      'Lumen Gives',
       'Careers',
       'Press & Media',
       'Optical Blog',
@@ -318,14 +318,14 @@ export const FOOTER_COLUMNS = [
       'Prescription Guide',
       'Pupillary Distance',
       '3D Virtual Try-On',
-      'Zenni Rewards',
+      'Lumen Rewards',
       'Military & Student Discount',
     ],
   },
   {
     title: 'PROGRAMS',
     links: [
-      'Zenni Business',
+      'Lumen Business',
       'Safety Eyewear',
       'Campus Ambassadors',
       'Refer a Friend',

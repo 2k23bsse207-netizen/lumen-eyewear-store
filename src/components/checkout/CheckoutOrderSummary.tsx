@@ -1,3 +1,5 @@
+'use client';
+
 import { useState } from 'react';
 import {
   ChevronDown,
@@ -11,9 +13,9 @@ import {
   CheckoutTotals,
   getItemPreviewTint,
   validatePromoCode,
-} from '../../lib/checkout';
-import { CartItem, ShippingMethodId } from '../../types/eyewear';
-import { EyewearFrameSVG } from '../ui/EyewearFrameSVG';
+} from '@/lib/checkout';
+import { CartItem, ShippingMethodId } from '@/types/eyewear';
+import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 interface CheckoutOrderSummaryProps {
   items: CartItem[];

@@ -2,7 +2,7 @@ import {
   CollectionDefinition,
   EyewearProduct,
   ProductReview,
-} from '../types/eyewear';
+} from '@/types/eyewear';
 
 export const HOLIDAY_BEST_SELLERS: EyewearProduct[] = [
   {
@@ -10,7 +10,7 @@ export const HOLIDAY_BEST_SELLERS: EyewearProduct[] = [
     slug: 'marseille-round',
     sku: '1124125',
     name: 'Marseille Round',
-    brandLine: 'Zenni Classics',
+    brandLine: 'Lumen Classics',
     price: 25.95,
     originalPrice: 32.95,
     rating: 4.8,
@@ -52,7 +52,7 @@ export const HOLIDAY_BEST_SELLERS: EyewearProduct[] = [
     slug: 'benson-square',
     sku: '2034125',
     name: 'Benson Square',
-    brandLine: 'Zenni Studio',
+    brandLine: 'Lumen Studio',
     price: 29.95,
     originalPrice: 36.95,
     rating: 4.9,
@@ -94,7 +94,7 @@ export const HOLIDAY_BEST_SELLERS: EyewearProduct[] = [
     slug: 'lumina-cat-eye',
     sku: '4451218',
     name: 'Lumina Cat-Eye',
-    brandLine: 'Zenni Muse',
+    brandLine: 'Lumen Muse',
     price: 27.95,
     originalPrice: 34.95,
     rating: 4.7,
@@ -114,7 +114,7 @@ export const HOLIDAY_BEST_SELLERS: EyewearProduct[] = [
       'Gradient dual-laminate acetate finish',
       'Featherweight tapered temple tips for all-day ear comfort',
       'Ideal for reading, office work, and polarized sun tinting',
-      'Includes Zenni hard shell case and lens cloth',
+      'Includes Lumen hard shell case and lens cloth',
     ],
     specifications: {
       frameWidthMm: 135,
@@ -136,7 +136,7 @@ export const HOLIDAY_BEST_SELLERS: EyewearProduct[] = [
     slug: 'solstice-keyhole',
     sku: '7810221',
     name: 'Solstice Keyhole',
-    brandLine: 'Zenni Heritage',
+    brandLine: 'Lumen Heritage',
     price: 32.95,
     originalPrice: 39.95,
     rating: 4.9,
@@ -178,7 +178,7 @@ export const HOLIDAY_BEST_SELLERS: EyewearProduct[] = [
     slug: 'mercer-rectangle',
     sku: '3091121',
     name: 'Mercer Rectangle',
-    brandLine: 'Zenni Everyday',
+    brandLine: 'Lumen Everyday',
     price: 19.95,
     rating: 4.8,
     reviewCount: '1.5k',
@@ -221,7 +221,7 @@ export const TRENDING_NOW_PRODUCTS: EyewearProduct[] = [
     slug: 'aurelia-oval',
     sku: '662011',
     name: 'Aurelia Oval',
-    brandLine: 'Zenni Atelier',
+    brandLine: 'Lumen Atelier',
     price: 35.95,
     rating: 4.9,
     reviewCount: '620',
@@ -240,7 +240,7 @@ export const TRENDING_NOW_PRODUCTS: EyewearProduct[] = [
       'Slim-profile optical acetate with luminous finish',
       'Balanced oval curve complements square and diamond faces',
       'Available with custom pastel fashion tints and anti-reflective coating',
-      'Includes Zenni Atelier case and suede-feel cloth',
+      'Includes Lumen Atelier case and suede-feel cloth',
     ],
     specifications: {
       frameWidthMm: 133,
@@ -262,7 +262,7 @@ export const TRENDING_NOW_PRODUCTS: EyewearProduct[] = [
     slug: 'verona-cat-eye',
     sku: '883104',
     name: 'Verona Cat-Eye',
-    brandLine: 'Zenni ReMakes',
+    brandLine: 'Lumen ReMakes',
     price: 29.95,
     rating: 4.8,
     reviewCount: '1.1k',
@@ -276,7 +276,7 @@ export const TRENDING_NOW_PRODUCTS: EyewearProduct[] = [
       { id: 't3', name: 'Pearl Ivory', hex: '#E4DFD7', pattern: 'crystal' },
     ],
     description:
-      'Part of our Zenni ReMakes eco-conscious line, the Verona Cat-Eye pairs sculpted wingtips with 100% post-consumer recycled materials. Rich pine and pearl tones make it a standout everyday statement piece.',
+      'Part of our Lumen ReMakes eco-conscious line, the Verona Cat-Eye pairs sculpted wingtips with 100% post-consumer recycled materials. Rich pine and pearl tones make it a standout everyday statement piece.',
     features: [
       'Crafted from 100% GRS-certified recycled optical resin',
       'Sculpted brow lift frames the eyes naturally',
@@ -303,7 +303,7 @@ export const TRENDING_NOW_PRODUCTS: EyewearProduct[] = [
     slug: 'crystalline-lift',
     sku: '994210',
     name: 'Crystalline Lift',
-    brandLine: 'Zenni Muse',
+    brandLine: 'Lumen Muse',
     price: 24.95,
     rating: 4.7,
     reviewCount: '890',
@@ -344,7 +344,7 @@ export const TRENDING_NOW_PRODUCTS: EyewearProduct[] = [
     slug: 'modena-oversized',
     sku: '512088',
     name: 'Modena Oversized',
-    brandLine: 'Zenni Bold',
+    brandLine: 'Lumen Bold',
     price: 39.95,
     rating: 4.9,
     reviewCount: '1.4k',
@@ -385,7 +385,7 @@ export const TRENDING_NOW_PRODUCTS: EyewearProduct[] = [
     slug: 'hudson-browline',
     sku: '441092',
     name: 'Hudson Browline',
-    brandLine: 'Zenni Heritage',
+    brandLine: 'Lumen Heritage',
     price: 34.95,
     rating: 4.8,
     reviewCount: '730',
@@ -471,7 +471,7 @@ export const ADDITIONAL_PRODUCTS: EyewearProduct[] = [
     slug: 'apex-sport-wrap',
     sku: '7710432',
     name: 'Apex Sport Shield',
-    brandLine: 'Zenni Active',
+    brandLine: 'Lumen Active',
     price: 36.95,
     originalPrice: 44.95,
     rating: 4.9,
@@ -513,7 +513,7 @@ export const ADDITIONAL_PRODUCTS: EyewearProduct[] = [
     slug: 'claire-everyday-rectangle',
     sku: '1049201',
     name: 'Claire Everyday',
-    brandLine: 'Zenni Essentials',
+    brandLine: 'Lumen Essentials',
     price: 9.95,
     originalPrice: 14.95,
     rating: 4.6,
@@ -1002,7 +1002,6 @@ export function computeReviewStats(
       ? Number((sum / totalCount).toFixed(1))
       : product.rating;
 
-  // Calculate Fit & Quality meter percentages (0..100)
   const fitScores = reviews
     .filter((r) => r.fit)
     .map((r) => (r.fit === 'Tight' ? 15 : r.fit === 'Loose' ? 85 : 50));
@@ -1038,7 +1037,7 @@ export const COLLECTIONS: CollectionDefinition[] = [
     promoBadge: 'ON SALE NOW',
     bannerBg: '#CBE6EE',
     bannerTextColor: 'dark',
-    bannerImageUrl: '/src/assets/images/hero_friends_family_eyewear_1797063695202.jpg',
+    bannerImageUrl: '/images/hero_friends_family_eyewear_1797063695202.webp',
     onlyDiscounted: true,
     subLinks: [
       { label: 'All On Sale', slug: 'on-sale' },
@@ -1148,7 +1147,7 @@ export const COLLECTIONS: CollectionDefinition[] = [
     promoBadge: 'FALL / WINTER 2026',
     bannerBg: '#0B4950',
     bannerTextColor: 'light',
-    bannerImageUrl: '/src/assets/images/promo_mens_fall_winter_1797063692400.jpg',
+    bannerImageUrl: '/images/promo_mens_fall_winter_1797063692400.webp',
     requiredTags: ['mens-fall-winter', 'square', 'rectangle', 'browline', 'aviator'],
   },
   {
@@ -1160,7 +1159,7 @@ export const COLLECTIONS: CollectionDefinition[] = [
     promoBadge: 'FALL / WINTER 2026',
     bannerBg: '#0A444A',
     bannerTextColor: 'light',
-    bannerImageUrl: '/src/assets/images/promo_womens_fall_winter_1797063693109.jpg',
+    bannerImageUrl: '/images/promo_womens_fall_winter_1797063693109.webp',
     requiredTags: ['womens-fall-winter', 'cat-eye', 'oval'],
   },
   {
@@ -1172,7 +1171,7 @@ export const COLLECTIONS: CollectionDefinition[] = [
     promoBadge: 'SPOTLIGHT',
     bannerBg: '#690C19',
     bannerTextColor: 'light',
-    bannerImageUrl: '/src/assets/images/promo_bling_collection_1797063694466.jpg',
+    bannerImageUrl: '/images/promo_bling_collection_1797063694466.webp',
     requiredTags: ['bling-collection', 'trendy-bold', 'premium'],
   },
   {
@@ -1211,7 +1210,7 @@ export const COLLECTIONS: CollectionDefinition[] = [
     promoBadge: 'UV400 POLARIZED',
     bannerBg: '#0B4950',
     bannerTextColor: 'light',
-    bannerImageUrl: '/src/assets/images/promo_all_in_one_sun_1797063695187.jpg',
+    bannerImageUrl: '/images/promo_all_in_one_sun_1797063695187.webp',
     requiredTags: ['sunglasses'],
     subLinks: [
       { label: 'All-In-One Transitions', slug: 'all-in-one' },
@@ -1228,7 +1227,7 @@ export const COLLECTIONS: CollectionDefinition[] = [
     promoBadge: 'OPTICAL TECH',
     bannerBg: '#1E293B',
     bannerTextColor: 'light',
-    bannerImageUrl: '/src/assets/images/promo_night_driving_1797063693799.jpg',
+    bannerImageUrl: '/images/promo_night_driving_1797063693799.webp',
     requiredTags: ['lenses', 'bluelight'],
   },
   {
@@ -1240,7 +1239,7 @@ export const COLLECTIONS: CollectionDefinition[] = [
     promoBadge: 'NIGHT CLARITY',
     bannerBg: '#1E293B',
     bannerTextColor: 'light',
-    bannerImageUrl: '/src/assets/images/promo_night_driving_1797063693799.jpg',
+    bannerImageUrl: '/images/promo_night_driving_1797063693799.webp',
     requiredTags: ['lenses', 'bluelight'],
   },
   {
@@ -1252,7 +1251,7 @@ export const COLLECTIONS: CollectionDefinition[] = [
     promoBadge: 'INDOOR + OUTDOOR',
     bannerBg: '#0B4950',
     bannerTextColor: 'light',
-    bannerImageUrl: '/src/assets/images/promo_all_in_one_sun_1797063695187.jpg',
+    bannerImageUrl: '/images/promo_all_in_one_sun_1797063695187.webp',
     requiredTags: ['all-in-one', 'sunglasses', 'lenses'],
   },
   {
@@ -1310,7 +1309,7 @@ export const COLLECTIONS: CollectionDefinition[] = [
   },
   {
     slug: 'eco-friendly',
-    title: 'Zenni ReMakes — Eco-Friendly',
+    title: 'Lumen ReMakes — Eco-Friendly',
     subtitle: '100% RECYCLED & BIO-BASED ACETATES',
     description:
       'Sustainably crafted optical frames made from GRS-certified recycled resin and renewable bio-acetates.',
@@ -1340,7 +1339,7 @@ export const COLLECTIONS: CollectionDefinition[] = [
   },
   {
     slug: 'premium',
-    title: 'Zenni Atelier & Premium',
+    title: 'Lumen Atelier & Premium',
     subtitle: 'ITALIAN ACETATE & TITANIUM CRAFTSMANSHIP',
     description: 'Elevated finishes, custom hardware, and bespoke beveling from our Atelier design lab.',
     promoBadge: 'ATELIER',
@@ -1394,7 +1393,6 @@ export const COLLECTIONS: CollectionDefinition[] = [
     bannerBg: '#93CADB',
     bannerTextColor: 'dark',
   },
-  // Frame Shape collections
   {
     slug: 'square',
     title: 'Square Eyeglasses & Sunglasses',
@@ -1505,4 +1503,3 @@ export function getProductsForCollection(
     return true;
   });
 }
-

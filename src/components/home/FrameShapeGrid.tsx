@@ -1,31 +1,32 @@
-import { FRAME_SHAPES } from '../../data/catalog';
-import { FrameShape } from '../../types/eyewear';
-import { EyewearFrameSVG } from '../ui/EyewearFrameSVG';
-import { SectionHeader } from '../ui/SectionHeader';
+'use client';
+
+import Link from 'next/link';
+import { FRAME_SHAPES } from '@/data/catalog';
+import { FrameShape } from '@/types/eyewear';
+import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { SectionHeader } from '@/components/ui/SectionHeader';
 
 interface FrameShapeGridProps {
   activeShape: FrameShape | null;
-  onSelectShape: (shape: FrameShape | null) => void;
 }
 
-export function FrameShapeGrid({ activeShape, onSelectShape }: FrameShapeGridProps) {
+export function FrameShapeGrid({ activeShape }: FrameShapeGridProps) {
   return (
     <section className="max-w-[1400px] mx-auto px-4 lg:px-8 py-10 sm:py-12">
       <SectionHeader
         title="SHOP BY FRAME SHAPE"
         subtitle="Find a frame shape that complements your look."
         ctaLabel="Shop all"
-        onCtaClick={() => onSelectShape(null)}
+        ctaHref="/collections/all-frames"
       />
 
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
         {FRAME_SHAPES.map((item) => {
           const isSelected = activeShape === item.id;
           return (
-            <button
+            <Link
               key={item.id}
-              type="button"
-              onClick={() => onSelectShape(isSelected ? null : item.id)}
+              href={`/collections/${item.id}`}
               className="group flex flex-col items-center text-center cursor-pointer focus:outline-none"
             >
               <div
@@ -45,7 +46,7 @@ export function FrameShapeGrid({ activeShape, onSelectShape }: FrameShapeGridPro
               <span className="mt-2.5 font-display font-bold text-xs tracking-wider uppercase text-gray-900 group-hover:text-[#054A50]">
                 {item.label}
               </span>
-            </button>
+            </Link>
           );
         })}
       </div>

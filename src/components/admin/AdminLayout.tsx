@@ -1,4 +1,7 @@
+'use client';
+
 import { ReactNode, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   Bell,
@@ -14,7 +17,7 @@ import {
   ShoppingBag,
   X,
 } from 'lucide-react';
-import { DemoAdminUser } from '../../types/eyewear';
+import type { DemoAdminUser } from '@/types/eyewear';
 
 export type AdminNavTab = 'dashboard' | 'products' | 'orders';
 
@@ -33,21 +36,27 @@ interface AdminLayoutProps {
   lowStockCount: number;
   pendingOrdersCount: number;
   notifications: AdminNotificationItem[];
-  onNavigateTab: (tab: AdminNavTab) => void;
-  onNavigateStorefront: () => void;
+  onClearInspectOrder?: () => void;
   onSignOut: () => void;
   children: ReactNode;
 }
 
 const NAV_ITEMS: {
   id: AdminNavTab;
+  href: string;
   label: string;
   icon: typeof LayoutDashboard;
 }[] = [
-  { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'products', label: 'Products', icon: Glasses },
-  { id: 'orders', label: 'Orders', icon: ShoppingBag },
+  { id: 'dashboard', href: '/admin', label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'products', href: '/admin/products', label: 'Products', icon: Glasses },
+  { id: 'orders', href: '/admin/orders', label: 'Orders', icon: ShoppingBag },
 ];
+
+export function tabToHref(tab: AdminNavTab): string {
+  if (tab === 'products') return '/admin/products';
+  if (tab === 'orders') return '/admin/orders';
+  return '/admin';
+}
 
 export function AdminLayout({
   admin,
@@ -57,8 +66,7 @@ export function AdminLayout({
   lowStockCount,
   pendingOrdersCount,
   notifications,
-  onNavigateTab,
-  onNavigateStorefront,
+  onClearInspectOrder,
   onSignOut,
   children,
 }: AdminLayoutProps) {
@@ -117,10 +125,10 @@ export function AdminLayout({
       >
         {/* Brand Row */}
         <div className="h-16 px-4 border-b border-slate-200 flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => onNavigateTab('dashboard')}
-            className="flex items-center gap-2.5 min-w-0 cursor-pointer text-left"
+          <Link
+            href="/admin"
+            onClick={() => onClearInspectOrder?.()}
+            className="flex items-center gap-2.5 min-w-0 text-left"
           >
             <span className="w-8 h-8 rounded-lg bg-[#054A50] text-white flex items-center justify-center shrink-0">
               <Glasses className="w-4 h-4" />
@@ -130,7 +138,7 @@ export function AdminLayout({
                 LUMEN
               </span>
             )}
-          </button>
+          </Link>
 
           <button
             type="button"
@@ -160,14 +168,14 @@ export function AdminLayout({
             const badge = getTabBadge(item.id);
 
             return (
-              <button
+              <Link
                 key={item.id}
-                type="button"
-                onClick={() => onNavigateTab(item.id)}
+                href={item.href}
+                onClick={() => onClearInspectOrder?.()}
                 title={sidebarCollapsed ? item.label : undefined}
                 className={`w-full flex items-center ${
                   sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
-                } py-2.5 rounded-lg text-sm transition-colors cursor-pointer whitespace-nowrap ${
+                } py-2.5 rounded-lg text-sm transition-colors whitespace-nowrap ${
                   active
                     ? 'bg-[#E3F2F6] text-[#054A50] font-semibold'
                     : 'text-slate-600 font-medium hover:bg-slate-100/80 hover:text-slate-950'
@@ -182,24 +190,23 @@ export function AdminLayout({
                     {badge}
                   </span>
                 )}
-              </button>
+              </Link>
             );
           })}
         </nav>
 
         {/* Bottom Storefront & Sign Out */}
         <div className="p-3 border-t border-slate-200 space-y-1">
-          <button
-            type="button"
-            onClick={onNavigateStorefront}
+          <Link
+            href="/"
             title={sidebarCollapsed ? 'View Storefront' : undefined}
             className={`w-full flex items-center ${
               sidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
-            } py-2 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-950 transition-colors cursor-pointer whitespace-nowrap`}
+            } py-2 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-950 transition-colors whitespace-nowrap`}
           >
             <ExternalLink className="w-4 h-4 shrink-0" />
             {!sidebarCollapsed && <span>View Storefront</span>}
-          </button>
+          </Link>
 
           <button
             type="button"
@@ -249,14 +256,14 @@ export function AdminLayout({
                 const active = activeTab === item.id;
                 const badge = getTabBadge(item.id);
                 return (
-                  <button
+                  <Link
                     key={item.id}
-                    type="button"
+                    href={item.href}
                     onClick={() => {
-                      onNavigateTab(item.id);
+                      onClearInspectOrder?.();
                       setMobileNavOpen(false);
                     }}
-                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm cursor-pointer ${
+                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm ${
                       active
                         ? 'bg-[#E3F2F6] text-[#054A50] font-semibold'
                         : 'text-slate-700 font-medium hover:bg-slate-100'
@@ -271,23 +278,20 @@ export function AdminLayout({
                         {badge}
                       </span>
                     )}
-                  </button>
+                  </Link>
                 );
               })}
             </nav>
 
             <div className="p-3 border-t border-slate-200 space-y-1">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobileNavOpen(false);
-                  onNavigateStorefront();
-                }}
-                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100 cursor-pointer"
+              <Link
+                href="/"
+                onClick={() => setMobileNavOpen(false)}
+                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100"
               >
                 <ExternalLink className="w-4 h-4" />
                 <span>View Storefront</span>
-              </button>
+              </Link>
               <button
                 type="button"
                 onClick={() => {
@@ -370,14 +374,14 @@ export function AdminLayout({
                   ) : (
                     <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
                       {notifications.map((note) => (
-                        <button
+                        <Link
                           key={note.id}
-                          type="button"
+                          href={tabToHref(note.targetTab)}
                           onClick={() => {
                             setNotificationsOpen(false);
-                            onNavigateTab(note.targetTab);
+                            onClearInspectOrder?.();
                           }}
-                          className="w-full px-4 py-2.5 text-left hover:bg-slate-50 transition-colors flex items-start gap-2.5 cursor-pointer"
+                          className="w-full px-4 py-2.5 text-left hover:bg-slate-50 transition-colors flex items-start gap-2.5"
                         >
                           {note.targetTab === 'products' ? (
                             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -392,7 +396,7 @@ export function AdminLayout({
                               {note.detail}
                             </p>
                           </div>
-                        </button>
+                        </Link>
                       ))}
                     </div>
                   )}
@@ -433,17 +437,14 @@ export function AdminLayout({
                     <p className="text-[11px] text-slate-400 mt-0.5">Demo Admin Session</p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setProfileMenuOpen(false);
-                      onNavigateStorefront();
-                    }}
-                    className="w-full px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2 cursor-pointer"
+                  <Link
+                    href="/"
+                    onClick={() => setProfileMenuOpen(false)}
+                    className="w-full px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
                   >
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>Open Storefront</span>
-                  </button>
+                  </Link>
 
                   <button
                     type="button"

@@ -3,7 +3,7 @@ import {
   DemoUser,
   EyewearProduct,
   OrderStatusLabel,
-} from '../types/eyewear';
+} from '@/types/eyewear';
 
 export const ORDER_STATUS_OPTIONS: OrderStatusLabel[] = [
   'Confirmed (Demo)',

@@ -1,3 +1,5 @@
+'use client';
+
 import { Smartphone } from 'lucide-react';
 
 interface AppDownloadBannerProps {
@@ -9,7 +11,7 @@ export function AppDownloadBanner({ onShowAppInfo }: AppDownloadBannerProps) {
     <section className="bg-[#DFF1F6] py-5 px-4">
       <div className="max-w-[960px] mx-auto flex flex-col sm:flex-row items-center justify-center gap-4 sm:gap-8">
         <p className="font-display font-bold text-sm sm:text-base text-gray-950">
-          Download the Zenni App Today!
+          Download the Lumen App Today!
         </p>
 
         <div className="flex items-center gap-3">
@@ -37,7 +39,6 @@ export function AppDownloadBanner({ onShowAppInfo }: AppDownloadBannerProps) {
             </div>
           </button>
 
-          {/* Crisp QR Code SVG */}
           <div className="hidden sm:flex flex-col items-center">
             <span className="text-[9px] font-semibold text-gray-600 mb-0.5">Scan QR Code</span>
             <svg

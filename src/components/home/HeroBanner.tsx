@@ -1,9 +1,13 @@
+'use client';
+
 import { useState } from 'react';
+import Image from 'next/image';
+import Link from 'next/link';
 import { Pause, Play } from 'lucide-react';
-import { HERO_IMAGE_URL } from '../../data/catalog';
+import { HERO_IMAGE_URL } from '@/data/catalog';
 
 interface HeroBannerProps {
-  onShopNow: () => void;
+  onShopNow?: () => void;
 }
 
 export function HeroBanner({ onShopNow }: HeroBannerProps) {
@@ -46,33 +50,33 @@ export function HeroBanner({ onShopNow }: HeroBannerProps) {
           </div>
 
           <div className="mt-6">
-            <button
-              type="button"
+            <Link
+              href="/collections/friends-and-family-sale"
               onClick={onShopNow}
               className="inline-flex items-center justify-center px-7 py-2.5 rounded-full bg-gray-950 text-white text-sm font-semibold hover:bg-gray-800 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer shadow-sm"
             >
               Shop now
-            </button>
+            </Link>
           </div>
         </div>
 
         {/* Right Campaign Portrait Photography */}
         <div className="relative lg:col-span-7 min-h-[240px] lg:min-h-full overflow-hidden">
-          <img
+          <Image
             src={HERO_IMAGE_URL}
             alt="Two smiling models wearing prescription tortoiseshell round and crystal browline glasses"
-            referrerPolicy="no-referrer"
-            className={`w-full h-full object-cover object-center lg:object-right transition-transform duration-700 ${
+            fill
+            priority
+            sizes="(max-width: 1024px) 100vw, 58vw"
+            className={`object-cover object-center lg:object-right transition-transform duration-700 ${
               paused ? 'scale-100' : 'hover:scale-[1.02]'
             }`}
           />
-          {/* Soft left fade blend into pastel background on desktop */}
           <div
             className="hidden lg:block absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-[#D9EEF4] to-transparent pointer-events-none"
             aria-hidden="true"
           />
 
-          {/* Decorative 4-Point Sparkles matching reference */}
           <svg
             className={`absolute left-8 bottom-8 w-8 h-8 text-[#F7D426] pointer-events-none ${
               paused ? '' : 'animate-pulse'
@@ -100,7 +104,6 @@ export function HeroBanner({ onShopNow }: HeroBannerProps) {
             <path d="M12 0L14.8 9.2L24 12L14.8 14.8L12 24L9.2 14.8L0 12L9.2 9.2L12 0Z" />
           </svg>
 
-          {/* Pause Animation Toggle */}
           <button
             type="button"
             onClick={() => setPaused(!paused)}

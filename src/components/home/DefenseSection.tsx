@@ -1,13 +1,13 @@
+'use client';
+
 import { useState } from 'react';
+import Image from 'next/image';
+import Link from 'next/link';
 import { MoonStar, ShieldCheck, Sun } from 'lucide-react';
-import { DEFENSE_CARDS } from '../../data/catalog';
-import { SectionHeader } from '../ui/SectionHeader';
+import { DEFENSE_CARDS } from '@/data/catalog';
+import { SectionHeader } from '@/components/ui/SectionHeader';
 
-interface DefenseSectionProps {
-  onSelectDefense: (filterTag: string) => void;
-}
-
-export function DefenseSection({ onSelectDefense }: DefenseSectionProps) {
+export function DefenseSection() {
   const [activeIndex, setActiveIndex] = useState(0);
 
   const renderBadgeIcon = (icon?: 'night' | 'uv' | 'bluelight') => {
@@ -40,12 +40,22 @@ export function DefenseSection({ onSelectDefense }: DefenseSectionProps) {
           >
             {card.imageUrl ? (
               <>
-                <img
-                  src={card.imageUrl}
-                  alt={card.title}
-                  referrerPolicy="no-referrer"
-                  className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
-                />
+                {card.imageUrl.startsWith('/') ? (
+                  <Image
+                    src={card.imageUrl}
+                    alt={card.title}
+                    fill
+                    sizes="(max-width: 768px) 100vw, 33vw"
+                    className="object-cover object-center transition-transform duration-500 group-hover:scale-105"
+                  />
+                ) : (
+                  <img
+                    src={card.imageUrl}
+                    alt={card.title}
+                    referrerPolicy="no-referrer"
+                    className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
+                  />
+                )}
                 <div
                   className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/45 to-black/15"
                   aria-hidden="true"
@@ -63,7 +73,6 @@ export function DefenseSection({ onSelectDefense }: DefenseSectionProps) {
               </svg>
             )}
 
-            {/* Top Row: Copy + Corner Lens Shield Badge */}
             <div className="relative z-10 flex items-start justify-between gap-3">
               <div className="max-w-[230px]">
                 <h3 className="font-display font-extrabold text-lg sm:text-xl leading-tight uppercase">
@@ -79,19 +88,17 @@ export function DefenseSection({ onSelectDefense }: DefenseSectionProps) {
             </div>
 
             <div className="relative z-10 mt-6">
-              <button
-                type="button"
-                onClick={() => onSelectDefense(card.collectionSlug)}
+              <Link
+                href={`/collections/${card.collectionSlug}`}
                 className="inline-flex items-center justify-center px-5 py-1.5 rounded-full bg-gray-950/90 border border-white/20 text-white text-xs font-semibold hover:bg-gray-950 transition-colors cursor-pointer whitespace-nowrap"
               >
                 {card.ctaLabel}
-              </button>
+              </Link>
             </div>
           </div>
         ))}
       </div>
 
-      {/* Pagination Dots */}
       <div className="flex items-center justify-center gap-2 mt-4">
         {DEFENSE_CARDS.map((card, idx) => (
           <button

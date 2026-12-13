@@ -1,12 +1,14 @@
+'use client';
+
 import { useMemo, useState } from 'react';
 import { CheckCircle2, MessageSquarePlus, Star, ThumbsUp, X } from 'lucide-react';
-import { computeReviewStats } from '../../lib/data';
+import { computeReviewStats } from '@/lib/data';
 import {
   EyewearProduct,
   ProductReview,
   ReviewFitRating,
   ReviewQualityRating,
-} from '../../types/eyewear';
+} from '@/types/eyewear';
 
 interface ProductReviewsSectionProps {
   product: EyewearProduct;
@@ -31,7 +33,6 @@ export function ProductReviewsSection({
   const [starFilter, setStarFilter] = useState<number | null>(null);
   const [verifiedOnly, setVerifiedOnly] = useState(false);
 
-  // Review composer form state
   const [formOpen, setFormOpen] = useState(false);
   const [author, setAuthor] = useState('');
   const [rating, setRating] = useState<1 | 2 | 3 | 4 | 5>(5);
@@ -96,7 +97,6 @@ export function ProductReviewsSection({
   return (
     <section id="customer-reviews" className="border-t border-gray-200 bg-white py-12">
       <div className="max-w-[1400px] mx-auto px-4 lg:px-8">
-        {/* Section Header */}
         <div className="flex flex-wrap items-center justify-between gap-4 pb-6 border-b border-gray-200">
           <div>
             <h2 className="font-display font-extrabold text-2xl sm:text-[26px] text-gray-950 tracking-tight">
@@ -127,7 +127,6 @@ export function ProductReviewsSection({
           </div>
         )}
 
-        {/* Inline Write a Review Form */}
         {formOpen && (
           <form
             onSubmit={handleFormSubmit}
@@ -297,9 +296,7 @@ export function ProductReviewsSection({
           </form>
         )}
 
-        {/* 3-Column Rating Summary Snapshot */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8 py-8 border-b border-gray-200 items-start">
-          {/* Overall Rating */}
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-gray-500">
               Overall Rating
@@ -328,7 +325,6 @@ export function ProductReviewsSection({
             </div>
           </div>
 
-          {/* 5-to-1 Star Distribution Bars */}
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2.5">
               Rating Snapshot
@@ -367,7 +363,6 @@ export function ProductReviewsSection({
             </div>
           </div>
 
-          {/* Average Fit & Quality Meters */}
           <div className="space-y-5">
             <p className="text-xs font-bold uppercase tracking-wider text-gray-500">
               Average Customer Ratings
@@ -410,7 +405,6 @@ export function ProductReviewsSection({
           </div>
         </div>
 
-        {/* Filter & Sort Controls */}
         <div className="flex flex-wrap items-center justify-between gap-3 py-4 border-b border-gray-200">
           <div className="flex flex-wrap items-center gap-2.5 text-xs">
             <label htmlFor="reviews-sort" className="font-semibold text-gray-700">
@@ -456,7 +450,6 @@ export function ProductReviewsSection({
           </p>
         </div>
 
-        {/* Individual Review List */}
         {visibleReviews.length === 0 ? (
           <div className="py-10 text-center text-sm text-gray-600">
             <p>No reviews match the selected filter.</p>

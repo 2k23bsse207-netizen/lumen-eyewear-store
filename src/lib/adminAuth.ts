@@ -1,5 +1,5 @@
-import { DemoAdminSession, DemoAdminUser } from '../types/eyewear';
-import { appConfig } from '../config/env';
+import { DemoAdminSession, DemoAdminUser } from '@/types/eyewear';
+import { appConfig } from '@/config/env';
 
 /**
  * Frontend-only Demo Admin Authentication Boundary.

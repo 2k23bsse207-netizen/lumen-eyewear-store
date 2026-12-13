@@ -1,3 +1,5 @@
+'use client';
+
 import { FormEvent, useState } from 'react';
 import { CheckCircle2, Facebook, Instagram, Share2, Youtube } from 'lucide-react';
 

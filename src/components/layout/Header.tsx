@@ -1,4 +1,7 @@
+'use client';
+
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import {
   Award,
   Camera,
@@ -25,8 +28,8 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { PRIMARY_NAV_CATEGORIES, QUICK_FILTER_CHIPS } from '../../data/catalog';
-import { DemoUser, QuickFilterChip } from '../../types/eyewear';
+import { PRIMARY_NAV_CATEGORIES, QUICK_FILTER_CHIPS } from '@/data/catalog';
+import { DemoUser, QuickFilterChip } from '@/types/eyewear';
 
 interface HeaderProps {
   searchQuery: string;
@@ -34,17 +37,14 @@ interface HeaderProps {
   activeFilter: string | null;
   activeCollectionSlug?: string | null;
   onSelectFilter: (filterId: string | null) => void;
-  onSelectCollection: (slug: string) => void;
   cartCount: number;
   favoritesCount: number;
   currentUser: DemoUser | null;
   onOpenCart: () => void;
   onOpenFavorites: () => void;
   onOpenOrders: () => void;
-  onNavigateAccount: (path: string) => void;
   onSignOut: () => void;
   onOpenTryOn: () => void;
-  onNavigateHome?: () => void;
 }
 
 function renderChipIcon(iconName: QuickFilterChip['iconName']) {
@@ -79,17 +79,14 @@ export function Header({
   activeFilter,
   activeCollectionSlug,
   onSelectFilter,
-  onSelectCollection,
   cartCount,
   favoritesCount,
   currentUser,
   onOpenCart,
   onOpenFavorites,
   onOpenOrders,
-  onNavigateAccount,
   onSignOut,
   onOpenTryOn,
-  onNavigateHome,
 }: HeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
@@ -127,22 +124,16 @@ export function Header({
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
-            <a
+            <Link
               href="/"
-              onClick={(e) => {
-                e.preventDefault();
+              onClick={() => {
                 onSelectFilter(null);
                 onSearchChange('');
-                if (onNavigateHome) {
-                  onNavigateHome();
-                } else {
-                  window.scrollTo({ top: 0, behavior: 'auto' });
-                }
               }}
               className="font-display font-extrabold text-2xl sm:text-[26px] tracking-[0.06em] text-[#054A50] whitespace-nowrap shrink-0 flex items-center"
             >
-              ZENNI
-            </a>
+              LUMEN
+            </Link>
           </div>
 
           {/* Search Input */}
@@ -229,79 +220,61 @@ export function Header({
                           {currentUser.email}
                         </p>
                       </div>
-                      <button
-                        type="button"
+                      <Link
+                        href="/account"
                         role="menuitem"
-                        onClick={() => {
-                          setAccountMenuOpen(false);
-                          onNavigateAccount('/account');
-                        }}
-                        className="w-full px-4 py-2 text-left text-xs font-semibold text-gray-800 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5 cursor-pointer"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="w-full px-4 py-2 text-left text-xs font-semibold text-gray-800 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5"
                       >
                         <User className="w-3.5 h-3.5" />
                         <span>My Account</span>
-                      </button>
-                      <button
-                        type="button"
+                      </Link>
+                      <Link
+                        href="/account/orders"
                         role="menuitem"
-                        onClick={() => {
-                          setAccountMenuOpen(false);
-                          onNavigateAccount('/account/orders');
-                        }}
-                        className="w-full px-4 py-2 text-left text-xs font-medium text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5 cursor-pointer"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5"
                       >
                         <Package className="w-3.5 h-3.5" />
                         <span>Order History</span>
-                      </button>
-                      <button
-                        type="button"
+                      </Link>
+                      <Link
+                        href="/account/addresses"
                         role="menuitem"
-                        onClick={() => {
-                          setAccountMenuOpen(false);
-                          onNavigateAccount('/account/addresses');
-                        }}
-                        className="w-full px-4 py-2 text-left text-xs font-medium text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5 cursor-pointer"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5"
                       >
                         <MapPin className="w-3.5 h-3.5" />
                         <span>Saved Addresses</span>
-                      </button>
-                      <button
-                        type="button"
+                      </Link>
+                      <Link
+                        href="/account/wishlist"
                         role="menuitem"
-                        onClick={() => {
-                          setAccountMenuOpen(false);
-                          onNavigateAccount('/account/wishlist');
-                        }}
-                        className="w-full px-4 py-2 text-left text-xs font-medium text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5 cursor-pointer"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5"
                       >
                         <Heart className="w-3.5 h-3.5" />
                         <span>Wishlist ({favoritesCount})</span>
-                      </button>
-                      <button
-                        type="button"
+                      </Link>
+                      <Link
+                        href="/account/settings"
                         role="menuitem"
-                        onClick={() => {
-                          setAccountMenuOpen(false);
-                          onNavigateAccount('/account/settings');
-                        }}
-                        className="w-full px-4 py-2 text-left text-xs font-medium text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5 cursor-pointer"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="w-full px-4 py-2 text-left text-xs font-medium text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5"
                       >
                         <Settings className="w-3.5 h-3.5" />
                         <span>Account Settings</span>
-                      </button>
+                      </Link>
                       <div className="my-1 border-t border-gray-100" />
-                      <button
-                        type="button"
+                      <Link
+                        href="/admin/login"
                         role="menuitem"
-                        onClick={() => {
-                          setAccountMenuOpen(false);
-                          onNavigateAccount('/admin/login');
-                        }}
-                        className="w-full px-4 py-2 text-left text-xs font-semibold text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5 cursor-pointer"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="w-full px-4 py-2 text-left text-xs font-semibold text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5"
                       >
                         <ShieldCheck className="w-3.5 h-3.5 text-[#054A50]" />
                         <span>Admin Portal</span>
-                      </button>
+                      </Link>
                       <button
                         type="button"
                         role="menuitem"
@@ -323,43 +296,34 @@ export function Header({
                           Demo authentication · Saved locally
                         </p>
                       </div>
-                      <button
-                        type="button"
+                      <Link
+                        href="/login"
                         role="menuitem"
-                        onClick={() => {
-                          setAccountMenuOpen(false);
-                          onNavigateAccount('/login');
-                        }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-bold text-[#054A50] hover:bg-[#E3F2F6] flex items-center gap-2.5 cursor-pointer"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="w-full px-4 py-2.5 text-left text-xs font-bold text-[#054A50] hover:bg-[#E3F2F6] flex items-center gap-2.5"
                       >
                         <User className="w-3.5 h-3.5" />
                         <span>Sign In</span>
-                      </button>
-                      <button
-                        type="button"
+                      </Link>
+                      <Link
+                        href="/register"
                         role="menuitem"
-                        onClick={() => {
-                          setAccountMenuOpen(false);
-                          onNavigateAccount('/register');
-                        }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-semibold text-gray-800 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5 cursor-pointer"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="w-full px-4 py-2.5 text-left text-xs font-semibold text-gray-800 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5"
                       >
                         <UserPlus className="w-3.5 h-3.5" />
                         <span>Register / Create Account</span>
-                      </button>
+                      </Link>
                       <div className="my-1 border-t border-gray-100" />
-                      <button
-                        type="button"
+                      <Link
+                        href="/admin/login"
                         role="menuitem"
-                        onClick={() => {
-                          setAccountMenuOpen(false);
-                          onNavigateAccount('/admin/login');
-                        }}
-                        className="w-full px-4 py-2.5 text-left text-xs font-semibold text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5 cursor-pointer"
+                        onClick={() => setAccountMenuOpen(false)}
+                        className="w-full px-4 py-2.5 text-left text-xs font-semibold text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5"
                       >
                         <ShieldCheck className="w-3.5 h-3.5 text-[#054A50]" />
                         <span>Admin Portal</span>
-                      </button>
+                      </Link>
                     </>
                   )}
                 </div>
@@ -439,30 +403,43 @@ export function Header({
             const isActive =
               (item.collectionSlug && activeCollectionSlug === item.collectionSlug) ||
               activeFilter === item.filterTag;
+            const cls = `whitespace-nowrap shrink-0 flex items-center gap-1 py-1 border-b-2 transition-colors cursor-pointer ${
+              isActive
+                ? 'border-[#054A50] text-[#054A50] font-semibold'
+                : item.highlight
+                ? 'border-transparent text-[#09737D] hover:border-[#09737D] font-semibold'
+                : 'border-transparent text-gray-800 hover:text-[#054A50] hover:border-gray-300'
+            }`;
+
+            if (item.id === 'try-on' || !item.collectionSlug) {
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => {
+                    if (item.id === 'try-on') {
+                      onOpenTryOn();
+                    } else {
+                      onSelectFilter(isActive ? null : item.filterTag);
+                    }
+                  }}
+                  className={cls}
+                >
+                  {item.isDeal && <Tag className="w-3.5 h-3.5 text-rose-600" />}
+                  <span>{item.label}</span>
+                </button>
+              );
+            }
+
             return (
-              <button
+              <Link
                 key={item.id}
-                type="button"
-                onClick={() => {
-                  if (item.id === 'try-on') {
-                    onOpenTryOn();
-                  } else if (item.collectionSlug) {
-                    onSelectCollection(item.collectionSlug);
-                  } else {
-                    onSelectFilter(isActive ? null : item.filterTag);
-                  }
-                }}
-                className={`whitespace-nowrap shrink-0 flex items-center gap-1 py-1 border-b-2 transition-colors cursor-pointer ${
-                  isActive
-                    ? 'border-[#054A50] text-[#054A50] font-semibold'
-                    : item.highlight
-                    ? 'border-transparent text-[#09737D] hover:border-[#09737D] font-semibold'
-                    : 'border-transparent text-gray-800 hover:text-[#054A50] hover:border-gray-300'
-                }`}
+                href={`/collections/${item.collectionSlug}`}
+                className={cls}
               >
                 {item.isDeal && <Tag className="w-3.5 h-3.5 text-rose-600" />}
                 <span>{item.label}</span>
-              </button>
+              </Link>
             );
           })}
         </nav>
@@ -474,10 +451,9 @@ export function Header({
               const isSelected =
                 activeCollectionSlug === chip.collectionSlug || activeFilter === chip.id;
               return (
-                <button
+                <Link
                   key={chip.id}
-                  type="button"
-                  onClick={() => onSelectCollection(chip.collectionSlug)}
+                  href={`/collections/${chip.collectionSlug}`}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     isSelected
                       ? 'bg-[#054A50] text-white border-[#054A50]'
@@ -486,7 +462,7 @@ export function Header({
                 >
                   {!isSelected && renderChipIcon(chip.iconName)}
                   <span>{chip.label}</span>
-                </button>
+                </Link>
               );
             })}
           </div>
@@ -496,63 +472,64 @@ export function Header({
       {/* Mobile Dropdown Drawer */}
       {mobileMenuOpen && (
         <div className="lg:hidden border-t border-gray-200 bg-white px-4 py-3 space-y-1 shadow-lg">
-          {PRIMARY_NAV_CATEGORIES.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                if (item.id === 'try-on') {
-                  onOpenTryOn();
-                } else if (item.collectionSlug) {
-                  onSelectCollection(item.collectionSlug);
-                } else {
-                  onSelectFilter(activeFilter === item.filterTag ? null : item.filterTag);
-                }
-              }}
-              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-gray-800 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center justify-between cursor-pointer"
-            >
-              <span>{item.label}</span>
-              {item.isDeal && <Tag className="w-4 h-4 text-rose-600" />}
-            </button>
-          ))}
+          {PRIMARY_NAV_CATEGORIES.map((item) =>
+            item.id === 'try-on' || !item.collectionSlug ? (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  if (item.id === 'try-on') {
+                    onOpenTryOn();
+                  } else {
+                    onSelectFilter(activeFilter === item.filterTag ? null : item.filterTag);
+                  }
+                }}
+                className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-gray-800 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center justify-between cursor-pointer"
+              >
+                <span>{item.label}</span>
+                {item.isDeal && <Tag className="w-4 h-4 text-rose-600" />}
+              </button>
+            ) : (
+              <Link
+                key={item.id}
+                href={`/collections/${item.collectionSlug}`}
+                onClick={() => setMobileMenuOpen(false)}
+                className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-gray-800 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center justify-between"
+              >
+                <span>{item.label}</span>
+                {item.isDeal && <Tag className="w-4 h-4 text-rose-600" />}
+              </Link>
+            )
+          )}
 
           <div className="pt-2 mt-2 border-t border-gray-200 space-y-1">
             {currentUser ? (
               <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onNavigateAccount('/account');
-                  }}
-                  className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold text-[#054A50] hover:bg-[#E3F2F6] flex items-center gap-2 cursor-pointer"
+                <Link
+                  href="/account"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-bold text-[#054A50] hover:bg-[#E3F2F6] flex items-center gap-2"
                 >
                   <User className="w-4 h-4" />
                   <span>My Account ({currentUser.firstName})</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onNavigateAccount('/account/orders');
-                  }}
-                  className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-gray-800 hover:bg-[#E3F2F6] flex items-center gap-2 cursor-pointer"
+                </Link>
+                <Link
+                  href="/account/orders"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-gray-800 hover:bg-[#E3F2F6] flex items-center gap-2"
                 >
                   <Package className="w-4 h-4" />
                   <span>Order History</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onNavigateAccount('/account/settings');
-                  }}
-                  className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-gray-800 hover:bg-[#E3F2F6] flex items-center gap-2 cursor-pointer"
+                </Link>
+                <Link
+                  href="/account/settings"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-gray-800 hover:bg-[#E3F2F6] flex items-center gap-2"
                 >
                   <Settings className="w-4 h-4" />
                   <span>Account Settings</span>
-                </button>
+                </Link>
                 <button
                   type="button"
                   onClick={() => {
@@ -567,40 +544,31 @@ export function Header({
               </>
             ) : (
               <div className="grid grid-cols-2 gap-2 pt-1">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onNavigateAccount('/login');
-                  }}
-                  className="px-3 py-2.5 rounded-lg bg-[#054A50] text-white text-xs font-bold text-center cursor-pointer"
+                <Link
+                  href="/login"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="px-3 py-2.5 rounded-lg bg-[#054A50] text-white text-xs font-bold text-center"
                 >
                   Sign In
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMobileMenuOpen(false);
-                    onNavigateAccount('/register');
-                  }}
-                  className="px-3 py-2.5 rounded-lg border border-gray-300 bg-white text-gray-900 text-xs font-bold text-center cursor-pointer"
+                </Link>
+                <Link
+                  href="/register"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="px-3 py-2.5 rounded-lg border border-gray-300 bg-white text-gray-900 text-xs font-bold text-center"
                 >
                   Register
-                </button>
+                </Link>
               </div>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setMobileMenuOpen(false);
-                onNavigateAccount('/admin/login');
-              }}
-              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2 cursor-pointer"
+            <Link
+              href="/admin/login"
+              onClick={() => setMobileMenuOpen(false)}
+              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2"
             >
               <ShieldCheck className="w-4 h-4 text-[#054A50]" />
               <span>Admin Portal</span>
-            </button>
+            </Link>
           </div>
         </div>
       )}

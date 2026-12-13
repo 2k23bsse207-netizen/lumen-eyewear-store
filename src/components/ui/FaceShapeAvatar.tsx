@@ -1,4 +1,4 @@
-import { FaceShapeItem } from '../../types/eyewear';
+import { FaceShapeItem } from '@/types/eyewear';
 
 interface FaceShapeAvatarProps {
   item: FaceShapeItem;
@@ -85,14 +85,11 @@ export function FaceShapeAvatar({ item }: FaceShapeAvatarProps) {
       aria-label={`${item.label} face shape guide`}
     >
       {renderBackShape()}
-      {/* Shoulders */}
       <path
         d="M 34,116 C 36,96 48,90 64,90 C 80,90 92,96 94,116"
         fill="#1E293B"
       />
-      {/* Neck */}
       <rect x="56" y="79" width="16" height="16" rx="6" fill={item.skinTone} />
-      {/* Hair Back */}
       {(item.hairStyle === 'waves' || item.hairStyle === 'long') && (
         <path
           d="M 36,56 C 34,34 48,24 64,24 C 80,24 94,34 92,56 L 94,94 L 34,94 Z"
@@ -105,12 +102,10 @@ export function FaceShapeAvatar({ item }: FaceShapeAvatarProps) {
           fill={item.hairColor}
         />
       )}
-      {/* Face */}
       <path
         d="M 42,56 C 42,38 52,30 64,30 C 76,30 86,38 86,56 C 86,74 76,86 64,86 C 52,86 42,74 42,56 Z"
         fill={item.skinTone}
       />
-      {/* Top Hair */}
       {item.hairStyle === 'short' || item.hairStyle === 'curly' ? (
         <path
           d="M 41,52 C 40,31 51,22 64,22 C 77,22 88,31 87,52 C 83,42 75,38 64,38 C 53,38 45,42 41,52 Z"
@@ -122,11 +117,9 @@ export function FaceShapeAvatar({ item }: FaceShapeAvatarProps) {
           fill={item.hairColor}
         />
       )}
-      {/* Facial Features */}
       <circle cx="51" cy="63" r="1.8" fill="#1F2937" />
       <circle cx="77" cy="63" r="1.8" fill="#1F2937" />
       <path d="M 56,74 Q 64,80 72,74" stroke="#9F5347" strokeWidth="2.2" strokeLinecap="round" fill="none" />
-      {/* Eyewear */}
       {renderGlasses()}
     </svg>
   );

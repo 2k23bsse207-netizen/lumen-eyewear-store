@@ -1,17 +1,14 @@
+'use client';
+
+import Link from 'next/link';
 import { ArrowLeft, Glasses } from 'lucide-react';
-import { HOLIDAY_BEST_SELLERS } from '../../lib/data';
+import { HOLIDAY_BEST_SELLERS } from '@/lib/data';
 
 interface ProductNotFoundProps {
   slug: string;
-  onBackHome: () => void;
-  onNavigateToProduct: (slug: string) => void;
 }
 
-export function ProductNotFound({
-  slug,
-  onBackHome,
-  onNavigateToProduct,
-}: ProductNotFoundProps) {
+export function ProductNotFound({ slug }: ProductNotFoundProps) {
   return (
     <section className="max-w-[780px] mx-auto px-4 py-16 sm:py-24 text-center">
       <div className="w-16 h-16 rounded-2xl bg-[#E3F2F6] text-[#054A50] flex items-center justify-center mx-auto mb-5">
@@ -29,14 +26,13 @@ export function ProductNotFound({
       </p>
 
       <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
-        <button
-          type="button"
-          onClick={onBackHome}
-          className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors cursor-pointer"
+        <Link
+          href="/"
+          className="inline-flex items-center gap-2 px-6 py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
           <span>Back to Homepage</span>
-        </button>
+        </Link>
       </div>
 
       <div className="mt-12 pt-8 border-t border-gray-200">
@@ -45,14 +41,13 @@ export function ProductNotFound({
         </p>
         <div className="flex flex-wrap items-center justify-center gap-2.5">
           {HOLIDAY_BEST_SELLERS.slice(0, 4).map((item) => (
-            <button
+            <Link
               key={item.id}
-              type="button"
-              onClick={() => onNavigateToProduct(item.slug)}
-              className="px-4 py-2 rounded-full border border-gray-300 bg-white text-xs font-semibold text-gray-800 hover:border-[#054A50] hover:text-[#054A50] transition-colors cursor-pointer"
+              href={`/products/${item.slug}`}
+              className="px-4 py-2 rounded-full border border-gray-300 bg-white text-xs font-semibold text-gray-800 hover:border-[#054A50] hover:text-[#054A50] transition-colors"
             >
               {item.name} · ${item.price.toFixed(2)}
-            </button>
+            </Link>
           ))}
         </div>
       </div>

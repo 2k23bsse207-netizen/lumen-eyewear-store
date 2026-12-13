@@ -1,3 +1,5 @@
+'use client';
+
 import { useState } from 'react';
 import {
   Check,
@@ -11,7 +13,7 @@ import {
   Star,
   Truck,
 } from 'lucide-react';
-import { EyewearProduct, FrameSwatch, LensTintType } from '../../types/eyewear';
+import { EyewearProduct, FrameSwatch, LensTintType } from '@/types/eyewear';
 
 export interface LensPackageOption {
   id: string;
@@ -91,7 +93,6 @@ export function ProductPurchasePanel({
 
   return (
     <div className="lg:sticky lg:top-28 space-y-5">
-      {/* Title, Brand, SKU & Ratings */}
       <div>
         <div className="flex items-center gap-2 text-xs text-gray-500">
           <span className="font-semibold uppercase tracking-wider text-[#054A50]">
@@ -138,7 +139,6 @@ export function ProductPurchasePanel({
         </div>
       </div>
 
-      {/* Price Block */}
       <div className="pb-4 border-b border-gray-200">
         <div className="flex items-baseline gap-2.5 tabular-nums flex-wrap">
           <span className="font-display font-extrabold text-3xl text-gray-950">
@@ -155,14 +155,35 @@ export function ProductPurchasePanel({
         </div>
         <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-gray-600">
           <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-800 font-semibold tabular-nums">
-            Size: {product.specifications.lensWidthMm} □ {product.specifications.bridgeWidthMm} &ndash; {product.specifications.templeLengthMm} ({product.specifications.sizeLabel})
+            Size: {product.specifications.lensWidthMm} □{' '}
+            {product.specifications.bridgeWidthMm} &ndash;{' '}
+            {product.specifications.templeLengthMm} ({product.specifications.sizeLabel})
           </span>
           <span>·</span>
           <span>FSA / HSA eligible</span>
+          {typeof product.stock === 'number' && (
+            <>
+              <span>·</span>
+              <span
+                className={`font-semibold ${
+                  product.stock <= 0
+                    ? 'text-rose-700'
+                    : product.stock <= 10
+                    ? 'text-amber-700'
+                    : 'text-emerald-700'
+                }`}
+              >
+                {product.stock <= 0
+                  ? 'Out of stock'
+                  : product.stock <= 10
+                  ? `Only ${product.stock} left in stock`
+                  : 'In stock'}
+              </span>
+            </>
+          )}
         </div>
       </div>
 
-      {/* Frame Color Selector */}
       <div>
         <div className="flex items-center justify-between text-xs mb-2.5">
           <span className="font-bold uppercase tracking-wider text-gray-900">
@@ -171,7 +192,11 @@ export function ProductPurchasePanel({
           <span className="font-medium text-gray-600">{selectedSwatch.name}</span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5" role="radiogroup" aria-label="Select frame color">
+        <div
+          className="flex flex-wrap items-center gap-2.5"
+          role="radiogroup"
+          aria-label="Select frame color"
+        >
           {product.swatches.map((sw) => {
             const active = sw.id === selectedSwatch.id;
             return (
@@ -203,7 +228,6 @@ export function ProductPurchasePanel({
         </div>
       </div>
 
-      {/* Quick Lens Preview Selection */}
       <div>
         <div className="flex items-center justify-between mb-2">
           <span className="text-xs font-bold uppercase tracking-wider text-gray-900">
@@ -246,7 +270,6 @@ export function ProductPurchasePanel({
         </div>
       </div>
 
-      {/* Primary Action: Select Lenses & Customize + Secondary Quick Add */}
       <div className="pt-1 space-y-2.5">
         <div className="flex items-center gap-2.5">
           <button
@@ -258,7 +281,6 @@ export function ProductPurchasePanel({
             <span>Select Lenses &amp; Prescription</span>
           </button>
 
-          {/* Wishlist Toggle */}
           <button
             type="button"
             onClick={onToggleFavorite}
@@ -273,7 +295,6 @@ export function ProductPurchasePanel({
           </button>
         </div>
 
-        {/* Quantity & Instant Quick-Add Row */}
         <div className="flex items-center gap-2.5">
           <div
             className="inline-flex items-center border border-gray-300 rounded-full h-11 px-2 bg-white shrink-0"
@@ -318,7 +339,8 @@ export function ProductPurchasePanel({
               <>
                 <ShoppingBag className="w-3.5 h-3.5" />
                 <span className="tabular-nums">
-                  Quick Add ({selectedLens.label.split(' ')[0]}) &mdash; ${totalLinePrice.toFixed(2)}
+                  Quick Add ({selectedLens.label.split(' ')[0]}) &mdash; $
+                  {totalLinePrice.toFixed(2)}
                 </span>
               </>
             )}
@@ -326,17 +348,24 @@ export function ProductPurchasePanel({
         </div>
       </div>
 
-      {/* Zenni / Lumen Included Value & Shipping Card */}
       <div className="rounded-xl bg-[#F6F9FA] border border-gray-200/80 p-4 space-y-2.5 text-xs text-gray-700">
         <div className="pb-2.5 border-b border-gray-200/80 space-y-1">
           <p className="font-display font-bold text-[11px] uppercase tracking-wider text-[#054A50]">
             Every Frame Price Includes:
           </p>
           <div className="grid grid-cols-2 gap-1 text-[11px] text-gray-700">
-            <span className="flex items-center gap-1"><Check className="w-3 h-3 text-[#054A50]" /> High-quality frame</span>
-            <span className="flex items-center gap-1"><Check className="w-3 h-3 text-[#054A50]" /> Basic prescription lenses</span>
-            <span className="flex items-center gap-1"><Check className="w-3 h-3 text-[#054A50]" /> Anti-scratch coating</span>
-            <span className="flex items-center gap-1"><Check className="w-3 h-3 text-[#054A50]" /> 100% UV protection</span>
+            <span className="flex items-center gap-1">
+              <Check className="w-3 h-3 text-[#054A50]" /> High-quality frame
+            </span>
+            <span className="flex items-center gap-1">
+              <Check className="w-3 h-3 text-[#054A50]" /> Basic prescription lenses
+            </span>
+            <span className="flex items-center gap-1">
+              <Check className="w-3 h-3 text-[#054A50]" /> Anti-scratch coating
+            </span>
+            <span className="flex items-center gap-1">
+              <Check className="w-3 h-3 text-[#054A50]" /> 100% UV protection
+            </span>
           </div>
         </div>
         <div className="flex items-start gap-2.5">

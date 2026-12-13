@@ -367,4 +367,3 @@ export interface DemoAdminSession {
   isAuthenticated: boolean;
   admin: DemoAdminUser | null;
 }
-

@@ -1,7 +1,10 @@
+import Link from 'next/link';
+
 interface SectionHeaderProps {
   title: string;
   subtitle?: string;
   ctaLabel?: string;
+  ctaHref?: string;
   onCtaClick?: () => void;
   theme?: 'light' | 'dark';
   centered?: boolean;
@@ -11,6 +14,7 @@ export function SectionHeader({
   title,
   subtitle,
   ctaLabel = 'Shop all',
+  ctaHref,
   onCtaClick,
   theme = 'light',
   centered = false,
@@ -40,6 +44,12 @@ export function SectionHeader({
     );
   }
 
+  const ctaCls = `px-5 py-2 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+    isDark
+      ? 'bg-white text-gray-950 hover:bg-gray-100'
+      : 'bg-gray-950 text-white hover:bg-gray-800'
+  }`;
+
   return (
     <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
       <div>
@@ -61,19 +71,15 @@ export function SectionHeader({
         )}
       </div>
 
-      {onCtaClick && (
-        <button
-          type="button"
-          onClick={onCtaClick}
-          className={`px-5 py-2 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-            isDark
-              ? 'bg-white text-gray-950 hover:bg-gray-100'
-              : 'bg-gray-950 text-white hover:bg-gray-800'
-          }`}
-        >
+      {ctaHref ? (
+        <Link href={ctaHref} className={ctaCls}>
+          {ctaLabel}
+        </Link>
+      ) : onCtaClick ? (
+        <button type="button" onClick={onCtaClick} className={ctaCls}>
           {ctaLabel}
         </button>
-      )}
+      ) : null}
     </div>
   );
 }

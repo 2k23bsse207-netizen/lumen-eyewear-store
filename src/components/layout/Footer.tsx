@@ -1,18 +1,40 @@
+'use client';
+
+import Link from 'next/link';
 import { Award, Mail, MessageSquare, Phone, ShieldCheck } from 'lucide-react';
-import { FOOTER_COLUMNS } from '../../data/catalog';
-import { appConfig } from '../../config/env';
+import { FOOTER_COLUMNS } from '@/data/catalog';
+import { appConfig } from '@/config/env';
 
 interface FooterProps {
   onSelectLink: (label: string) => void;
+}
+
+function getCollectionHrefForFooterLabel(label: string): string | null {
+  const lower = label.toLowerCase();
+  if (lower.includes('sale') || lower.includes('deal')) return '/collections/on-sale';
+  if (lower.includes('sunglass')) return '/collections/sunglasses';
+  if (lower.includes('eyeglass')) return '/collections/eyeglasses';
+  if (lower.includes('blue light')) return '/collections/bluelight';
+  if (lower.includes('sport')) return '/collections/sports';
+  if (lower.includes('round')) return '/collections/round';
+  if (lower.includes('square')) return '/collections/square';
+  if (lower.includes('cat-eye')) return '/collections/cat-eye';
+  if (lower.includes('aviator')) return '/collections/aviator';
+  if (lower.includes('browline')) return '/collections/browline';
+  if (lower.includes('oversized')) return '/collections/oversized';
+  if (lower.includes('holiday best')) return '/collections/holiday-best-sellers';
+  if (lower.includes('bling')) return '/collections/bling-collection';
+  if (lower.includes('eco-friendly')) return '/collections/eco-friendly';
+  if (lower.includes('fall/winter')) return '/collections/womens-fall-winter';
+  if (lower === 'admin portal') return '/admin';
+  return null;
 }
 
 export function Footer({ onSelectLink }: FooterProps) {
   return (
     <footer className="bg-white border-t border-gray-200 text-gray-700 pt-10 pb-8">
       <div className="max-w-[1400px] mx-auto px-4 lg:px-8">
-        {/* Top Support & FAQ Grid */}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8 pb-8 border-b border-gray-200 text-xs">
-          {/* Column 1: FAQs */}
           <div>
             <h3 className="font-bold text-gray-950 mb-3">Frequently Asked Questions</h3>
             <div className="grid grid-cols-3 gap-3 text-[#054A50]">
@@ -43,7 +65,6 @@ export function Footer({ onSelectLink }: FooterProps) {
             </div>
           </div>
 
-          {/* Column 2: Customer Service + Award */}
           <div>
             <h3 className="font-bold text-gray-950 mb-3">Customer Service</h3>
             <div className="flex flex-wrap items-start gap-5">
@@ -72,7 +93,6 @@ export function Footer({ onSelectLink }: FooterProps) {
             </div>
           </div>
 
-          {/* Column 3: Customer Service Hours */}
           <div>
             <div className="flex items-center justify-between gap-2 mb-3">
               <h3 className="font-bold text-gray-950">Customer Service Hours</h3>
@@ -109,7 +129,6 @@ export function Footer({ onSelectLink }: FooterProps) {
           </div>
         </div>
 
-        {/* Main 6-Column Directory */}
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-8 py-10 text-xs">
           {FOOTER_COLUMNS.map((col) => (
             <div key={col.title}>
@@ -117,23 +136,31 @@ export function Footer({ onSelectLink }: FooterProps) {
                 {col.title}
               </h4>
               <ul className="space-y-2 text-[#054A50]">
-                {col.links.map((link) => (
-                  <li key={link}>
-                    <button
-                      type="button"
-                      onClick={() => onSelectLink(link)}
-                      className="hover:underline text-left cursor-pointer"
-                    >
-                      {link}
-                    </button>
-                  </li>
-                ))}
+                {col.links.map((link) => {
+                  const href = getCollectionHrefForFooterLabel(link);
+                  return (
+                    <li key={link}>
+                      {href ? (
+                        <Link href={href} className="hover:underline text-left">
+                          {link}
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => onSelectLink(link)}
+                          className="hover:underline text-left cursor-pointer"
+                        >
+                          {link}
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           ))}
         </div>
 
-        {/* Bottom Copyright & Compliance */}
         <div className="pt-6 border-t border-gray-200 flex flex-col items-center gap-3 text-[11px] text-gray-500 text-center">
           <div className="flex flex-wrap items-center justify-center gap-3">
             <span className="inline-flex items-center gap-1.5 font-medium text-gray-700">
@@ -144,7 +171,7 @@ export function Footer({ onSelectLink }: FooterProps) {
               United States
             </span>
             <span>·</span>
-            <span>© 2026 Zenni Optical, Inc. All rights reserved.</span>
+            <span>© 2026 Lumen Eyewear, Inc. All rights reserved.</span>
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-3 text-[#054A50]">
@@ -158,14 +185,13 @@ export function Footer({ onSelectLink }: FooterProps) {
                 {item}
               </button>
             ))}
-            <button
-              type="button"
-              onClick={() => onSelectLink('Admin Portal')}
+            <Link
+              href="/admin"
               className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
             >
               <ShieldCheck className="w-3 h-3" />
               <span>Admin Portal</span>
-            </button>
+            </Link>
           </div>
 
           <div className="flex items-center justify-center gap-4 pt-1 text-gray-400">

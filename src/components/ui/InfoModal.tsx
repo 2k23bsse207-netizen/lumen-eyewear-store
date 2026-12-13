@@ -1,3 +1,6 @@
+'use client';
+
+import { useEffect } from 'react';
 import { X } from 'lucide-react';
 
 interface InfoModalProps {
@@ -6,6 +9,15 @@ interface InfoModalProps {
 }
 
 export function InfoModal({ info, onClose }: InfoModalProps) {
+  useEffect(() => {
+    if (!info) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [info, onClose]);
+
   if (!info) return null;
 
   return (

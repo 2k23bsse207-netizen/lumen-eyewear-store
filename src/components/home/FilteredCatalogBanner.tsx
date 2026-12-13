@@ -1,6 +1,8 @@
+'use client';
+
 import { X } from 'lucide-react';
-import { EyewearProduct, FrameShape, FrameSwatch } from '../../types/eyewear';
-import { ProductCard } from '../ui/ProductCard';
+import { EyewearProduct, FrameShape, FrameSwatch } from '@/types/eyewear';
+import { ProductCard } from '@/components/ui/ProductCard';
 
 interface FilteredCatalogBannerProps {
   products: EyewearProduct[];

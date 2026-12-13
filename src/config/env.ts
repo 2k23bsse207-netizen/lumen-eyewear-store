@@ -1,12 +1,12 @@
 /**
- * Public Client Environment Configuration (Vite `import.meta.env`).
+ * Public Client Environment Configuration (Next.js `process.env.NEXT_PUBLIC_*`).
  *
- * IMPORTANT: Any variable prefixed with `VITE_` is embedded into the public
- * browser bundle at build time. NEVER place private secrets, API secret keys,
- * database passwords, or admin credentials in `VITE_*` variables.
+ * IMPORTANT: Only literal `process.env.NEXT_PUBLIC_*` reads are inlined into the
+ * browser bundle by Next.js. Never store private secrets, database passwords,
+ * or server-only credentials in `NEXT_PUBLIC_*` variables.
  */
 
-function readViteEnv(value: unknown, fallback: string): string {
+function readEnv(value: string | undefined, fallback: string): string {
   if (typeof value === 'string' && value.trim().length > 0) {
     return value.trim();
   }
@@ -14,25 +14,22 @@ function readViteEnv(value: unknown, fallback: string): string {
 }
 
 export const appConfig = {
-  appName: readViteEnv(import.meta.env.VITE_APP_NAME, 'Lumen Eyewear'),
-  appUrl: readViteEnv(
-    import.meta.env.VITE_APP_URL,
-    typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000'
+  appName: readEnv(process.env.NEXT_PUBLIC_APP_NAME, 'Lumen Eyewear'),
+  appUrl: readEnv(process.env.NEXT_PUBLIC_APP_URL, 'http://localhost:3000'),
+  supportEmail: readEnv(
+    process.env.NEXT_PUBLIC_SUPPORT_EMAIL,
+    'support@lumeneyewear.example'
   ),
-  supportEmail: readViteEnv(
-    import.meta.env.VITE_SUPPORT_EMAIL,
-    'service@zennioptical.com'
+  supportPhone: readEnv(
+    process.env.NEXT_PUBLIC_SUPPORT_PHONE,
+    '+1 (800) 555-0199'
   ),
-  supportPhone: readViteEnv(
-    import.meta.env.VITE_SUPPORT_PHONE,
-    '+1 (800) 211-2105'
+  demoAdminEmail: readEnv(
+    process.env.NEXT_PUBLIC_DEMO_ADMIN_EMAIL,
+    'admin@lumeneyewear.example'
   ),
-  demoAdminEmail: readViteEnv(
-    import.meta.env.VITE_DEMO_ADMIN_EMAIL,
-    'admin@lumeneyewear.com'
-  ),
-  demoCustomerEmail: readViteEnv(
-    import.meta.env.VITE_DEMO_CUSTOMER_EMAIL,
+  demoCustomerEmail: readEnv(
+    process.env.NEXT_PUBLIC_DEMO_CUSTOMER_EMAIL,
     'jordan.taylor@example.com'
   ),
 } as const;

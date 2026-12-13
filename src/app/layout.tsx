@@ -23,6 +23,7 @@ const siteDescription =
   'Shop prescription eyeglasses, sunglasses, and blue light frames with custom optical lenses.';
 
 export const metadata: Metadata = {
+  metadataBase: new URL(appConfig.appUrl),
   title: siteTitle,
   description: siteDescription,
   openGraph: {

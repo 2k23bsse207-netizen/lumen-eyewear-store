@@ -1,12 +1,14 @@
-import { useState } from 'react';
+'use client';
+
+import { useEffect, useState } from 'react';
 import { Minus, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
 import {
   calculateCheckoutTotals,
   getItemPreviewTint,
   validatePromoCode,
-} from '../../lib/checkout';
-import { CartItem } from '../../types/eyewear';
-import { EyewearFrameSVG } from './EyewearFrameSVG';
+} from '@/lib/checkout';
+import { CartItem } from '@/types/eyewear';
+import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 interface CartDrawerProps {
   open: boolean;
@@ -34,6 +36,15 @@ export function CartDrawer({
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [open, onClose]);
 
   if (!open) return null;
 
@@ -80,14 +91,12 @@ export function CartDrawer({
           </button>
         </div>
 
-        {/* Free Shipping Progress */}
         <div className="px-6 py-2.5 bg-[#E3F2F6] text-xs font-medium text-[#054A50]">
           {totals.remainingForFreeShipping === 0
             ? 'You unlocked Free Standard Shipping!'
             : `Add $${totals.remainingForFreeShipping.toFixed(2)} more for Free Shipping ($65+).`}
         </div>
 
-        {/* Cart Items */}
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
           {items.length === 0 ? (
             <div className="text-center py-16">
@@ -204,10 +213,8 @@ export function CartDrawer({
           )}
         </div>
 
-        {/* Footer Checkout */}
         {items.length > 0 && (
           <div className="p-6 border-t border-gray-200 bg-gray-50 space-y-3">
-            {/* Promo Code Control */}
             {totals.appliedPromoCode ? (
               <div className="flex items-center justify-between text-xs bg-white border border-emerald-200 rounded-lg px-3 py-2">
                 <div className="flex items-center gap-1.5 text-emerald-800 font-medium">

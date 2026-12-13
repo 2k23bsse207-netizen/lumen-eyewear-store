@@ -1,3 +1,5 @@
+'use client';
+
 import { useState } from 'react';
 import {
   AlertCircle,
@@ -17,8 +19,8 @@ import {
   SPH_VALUES,
   USAGE_OPTIONS,
   validatePrescription,
-} from '../../lib/lensConfig';
-import { LensUsageId, PrescriptionData } from '../../types/eyewear';
+} from '@/lib/lensConfig';
+import { LensUsageId, PrescriptionData } from '@/types/eyewear';
 
 interface StepPrescriptionFormProps {
   usageId: LensUsageId;
@@ -102,7 +104,6 @@ export function StepPrescriptionForm({
       [eye]: {
         ...prescription[eye],
         [field]: value,
-        // Clear axis automatically if user resets CYL to 0.00
         ...(field === 'cyl' && parseFloat(value) === 0 ? { axis: '' } : {}),
       },
     });
@@ -132,7 +133,6 @@ export function StepPrescriptionForm({
         </p>
       </div>
 
-      {/* Mode Selection Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
         {[
           {
@@ -182,7 +182,6 @@ export function StepPrescriptionForm({
         })}
       </div>
 
-      {/* Validation Errors */}
       {validationErrors.length > 0 && (
         <div
           role="alert"
@@ -197,7 +196,6 @@ export function StepPrescriptionForm({
         </div>
       )}
 
-      {/* Mode 1: Manual Structured Optical Form */}
       {prescription.method === 'manual' && (
         <div className="rounded-2xl border border-gray-200 bg-white p-4 sm:p-5 space-y-5">
           <div className="overflow-x-auto">
@@ -302,7 +300,6 @@ export function StepPrescriptionForm({
             </table>
           </div>
 
-          {/* Pupillary Distance (PD) Section */}
           <div className="pt-4 border-t border-gray-100 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -416,7 +413,6 @@ export function StepPrescriptionForm({
         </div>
       )}
 
-      {/* Mode 2: Upload Prescription Document */}
       {prescription.method === 'upload' && (
         <div className="rounded-2xl border border-gray-200 bg-white p-5 space-y-4">
           <label className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-[#054A50]/35 bg-[#F6F9FA] hover:bg-[#E3F2F6]/40 transition-colors p-6 text-center cursor-pointer">
@@ -445,7 +441,9 @@ export function StepPrescriptionForm({
                   <p className="font-bold text-emerald-950 truncate">
                     {prescription.uploadedFileName}
                   </p>
-                  <p className="text-emerald-700">{prescription.uploadedFileSize} · Ready for verification</p>
+                  <p className="text-emerald-700">
+                    {prescription.uploadedFileSize} · Ready for verification
+                  </p>
                 </div>
               </div>
               <button
@@ -502,7 +500,6 @@ export function StepPrescriptionForm({
         </div>
       )}
 
-      {/* Mode 3: Provide Later */}
       {prescription.method === 'later' && (
         <div className="rounded-2xl border border-sky-200 bg-sky-50/70 p-5 space-y-2.5">
           <div className="flex items-start gap-2.5">

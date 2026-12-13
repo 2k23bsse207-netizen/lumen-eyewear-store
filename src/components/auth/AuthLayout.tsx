@@ -1,13 +1,15 @@
+'use client';
+
 import { ReactNode, useState } from 'react';
+import Image from 'next/image';
+import Link from 'next/link';
 import { ArrowLeft, Glasses } from 'lucide-react';
-import authEditorialImg from '../../assets/images/lumen_auth_eyewear_editorial_1797076362279.jpg';
-import { EyewearFrameSVG } from '../ui/EyewearFrameSVG';
+import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 interface AuthLayoutProps {
   kicker: string;
   title: string;
   subtitle: string;
-  onBackToStore: () => void;
   children: ReactNode;
 }
 
@@ -15,7 +17,6 @@ export function AuthLayout({
   kicker,
   title,
   subtitle,
-  onBackToStore,
   children,
 }: AuthLayoutProps) {
   const [imageError, setImageError] = useState(false);
@@ -25,12 +26,8 @@ export function AuthLayout({
       {/* Minimal Authentication-Specific Header */}
       <header className="bg-white border-b border-gray-200/80">
         <div className="max-w-[1200px] mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
-          <a
+          <Link
             href="/"
-            onClick={(e) => {
-              e.preventDefault();
-              onBackToStore();
-            }}
             className="inline-flex items-center gap-2.5 text-[#054A50] whitespace-nowrap shrink-0 group"
           >
             <span className="w-8 h-8 rounded-lg bg-[#E3F2F6] flex items-center justify-center text-[#054A50] group-hover:bg-[#CBE6EE] transition-colors">
@@ -39,16 +36,15 @@ export function AuthLayout({
             <span className="font-display font-extrabold text-xl tracking-[0.12em]">
               LUMEN
             </span>
-          </a>
+          </Link>
 
-          <button
-            type="button"
-            onClick={onBackToStore}
+          <Link
+            href="/"
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full border border-gray-200 bg-white text-xs font-semibold text-gray-700 hover:border-[#054A50] hover:text-[#054A50] transition-colors cursor-pointer whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to Store</span>
-          </button>
+          </Link>
         </div>
       </header>
 
@@ -58,12 +54,14 @@ export function AuthLayout({
           {/* Desktop Eyewear Showcase Column */}
           <aside className="hidden lg:flex lg:col-span-5 relative rounded-2xl overflow-hidden border border-gray-200 bg-[#054A50] min-h-[560px]">
             {!imageError ? (
-              <img
-                src={authEditorialImg}
+              <Image
+                src="/images/lumen_auth_eyewear_editorial_1797076362279.webp"
                 alt="Customer wearing tortoise-shell Lumen prescription eyeglasses in natural daylight"
-                referrerPolicy="no-referrer"
+                fill
+                priority
+                sizes="(max-width: 1024px) 0px, 420px"
                 onError={() => setImageError(true)}
-                className="w-full h-full object-cover object-center"
+                className="object-cover object-center"
               />
             ) : (
               <div className="w-full h-full bg-gradient-to-br from-[#054A50] via-[#075C63] to-[#03373C] flex items-center justify-center p-10">
