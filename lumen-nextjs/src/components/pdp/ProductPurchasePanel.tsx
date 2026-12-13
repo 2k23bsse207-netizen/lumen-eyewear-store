@@ -1,0 +1,395 @@
+'use client';
+
+import { useState } from 'react';
+import {
+  Check,
+  CreditCard,
+  Heart,
+  Minus,
+  Plus,
+  ShieldCheck,
+  ShoppingBag,
+  SlidersHorizontal,
+  Star,
+  Truck,
+} from 'lucide-react';
+import { EyewearProduct, FrameSwatch, LensTintType } from '@/types/eyewear';
+
+export interface LensPackageOption {
+  id: string;
+  label: string;
+  subtitle: string;
+  priceAdd: number;
+  tint: LensTintType;
+}
+
+export const PDP_LENS_OPTIONS: LensPackageOption[] = [
+  {
+    id: 'single-vision',
+    label: 'Standard Clear Lenses',
+    subtitle: 'Anti-scratch 1.57 mid-index lenses included',
+    priceAdd: 0,
+    tint: 'clear',
+  },
+  {
+    id: 'blokz-blue',
+    label: 'Blokz® Blue Light Blocking',
+    subtitle: 'Filters high-energy digital blue light & UV400',
+    priceAdd: 16.95,
+    tint: 'bluelight',
+  },
+  {
+    id: 'polarized-sun',
+    label: 'Polarized Sun Tint',
+    subtitle: 'Glare-cutting outdoor polarization with UV protection',
+    priceAdd: 32.95,
+    tint: 'sun-green',
+  },
+  {
+    id: 'transitions',
+    label: 'Transitions® Gen S™',
+    subtitle: 'Clear indoors, darkens in seconds outdoors',
+    priceAdd: 49.0,
+    tint: 'transition-amber',
+  },
+];
+
+interface ProductPurchasePanelProps {
+  product: EyewearProduct;
+  selectedSwatch: FrameSwatch;
+  onSelectSwatch: (swatch: FrameSwatch) => void;
+  selectedLens: LensPackageOption;
+  onSelectLens: (lens: LensPackageOption) => void;
+  isFavorite: boolean;
+  onToggleFavorite: () => void;
+  onAddToBag: (quantity: number) => void;
+  onStartCustomizer: (quantity: number) => void;
+  totalReviewsCount: number;
+}
+
+export function ProductPurchasePanel({
+  product,
+  selectedSwatch,
+  onSelectSwatch,
+  selectedLens,
+  onSelectLens,
+  isFavorite,
+  onToggleFavorite,
+  onAddToBag,
+  onStartCustomizer,
+  totalReviewsCount,
+}: ProductPurchasePanelProps) {
+  const [quantity, setQuantity] = useState(1);
+  const [addedJustNow, setAddedJustNow] = useState(false);
+
+  const unitPrice = product.price + selectedLens.priceAdd;
+  const totalLinePrice = unitPrice * quantity;
+
+  const handleAdd = () => {
+    onAddToBag(quantity);
+    setAddedJustNow(true);
+    setTimeout(() => setAddedJustNow(false), 1600);
+  };
+
+  return (
+    <div className="lg:sticky lg:top-28 space-y-5">
+      <div>
+        <div className="flex items-center gap-2 text-xs text-gray-500">
+          <span className="font-semibold uppercase tracking-wider text-[#054A50]">
+            {product.brandLine}
+          </span>
+          <span aria-hidden="true">·</span>
+          <span className="tabular-nums">SKU #{product.sku}</span>
+          <span aria-hidden="true">·</span>
+          <span>{product.specifications.sizeLabel} Fit</span>
+        </div>
+
+        <h1 className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-gray-950 mt-1.5 text-balance">
+          {product.name}
+        </h1>
+
+        <div className="flex flex-wrap items-center gap-3 mt-2.5">
+          <a
+            href="#customer-reviews"
+            onClick={(e) => {
+              e.preventDefault();
+              document
+                .getElementById('customer-reviews')
+                ?.scrollIntoView({ behavior: 'smooth' });
+            }}
+            className="flex items-center gap-1 text-sm font-semibold text-gray-900 tabular-nums hover:text-[#054A50] transition-colors"
+          >
+            <div className="flex items-center">
+              {[1, 2, 3, 4, 5].map((n) => (
+                <Star
+                  key={n}
+                  className={`w-4 h-4 ${
+                    n <= Math.round(product.rating)
+                      ? 'fill-amber-400 text-amber-400'
+                      : 'text-gray-300'
+                  }`}
+                />
+              ))}
+            </div>
+            <span className="ml-1">{product.rating.toFixed(1)}</span>
+            <span className="text-gray-500 font-normal underline underline-offset-2">
+              ({totalReviewsCount} featured · {product.reviewCount} total reviews)
+            </span>
+          </a>
+        </div>
+      </div>
+
+      <div className="pb-4 border-b border-gray-200">
+        <div className="flex items-baseline gap-2.5 tabular-nums flex-wrap">
+          <span className="font-display font-extrabold text-3xl text-gray-950">
+            ${unitPrice.toFixed(2)}
+          </span>
+          {product.originalPrice && (
+            <span className="text-base text-gray-400 line-through">
+              ${(product.originalPrice + selectedLens.priceAdd).toFixed(2)}
+            </span>
+          )}
+          <span className="text-xs font-semibold text-[#054A50] bg-[#E3F2F6] px-2.5 py-0.5 rounded">
+            20% Off Sitewide · Code FF20
+          </span>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-gray-600">
+          <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-800 font-semibold tabular-nums">
+            Size: {product.specifications.lensWidthMm} □{' '}
+            {product.specifications.bridgeWidthMm} &ndash;{' '}
+            {product.specifications.templeLengthMm} ({product.specifications.sizeLabel})
+          </span>
+          <span>·</span>
+          <span>FSA / HSA eligible</span>
+          {typeof product.stock === 'number' && (
+            <>
+              <span>·</span>
+              <span
+                className={`font-semibold ${
+                  product.stock <= 0
+                    ? 'text-rose-700'
+                    : product.stock <= 10
+                    ? 'text-amber-700'
+                    : 'text-emerald-700'
+                }`}
+              >
+                {product.stock <= 0
+                  ? 'Out of stock'
+                  : product.stock <= 10
+                  ? `Only ${product.stock} left in stock`
+                  : 'In stock'}
+              </span>
+            </>
+          )}
+        </div>
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between text-xs mb-2.5">
+          <span className="font-bold uppercase tracking-wider text-gray-900">
+            Frame Color
+          </span>
+          <span className="font-medium text-gray-600">{selectedSwatch.name}</span>
+        </div>
+
+        <div
+          className="flex flex-wrap items-center gap-2.5"
+          role="radiogroup"
+          aria-label="Select frame color"
+        >
+          {product.swatches.map((sw) => {
+            const active = sw.id === selectedSwatch.id;
+            return (
+              <button
+                key={sw.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                aria-label={sw.name}
+                onClick={() => onSelectSwatch(sw)}
+                className={`group flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-medium transition-all cursor-pointer ${
+                  active
+                    ? 'border-[#054A50] bg-[#E3F2F6]/60 text-[#054A50] font-semibold'
+                    : 'border-gray-200 bg-white text-gray-700 hover:border-gray-400'
+                }`}
+              >
+                <span
+                  className="w-4 h-4 rounded-full border border-black/10 shrink-0"
+                  style={{
+                    background: sw.secondaryHex
+                      ? `linear-gradient(135deg, ${sw.hex} 50%, ${sw.secondaryHex} 50%)`
+                      : sw.hex,
+                  }}
+                />
+                <span>{sw.name}</span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div>
+        <div className="flex items-center justify-between mb-2">
+          <span className="text-xs font-bold uppercase tracking-wider text-gray-900">
+            Quick Lens Preview
+          </span>
+          <button
+            type="button"
+            onClick={() => onStartCustomizer(quantity)}
+            className="text-xs font-semibold text-[#054A50] hover:underline cursor-pointer"
+          >
+            Full RX &amp; Coating Builder &rarr;
+          </button>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+          {PDP_LENS_OPTIONS.map((opt) => {
+            const active = opt.id === selectedLens.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => onSelectLens(opt)}
+                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                  active
+                    ? 'border-[#054A50] bg-[#E3F2F6]/50 ring-1 ring-[#054A50]'
+                    : 'border-gray-200 bg-white hover:border-gray-400'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-gray-950">{opt.label}</span>
+                  <span className="text-xs font-semibold text-[#054A50] tabular-nums shrink-0">
+                    {opt.priceAdd === 0 ? 'Included' : `+$${opt.priceAdd.toFixed(2)}`}
+                  </span>
+                </div>
+                <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                  {opt.subtitle}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div className="pt-1 space-y-2.5">
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => onStartCustomizer(quantity)}
+            className="flex-1 h-12 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer px-6 shadow-sm"
+          >
+            <SlidersHorizontal className="w-4 h-4" />
+            <span>Select Lenses &amp; Prescription</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleFavorite}
+            aria-label={isFavorite ? 'Remove from favorites' : 'Save to favorites'}
+            className={`w-12 h-12 rounded-full border flex items-center justify-center transition-colors shrink-0 cursor-pointer ${
+              isFavorite
+                ? 'border-rose-200 bg-rose-50 text-rose-600'
+                : 'border-gray-300 bg-white text-gray-700 hover:border-gray-400'
+            }`}
+          >
+            <Heart className={`w-5 h-5 ${isFavorite ? 'fill-rose-600' : ''}`} />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          <div
+            className="inline-flex items-center border border-gray-300 rounded-full h-11 px-2 bg-white shrink-0"
+            aria-label="Quantity selector"
+          >
+            <button
+              type="button"
+              onClick={() => setQuantity((q) => Math.max(1, q - 1))}
+              aria-label="Decrease quantity"
+              className="w-7 h-7 rounded-full flex items-center justify-center text-gray-700 hover:bg-gray-100 cursor-pointer"
+            >
+              <Minus className="w-3.5 h-3.5" />
+            </button>
+            <span className="w-7 text-center text-xs font-bold tabular-nums">
+              {quantity}
+            </span>
+            <button
+              type="button"
+              onClick={() => setQuantity((q) => Math.min(10, q + 1))}
+              aria-label="Increase quantity"
+              className="w-7 h-7 rounded-full flex items-center justify-center text-gray-700 hover:bg-gray-100 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleAdd}
+            className={`flex-1 h-11 rounded-full border text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap px-4 ${
+              addedJustNow
+                ? 'border-emerald-700 bg-emerald-700 text-white'
+                : 'border-gray-900 bg-white text-gray-950 hover:bg-gray-50'
+            }`}
+          >
+            {addedJustNow ? (
+              <>
+                <Check className="w-4 h-4" />
+                <span>Added to Bag!</span>
+              </>
+            ) : (
+              <>
+                <ShoppingBag className="w-3.5 h-3.5" />
+                <span className="tabular-nums">
+                  Quick Add ({selectedLens.label.split(' ')[0]}) &mdash; $
+                  {totalLinePrice.toFixed(2)}
+                </span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      <div className="rounded-xl bg-[#F6F9FA] border border-gray-200/80 p-4 space-y-2.5 text-xs text-gray-700">
+        <div className="pb-2.5 border-b border-gray-200/80 space-y-1">
+          <p className="font-display font-bold text-[11px] uppercase tracking-wider text-[#054A50]">
+            Every Frame Price Includes:
+          </p>
+          <div className="grid grid-cols-2 gap-1 text-[11px] text-gray-700">
+            <span className="flex items-center gap-1">
+              <Check className="w-3 h-3 text-[#054A50]" /> High-quality frame
+            </span>
+            <span className="flex items-center gap-1">
+              <Check className="w-3 h-3 text-[#054A50]" /> Basic prescription lenses
+            </span>
+            <span className="flex items-center gap-1">
+              <Check className="w-3 h-3 text-[#054A50]" /> Anti-scratch coating
+            </span>
+            <span className="flex items-center gap-1">
+              <Check className="w-3 h-3 text-[#054A50]" /> 100% UV protection
+            </span>
+          </div>
+        </div>
+        <div className="flex items-start gap-2.5">
+          <Truck className="w-4 h-4 text-[#054A50] shrink-0 mt-0.5" />
+          <div>
+            <p className="font-semibold text-gray-900">{product.deliveryNote}</p>
+            <p className="text-gray-600">
+              Free standard shipping on orders $65+. Express Delivery available for Dec. 24 arrival.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-start gap-2.5">
+          <CreditCard className="w-4 h-4 text-[#054A50] shrink-0 mt-0.5" />
+          <p>
+            <strong className="text-gray-900">FSA / HSA Accepted</strong> · Or pay in 4 interest-free installments.
+          </p>
+        </div>
+        <div className="flex items-start gap-2.5">
+          <ShieldCheck className="w-4 h-4 text-[#054A50] shrink-0 mt-0.5" />
+          <p>
+            <strong className="text-gray-900">100% Fit &amp; Vision Guarantee</strong> · 30-day hassle-free returns &amp; exchanges.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

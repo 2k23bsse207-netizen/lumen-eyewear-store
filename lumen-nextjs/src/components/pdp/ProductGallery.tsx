@@ -1,0 +1,275 @@
+'use client';
+
+import { useState } from 'react';
+import { Box, Heart, Maximize2 } from 'lucide-react';
+import { EyewearProduct, FrameSwatch, LensTintType } from '@/types/eyewear';
+import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { sanitizeImageUrl } from '@/lib/urlSafety';
+
+export type GalleryViewId = 'front' | 'angled' | 'side' | 'tryon' | 'case';
+
+interface ProductGalleryProps {
+  product: EyewearProduct;
+  selectedSwatch: FrameSwatch;
+  selectedLensTint: LensTintType;
+  isFavorite: boolean;
+  onToggleFavorite: () => void;
+}
+
+const THUMBNAILS: { id: GalleryViewId; label: string }[] = [
+  { id: 'front', label: 'Front View' },
+  { id: 'angled', label: '3/4 Studio' },
+  { id: 'side', label: 'Side Profile' },
+  { id: 'tryon', label: '3D Try-On' },
+  { id: 'case', label: 'With Case' },
+];
+
+export function ProductGallery({
+  product,
+  selectedSwatch,
+  selectedLensTint,
+  isFavorite,
+  onToggleFavorite,
+}: ProductGalleryProps) {
+  const [activeView, setActiveView] = useState<GalleryViewId>('front');
+  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const validatedImageUrl = sanitizeImageUrl(product.imageUrl);
+  const customImageUrl =
+    validatedImageUrl && validatedImageUrl !== failedImageUrl
+      ? validatedImageUrl
+      : null;
+
+  const renderSideProfile = (compact = false) => (
+    <svg
+      viewBox="0 0 280 120"
+      className={compact ? 'w-full h-full' : 'w-full max-w-[400px] h-auto'}
+      fill="none"
+      role="img"
+      aria-label={`${selectedSwatch.name} ${product.name} side temple profile`}
+    >
+      <ellipse cx="140" cy="104" rx="108" ry="6" fill="#0F172A" opacity="0.1" />
+      <path
+        d="M 46,34 L 54,34 C 58,48 56,74 48,80 L 42,78 C 44,64 44,46 46,34 Z"
+        fill={selectedSwatch.hex}
+      />
+      <rect x="52" y="42" width="14" height="7" rx="2" fill="#CBD5E1" />
+      <circle cx="57" cy="45.5" r="1.5" fill="#475569" />
+      <path
+        d="M 64,42 L 210,41 C 228,41 242,48 248,66 L 252,78 C 246,81 240,78 238,70 C 234,58 224,52 208,52 L 64,50 Z"
+        fill={selectedSwatch.hex}
+        opacity={selectedSwatch.pattern === 'crystal' ? 0.68 : 0.96}
+      />
+      <path
+        d="M 70,46 L 212,46 C 224,46 232,51 236,60"
+        stroke="#94A3B8"
+        strokeWidth="1.6"
+        strokeDasharray="2 1"
+        opacity="0.7"
+      />
+    </svg>
+  );
+
+  const renderCaseView = (compact = false) => (
+    <svg
+      viewBox="0 0 280 140"
+      className={compact ? 'w-full h-full' : 'w-full max-w-[400px] h-auto'}
+      fill="none"
+      role="img"
+      aria-label={`${product.name} with Zenni protective hard case`}
+    >
+      <ellipse cx="145" cy="124" rx="115" ry="7" fill="#0F172A" opacity="0.1" />
+      <rect x="38" y="64" width="196" height="52" rx="18" fill="#054A50" />
+      <rect x="44" y="68" width="184" height="14" rx="7" fill="#096B73" opacity="0.55" />
+      <text
+        x="136"
+        y="96"
+        textAnchor="middle"
+        fill="#E3F2F6"
+        fontSize="11"
+        fontWeight="700"
+        letterSpacing="3"
+      >
+        ZENNI
+      </text>
+      <path d="M 190,82 L 246,72 L 256,112 L 200,118 Z" fill="#F7D426" opacity="0.92" />
+    </svg>
+  );
+
+  const renderTryOn = (compact = false) => (
+    <div
+      className={`relative rounded-full bg-white shadow-inner flex items-center justify-center overflow-hidden border-4 border-white ${
+        compact ? 'w-14 h-14' : 'w-64 h-64 sm:w-72 sm:h-72 mx-auto'
+      }`}
+    >
+      <svg viewBox="0 0 180 180" className="w-full h-full">
+        <rect width="180" height="180" fill="#EDF4F7" />
+        <path d="M 40,180 C 44,142 66,132 90,132 C 114,132 136,142 140,180 Z" fill="#054A50" />
+        <rect x="78" y="114" width="24" height="24" rx="8" fill="#E8B99B" />
+        <path
+          d="M 55,82 C 55,50 70,38 90,38 C 110,38 125,50 125,82 C 125,112 108,126 90,126 C 72,126 55,112 55,82 Z"
+          fill="#E8B99B"
+        />
+        <path
+          d="M 52,72 C 52,40 70,28 90,28 C 110,28 128,40 128,72 C 122,55 108,48 90,52 C 72,48 58,55 52,72 Z"
+          fill="#2D221E"
+        />
+        <circle cx="72" cy="80" r="2.5" fill="#1F2937" />
+        <circle cx="108" cy="80" r="2.5" fill="#1F2937" />
+        <path
+          d="M 78,104 Q 90,112 102,104"
+          stroke="#9F5347"
+          strokeWidth="2.5"
+          fill="none"
+          strokeLinecap="round"
+        />
+      </svg>
+      <div
+        className={`absolute inset-x-0 top-[42%] -translate-y-1/2 pointer-events-none ${
+          compact ? 'px-2' : 'px-8'
+        }`}
+      >
+        <EyewearFrameSVG
+          shape={product.shape}
+          swatch={selectedSwatch}
+          lensType={selectedLensTint}
+          variant="front"
+        />
+      </div>
+    </div>
+  );
+
+  const renderStage = (view: GalleryViewId, compact = false) => {
+    switch (view) {
+      case 'front':
+        if (customImageUrl) {
+          return (
+            <img
+              src={customImageUrl}
+              alt={`${product.name} — ${selectedSwatch.name}`}
+              onError={() => setFailedImageUrl(customImageUrl)}
+              className={
+                compact
+                  ? 'w-full h-full object-contain rounded-lg'
+                  : 'w-full max-w-[440px] max-h-[300px] object-contain rounded-xl'
+              }
+            />
+          );
+        }
+        return (
+          <EyewearFrameSVG
+            shape={product.shape}
+            swatch={selectedSwatch}
+            lensType={selectedLensTint}
+            variant="front"
+            className={compact ? 'w-full h-auto' : 'w-full max-w-[440px] h-auto'}
+          />
+        );
+      case 'angled':
+        return (
+          <EyewearFrameSVG
+            shape={product.shape}
+            swatch={selectedSwatch}
+            lensType={selectedLensTint}
+            variant="angled"
+            className={compact ? 'w-full h-auto' : 'w-full max-w-[440px] h-auto'}
+          />
+        );
+      case 'side':
+        return renderSideProfile(compact);
+      case 'tryon':
+        return renderTryOn(compact);
+      case 'case':
+        return renderCaseView(compact);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="relative rounded-2xl bg-gradient-to-b from-[#EDF6F9] to-[#F7FAFB] border border-gray-200/80 min-h-[320px] sm:min-h-[420px] lg:min-h-[470px] flex flex-col justify-between p-6 sm:p-8">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs">
+            {product.badge && (
+              <span className="text-[11px] font-bold tracking-wider uppercase text-[#054A50] bg-white border border-[#CBE6EE] px-2.5 py-0.5 rounded">
+                {product.badge}
+              </span>
+            )}
+            <span className="text-gray-500 font-medium">{selectedSwatch.name}</span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onToggleFavorite}
+            aria-label={isFavorite ? 'Remove from saved favorites' : 'Save to favorites'}
+            className="w-10 h-10 rounded-full bg-white border border-gray-200 flex items-center justify-center text-gray-600 hover:text-rose-600 hover:border-rose-200 transition-colors cursor-pointer shadow-xs"
+          >
+            <Heart
+              className={`w-5 h-5 ${isFavorite ? 'fill-rose-600 text-rose-600' : ''}`}
+            />
+          </button>
+        </div>
+
+        <div className="my-auto py-6 flex items-center justify-center">
+          {renderStage(activeView, false)}
+        </div>
+
+        <div className="flex items-center justify-between gap-3 pt-2 text-xs text-gray-500">
+          <span className="inline-flex items-center gap-1.5 font-medium">
+            <Maximize2 className="w-3.5 h-3.5 text-[#054A50]" />
+            <span>
+              {THUMBNAILS.find((t) => t.id === activeView)?.label} ·{' '}
+              {product.specifications.sizeLabel} Fit ({product.specifications.frameWidthMm} mm)
+            </span>
+          </span>
+
+          <button
+            type="button"
+            onClick={() => setActiveView(activeView === 'tryon' ? 'front' : 'tryon')}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
+              activeView === 'tryon'
+                ? 'bg-[#054A50] text-white border-[#054A50]'
+                : 'bg-white text-gray-800 border-gray-300 hover:border-[#054A50] hover:text-[#054A50]'
+            }`}
+          >
+            <Box className="w-3.5 h-3.5" />
+            <span>{activeView === 'tryon' ? 'Exit 3D Try-On' : '3D Try-On'}</span>
+          </button>
+        </div>
+      </div>
+
+      <div
+        className="grid grid-cols-5 gap-2.5 sm:gap-3"
+        role="tablist"
+        aria-label="Product views"
+      >
+        {THUMBNAILS.map((thumb) => {
+          const isActive = activeView === thumb.id;
+          return (
+            <button
+              key={thumb.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              onClick={() => setActiveView(thumb.id)}
+              className={`rounded-xl border p-2 sm:p-2.5 flex flex-col items-center justify-between gap-1.5 transition-all cursor-pointer bg-white ${
+                isActive
+                  ? 'border-[#054A50] ring-2 ring-[#054A50]/20'
+                  : 'border-gray-200 hover:border-gray-400'
+              }`}
+            >
+              <div className="h-12 sm:h-14 w-full flex items-center justify-center overflow-hidden">
+                {renderStage(thumb.id, true)}
+              </div>
+              <span
+                className={`text-[10px] sm:text-[11px] font-medium whitespace-nowrap truncate max-w-full ${
+                  isActive ? 'text-[#054A50] font-semibold' : 'text-gray-600'
+                }`}
+              >
+                {thumb.label}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

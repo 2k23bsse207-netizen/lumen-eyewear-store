@@ -1,0 +1,199 @@
+'use client';
+
+import { useState } from 'react';
+import Link from 'next/link';
+import { Box, Heart, ShoppingBag, Star } from 'lucide-react';
+import { EyewearProduct, FrameSwatch } from '@/types/eyewear';
+import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { sanitizeImageUrl } from '@/lib/urlSafety';
+
+interface ProductCardProps {
+  product: EyewearProduct;
+  isFavorite: boolean;
+  onToggleFavorite: (productId: string) => void;
+  onOpenQuickView: (product: EyewearProduct, swatch: FrameSwatch, startTryOn?: boolean) => void;
+  onAddToCart: (product: EyewearProduct, swatch: FrameSwatch) => void;
+  onNavigateToProduct?: (slug: string, swatchId?: string) => void;
+}
+
+export function ProductCard({
+  product,
+  isFavorite,
+  onToggleFavorite,
+  onOpenQuickView,
+  onAddToCart,
+  onNavigateToProduct,
+}: ProductCardProps) {
+  const [selectedSwatchId, setSelectedSwatchId] = useState<string>(
+    product.swatches[0]?.id || ''
+  );
+  const [imageFailed, setImageFailed] = useState(false);
+  const safeImageUrl = sanitizeImageUrl(product.imageUrl);
+
+  const selectedSwatch =
+    product.swatches.find((s) => s.id === selectedSwatchId) || product.swatches[0];
+
+  const productHref = `/products/${product.slug}?color=${encodeURIComponent(
+    selectedSwatch.id
+  )}`;
+
+  const handleLinkClick = (e: React.MouseEvent) => {
+    if (onNavigateToProduct) {
+      e.preventDefault();
+      onNavigateToProduct(product.slug, selectedSwatch.id);
+    }
+  };
+
+  return (
+    <article className="bg-white rounded-xl border border-gray-200/80 p-4 flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md min-w-[250px] sm:min-w-[265px] flex-1">
+      <div>
+        <div className="flex items-center justify-between gap-2 mb-2 min-h-[24px]">
+          {product.badge ? (
+            <span className="text-[10px] font-bold tracking-wider uppercase text-[#054A50] bg-[#E3F2F6] px-2 py-0.5 rounded">
+              {product.badge}
+            </span>
+          ) : (
+            <span />
+          )}
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFavorite(product.id);
+            }}
+            aria-label={isFavorite ? `Remove ${product.name} from favorites` : `Save ${product.name} to favorites`}
+            className="p-1.5 rounded-full text-gray-500 hover:text-rose-600 hover:bg-rose-50 transition-colors cursor-pointer"
+          >
+            <Heart
+              className={`w-4 h-4 ${
+                isFavorite ? 'fill-rose-600 text-rose-600' : ''
+              }`}
+            />
+          </button>
+        </div>
+
+        <Link
+          href={productHref}
+          onClick={handleLinkClick}
+          className="w-full py-4 px-2 flex items-center justify-center cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#054A50] rounded-lg"
+          aria-label={`View ${product.name} details`}
+        >
+          <div className="w-full max-w-[215px] h-[96px] flex items-center justify-center transition-transform duration-200 group-hover:scale-105 overflow-hidden">
+            {safeImageUrl && !imageFailed ? (
+              <img
+                src={safeImageUrl}
+                alt={product.name}
+                referrerPolicy="no-referrer"
+                onError={() => setImageFailed(true)}
+                className="w-full h-full object-contain"
+              />
+            ) : (
+              <EyewearFrameSVG
+                shape={product.shape}
+                swatch={selectedSwatch}
+                lensType={product.lensType || 'clear'}
+                variant="front"
+              />
+            )}
+          </div>
+        </Link>
+
+        <div className="flex justify-center mt-1 mb-3.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenQuickView(product, selectedSwatch, true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-gray-300 bg-white text-[11px] font-semibold text-gray-800 hover:border-[#054A50] hover:text-[#054A50] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Box className="w-3.5 h-3.5 text-[#054A50]" />
+            <span>3D Try-On</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="pt-2 border-t border-gray-100">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="text-[11px] font-medium uppercase tracking-wider text-gray-500 truncate">
+            {product.brandLine}
+          </span>
+          <span className="inline-flex items-center gap-1 text-gray-700 font-medium tabular-nums shrink-0">
+            <Star className="w-3 h-3 fill-amber-400 text-amber-400" />
+            <span>{product.rating.toFixed(1)}</span>
+            <span className="text-gray-400">({product.reviewCount})</span>
+          </span>
+        </div>
+
+        <div className="flex items-baseline justify-between gap-2 mt-1">
+          <Link
+            href={productHref}
+            onClick={handleLinkClick}
+            className="font-semibold text-sm text-gray-950 hover:text-[#054A50] hover:underline text-left truncate cursor-pointer"
+          >
+            {product.name}
+          </Link>
+          <div className="flex items-baseline gap-1.5 shrink-0 tabular-nums">
+            <span className="font-bold text-sm text-gray-950">
+              ${product.price.toFixed(2)}
+            </span>
+            {product.originalPrice && (
+              <span className="text-xs text-gray-400 line-through">
+                ${product.originalPrice.toFixed(2)}
+              </span>
+            )}
+          </div>
+        </div>
+
+        <p className="text-[11px] text-gray-500 mt-0.5 truncate">
+          {product.deliveryNote}
+        </p>
+
+        <div className="flex items-center justify-between gap-2 mt-3">
+          <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Frame color">
+            {product.swatches.map((sw) => {
+              const active = sw.id === selectedSwatch.id;
+              return (
+                <button
+                  key={sw.id}
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedSwatchId(sw.id);
+                  }}
+                  title={sw.name}
+                  aria-label={`Select color ${sw.name}`}
+                  aria-checked={active}
+                  role="radio"
+                  className={`w-5 h-5 rounded-full border transition-transform cursor-pointer ${
+                    active
+                      ? 'ring-2 ring-offset-1 ring-gray-900 scale-105 border-white'
+                      : 'border-gray-300 hover:scale-105'
+                  }`}
+                  style={{
+                    background: sw.secondaryHex
+                      ? `linear-gradient(135deg, ${sw.hex} 50%, ${sw.secondaryHex} 50%)`
+                      : sw.hex,
+                  }}
+                />
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onAddToCart(product, selectedSwatch);
+            }}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gray-100 hover:bg-[#054A50] hover:text-white text-gray-800 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <ShoppingBag className="w-3 h-3" />
+            <span>Add</span>
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
