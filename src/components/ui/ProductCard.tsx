@@ -6,6 +6,7 @@ import { Box, Heart, ShoppingBag, Star } from 'lucide-react';
 import { EyewearProduct, FrameSwatch } from '@/types/eyewear';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 import { sanitizeImageUrl } from '@/lib/urlSafety';
+import { isProductOutOfStock } from '@/lib/cartStock';
 
 interface ProductCardProps {
   product: EyewearProduct;
@@ -32,6 +33,7 @@ export function ProductCard({
 
   const selectedSwatch =
     product.swatches.find((s) => s.id === selectedSwatchId) || product.swatches[0];
+  const isOutOfStock = isProductOutOfStock(product);
 
   const productHref = `/products/${product.slug}?color=${encodeURIComponent(
     selectedSwatch.id
@@ -48,7 +50,11 @@ export function ProductCard({
     <article className="bg-white rounded-xl border border-gray-200/80 p-4 flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md min-w-[250px] sm:min-w-[265px] flex-1">
       <div>
         <div className="flex items-center justify-between gap-2 mb-2 min-h-[24px]">
-          {product.badge ? (
+          {isOutOfStock ? (
+            <span className="text-[10px] font-bold tracking-wider uppercase text-rose-700 bg-rose-50 px-2 py-0.5 rounded">
+              OUT OF STOCK
+            </span>
+          ) : product.badge ? (
             <span className="text-[10px] font-bold tracking-wider uppercase text-[#054A50] bg-[#E3F2F6] px-2 py-0.5 rounded">
               {product.badge}
             </span>
@@ -183,14 +189,17 @@ export function ProductCard({
 
           <button
             type="button"
+            disabled={isOutOfStock}
             onClick={(e) => {
               e.stopPropagation();
-              onAddToCart(product, selectedSwatch);
+              if (!isOutOfStock) {
+                onAddToCart(product, selectedSwatch);
+              }
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gray-100 hover:bg-[#054A50] hover:text-white text-gray-800 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gray-100 hover:bg-[#054A50] hover:text-white text-gray-800 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:bg-gray-100 disabled:text-gray-400 disabled:hover:bg-gray-100 disabled:hover:text-gray-400 disabled:cursor-not-allowed"
           >
             <ShoppingBag className="w-3 h-3" />
-            <span>Add</span>
+            <span>{isOutOfStock ? 'Out of stock' : 'Add'}</span>
           </button>
         </div>
       </div>

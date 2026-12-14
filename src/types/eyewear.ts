@@ -82,6 +82,9 @@ export interface PrescriptionData {
   pdLeft: string;
   uploadedFileName?: string;
   uploadedFileSize?: string;
+  uploadedFileBytes?: number;
+  uploadedFileType?: string;
+  uploadedFileStored?: boolean;
   clinicName?: string;
 }
 
@@ -130,6 +133,7 @@ export interface LensCustomizationSummary {
   usageId: LensUsageId;
   usageLabel: string;
   prescriptionSummary: string;
+  prescriptionData?: PrescriptionData;
   lensTypeLabel: string;
   lensIndexLabel: string;
   coatingLabel: string;
@@ -220,6 +224,7 @@ export type ReviewQualityRating = 'Low' | 'Average' | 'High';
 export interface ProductReview {
   id: string;
   productId: string;
+  userId?: string | null;
   author: string;
   date: string;
   rating: 1 | 2 | 3 | 4 | 5;
@@ -283,6 +288,7 @@ export type OrderStatusLabel =
 
 export interface CompletedOrder {
   orderNumber: string;
+  userId?: string | null;
   placedAt: string;
   status?: OrderStatusLabel;
   items: CartItem[];

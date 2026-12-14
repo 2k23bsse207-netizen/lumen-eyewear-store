@@ -1,18 +1,25 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { Minus, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
 import {
   calculateCheckoutTotals,
   getItemPreviewTint,
   validatePromoCode,
 } from '@/lib/checkout';
-import { CartItem } from '@/types/eyewear';
+import { CartItem, EyewearProduct } from '@/types/eyewear';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import {
+  getCartProductQuantity,
+  resolveProductStock,
+} from '@/lib/cartStock';
+import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
 
 interface CartDrawerProps {
   open: boolean;
   items: CartItem[];
+  catalogProducts?: EyewearProduct[];
   promoCode: string | null;
   onApplyPromoCode: (code: string | null) => void;
   onClose: () => void;
@@ -24,6 +31,7 @@ interface CartDrawerProps {
 export function CartDrawer({
   open,
   items,
+  catalogProducts,
   promoCode,
   onApplyPromoCode,
   onClose,
@@ -109,6 +117,9 @@ export function CartDrawer({
           ) : (
             items.map((item) => {
               const price = item.unitPrice ?? item.product.price;
+              const availableStock = resolveProductStock(item.product, catalogProducts);
+              const totalInCartForProduct = getCartProductQuantity(items, item.product.id);
+              const canIncrement = availableStock > 0 && totalInCartForProduct < availableStock;
               const itemKey = `${item.product.id}-${item.swatch.id}-${
                 item.customization?.configKey || item.lensOption
               }`;
@@ -150,10 +161,15 @@ export function CartDrawer({
                     </p>
                     {item.customization && (
                       <div className="mt-1.5 rounded-lg bg-[#F6F9FA] border border-gray-200/70 p-2 text-[11px] text-gray-600 space-y-0.5">
-                        <p>
-                          <strong className="text-gray-800">RX:</strong>{' '}
-                          {item.customization.prescriptionSummary}
-                        </p>
+                        {formatStructuredPrescriptionLines(
+                          item.customization.prescriptionData,
+                          item.customization.prescriptionSummary
+                        ).map((line, idx) => (
+                          <p key={line}>
+                            {idx === 0 && <strong className="text-gray-800">RX: </strong>}
+                            {line}
+                          </p>
+                        ))}
                         <p>
                           <strong className="text-gray-800">Optics:</strong>{' '}
                           {item.customization.lensIndexLabel} · {item.customization.coatingLabel}
@@ -188,6 +204,7 @@ export function CartDrawer({
                         </span>
                         <button
                           type="button"
+                          disabled={!canIncrement}
                           onClick={() =>
                             onUpdateQty(
                               item.product.id,
@@ -197,7 +214,7 @@ export function CartDrawer({
                             )
                           }
                           aria-label="Increase quantity"
-                          className="p-1.5 text-gray-600 hover:text-gray-950 cursor-pointer"
+                          className="p-1.5 text-gray-600 hover:text-gray-950 cursor-pointer disabled:text-gray-300 disabled:hover:text-gray-300 disabled:cursor-not-allowed"
                         >
                           <Plus className="w-3 h-3" />
                         </button>
@@ -295,13 +312,13 @@ export function CartDrawer({
                 Use code <span className="font-bold text-gray-900">FF20</span> for 20% off Friends &amp; Family savings.
               </p>
             )}
-            <button
-              type="button"
+            <Link
+              href="/checkout"
               onClick={onCheckout}
-              className="w-full py-3 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] transition-colors cursor-pointer whitespace-nowrap"
+              className="block w-full py-3 rounded-full bg-[#054A50] text-white text-sm font-bold text-center hover:bg-[#03373C] transition-colors whitespace-nowrap"
             >
               Proceed to Checkout
-            </button>
+            </Link>
           </div>
         )}
       </aside>

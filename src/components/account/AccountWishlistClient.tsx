@@ -5,10 +5,14 @@ import Link from 'next/link';
 import { Heart, ShoppingBag, Star, Trash2 } from 'lucide-react';
 import { useStore } from '@/context/StoreContext';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import {
+  getRemainingStockForProduct,
+  resolveProductStock,
+} from '@/lib/cartStock';
 import type { FrameSwatch } from '@/types/eyewear';
 
 export function AccountWishlistClient() {
-  const { favorites, activeCatalogProducts, toggleFavorite, addToCart } = useStore();
+  const { favorites, activeCatalogProducts, cartItems, toggleFavorite, addToCart } = useStore();
   const savedProducts = activeCatalogProducts.filter((p) => favorites.includes(p.id));
   const [selectedSwatches, setSelectedSwatches] = useState<Record<string, FrameSwatch>>({});
 
@@ -48,6 +52,10 @@ export function AccountWishlistClient() {
           {savedProducts.map((product) => {
             const activeSwatch = selectedSwatches[product.id] || product.swatches[0];
             const productHref = `/products/${encodeURIComponent(product.slug)}?color=${encodeURIComponent(activeSwatch.id)}`;
+            const availableStock = resolveProductStock(product);
+            const remainingStock = getRemainingStockForProduct(cartItems, product);
+            const isOutOfStock = availableStock <= 0;
+            const canAdd = !isOutOfStock && remainingStock > 0;
 
             return (
               <article
@@ -95,12 +103,18 @@ export function AccountWishlistClient() {
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-1.5 text-xs text-gray-600">
+                    <div className="flex items-center gap-1.5 text-xs text-gray-600 flex-wrap">
                       <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                       <span className="font-semibold text-gray-900">{product.rating}</span>
                       <span>({product.reviewCount})</span>
                       <span aria-hidden="true">·</span>
                       <span>{activeSwatch.name}</span>
+                      {isOutOfStock && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-semibold text-rose-700">Out of stock</span>
+                        </>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2 pt-1">
@@ -138,18 +152,33 @@ export function AccountWishlistClient() {
                 <div className="flex items-center gap-2 pt-2 border-t border-gray-100">
                   <button
                     type="button"
-                    onClick={() => addToCart(product, activeSwatch)}
-                    className="flex-1 py-2.5 px-3 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    disabled={!canAdd}
+                    onClick={() => {
+                      if (canAdd) addToCart(product, activeSwatch);
+                    }}
+                    className="flex-1 py-2.5 px-3 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors inline-flex items-center justify-center gap-1.5 cursor-pointer disabled:bg-gray-200 disabled:text-gray-500 disabled:hover:bg-gray-200 disabled:cursor-not-allowed"
                   >
                     <ShoppingBag className="w-3.5 h-3.5" />
-                    <span>Add to Bag</span>
+                    <span>
+                      {isOutOfStock ? 'Out of Stock' : !canAdd ? 'Max in Bag' : 'Add to Bag'}
+                    </span>
                   </button>
-                  <Link
-                    href={productHref}
-                    className="py-2.5 px-3.5 rounded-full border border-gray-300 bg-white text-xs font-semibold text-gray-800 hover:border-[#054A50] hover:text-[#054A50] transition-colors"
-                  >
-                    Customize
-                  </Link>
+                  {isOutOfStock || !canAdd ? (
+                    <button
+                      type="button"
+                      disabled
+                      className="py-2.5 px-3.5 rounded-full border border-gray-200 bg-gray-100 text-xs font-semibold text-gray-400 cursor-not-allowed"
+                    >
+                      Customize
+                    </button>
+                  ) : (
+                    <Link
+                      href={productHref}
+                      className="py-2.5 px-3.5 rounded-full border border-gray-300 bg-white text-xs font-semibold text-gray-800 hover:border-[#054A50] hover:text-[#054A50] transition-colors"
+                    >
+                      Customize
+                    </Link>
+                  )}
                 </div>
               </article>
             );

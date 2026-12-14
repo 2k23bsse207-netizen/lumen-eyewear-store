@@ -15,6 +15,7 @@ import {
   validatePromoCode,
 } from '@/lib/checkout';
 import { CartItem, ShippingMethodId } from '@/types/eyewear';
+import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 interface CheckoutOrderSummaryProps {
@@ -116,12 +117,21 @@ export function CheckoutOrderSummary({
                     ? `${item.customization.usageLabel} · ${item.customization.lensTypeLabel}`
                     : item.lensOption}
                 </p>
-                <p>
+                <div>
                   <span className="font-semibold text-gray-800">Prescription:</span>{' '}
-                  {item.customization
-                    ? item.customization.prescriptionSummary
-                    : 'Non-prescription / Frame Standard'}
-                </p>
+                  {item.customization ? (
+                    <div className="mt-0.5 space-y-0.5">
+                      {formatStructuredPrescriptionLines(
+                        item.customization.prescriptionData,
+                        item.customization.prescriptionSummary
+                      ).map((line) => (
+                        <p key={line}>{line}</p>
+                      ))}
+                    </div>
+                  ) : (
+                    'Non-prescription / Frame Standard'
+                  )}
+                </div>
                 {item.customization && (
                   <>
                     <p>

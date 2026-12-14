@@ -25,6 +25,7 @@ import {
   loadOrderHistoryFromStorage,
   loadProductsFromStorage,
   loadPromoCodeFromStorage,
+  migrateBrowserStorageIfNeeded,
   saveCartToStorage,
   saveCustomReviewsToStorage,
   saveFavoritesToStorage,
@@ -33,7 +34,20 @@ import {
   saveOrderHistoryToStorage,
   saveProductsToStorage,
   savePromoCodeToStorage,
+  updateLastOrderStatusInStorage,
 } from '@/lib/storage';
+import {
+  filterOrdersForUser,
+  GUEST_SCOPE_KEY,
+  resolveCustomerScopeKey,
+} from '@/lib/customerIsolation';
+import {
+  applyAddToCartState,
+  applyPlaceOrderState,
+  applyUpdateCartQtyState,
+} from '@/lib/cartStock';
+import { useAuth } from '@/context/AuthContext';
+import { useToast } from '@/context/ToastContext';
 import type {
   CartItem,
   CompletedOrder,
@@ -73,7 +87,10 @@ export interface StoreContextValue extends ProviderHydrationState {
   cartCount: number;
   promoCode: string | null;
   lastOrder: CompletedOrder | null;
+  /** Customer-scoped order history: strictly owned by currentUser.id (empty when signed out) */
   orderHistory: CompletedOrder[];
+  /** Store-wide order list for Admin portal views */
+  allOrders: CompletedOrder[];
   searchQuery: string;
   activeFilter: string | null;
   activeShape: FrameShape | null;
@@ -105,20 +122,20 @@ export interface StoreContextValue extends ProviderHydrationState {
     quantity?: number,
     unitPrice?: number,
     customization?: LensCustomizationSummary
-  ) => void;
+  ) => boolean;
   updateCartQty: (
     productId: string,
     swatchId: string,
     configKeyOrLensOption: string,
     delta: number
-  ) => void;
+  ) => boolean;
   removeCartItem: (
     productId: string,
     swatchId: string,
     configKeyOrLensOption: string
   ) => void;
   clearAllFilters: () => void;
-  placeOrder: (order: CompletedOrder) => CompletedOrder;
+  placeOrder: (order: CompletedOrder) => CompletedOrder | null;
   saveAdminProduct: (saved: EyewearProduct, isNew: boolean) => void;
   deleteAdminProduct: (productId: string) => void;
   toggleAdminProductStatus: (productId: string) => void;
@@ -129,9 +146,16 @@ export interface StoreContextValue extends ProviderHydrationState {
 const StoreContext = createContext<StoreContextValue | undefined>(undefined);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [hasHydrated, setHasHydrated] = useState(false);
+  const { hasHydrated: authHydrated, currentUser } = useAuth();
+  const { toastMessage, showToast } = useToast();
 
-  // Deterministic SSR-safe initial values (browser storage loaded after mount)
+  const activeUserId = currentUser?.id ?? null;
+  const activeScopeKey = resolveCustomerScopeKey(activeUserId);
+
+  const [hasHydrated, setHasHydrated] = useState(false);
+  const [loadedScope, setLoadedScope] = useState<string | null>(null);
+
+  // Deterministic SSR-safe initial values (browser storage loaded after mount & auth hydration)
   const [catalogProducts, setCatalogProducts] = useState<EyewearProduct[]>(() =>
     getInitialCatalogProducts()
   );
@@ -141,7 +165,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [cartItems, setCartItems] = useState<CartItem[]>([]);
   const [promoCode, setPromoCode] = useState<string | null>(null);
   const [lastOrder, setLastOrder] = useState<CompletedOrder | null>(null);
-  const [orderHistory, setOrderHistory] = useState<CompletedOrder[]>([]);
+  const [allOrders, setAllOrders] = useState<CompletedOrder[]>([]);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<string | null>(null);
@@ -152,23 +176,64 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [quickViewState, setQuickViewState] = useState<QuickViewState | null>(null);
   const [infoModal, setInfoModal] = useState<InfoModalState | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [showTopBanner, setShowTopBanner] = useState(true);
 
-  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const globalHydratedRef = useRef(false);
+  const loadedScopeRef = useRef<string | null>(null);
+  const activeUserIdRef = useRef<string | null>(activeUserId);
+  activeUserIdRef.current = activeUserId;
+  const activeScopeKeyRef = useRef<string>(activeScopeKey);
+  activeScopeKeyRef.current = activeScopeKey;
 
-  // Hydrate persisted storefront state safely on client mount
+  const catalogProductsRef = useRef(catalogProducts);
+  catalogProductsRef.current = catalogProducts;
+  const cartItemsRef = useRef(cartItems);
+  cartItemsRef.current = cartItems;
+  const allOrdersRef = useRef(allOrders);
+  allOrdersRef.current = allOrders;
+
+  // Hydrate catalog + orders once auth hydrates, and reload customer-scoped data on any account switch / sign-out
   useEffect(() => {
-    setCatalogProducts(loadProductsFromStorage(getInitialCatalogProducts()));
-    setFavorites(loadFavoritesFromStorage(DEFAULT_FAVORITE_IDS));
-    setCustomReviews(loadCustomReviewsFromStorage());
-    setHelpfulReviewIds(loadHelpfulVotesFromStorage());
-    setCartItems(loadCartFromStorage());
-    setPromoCode(loadPromoCodeFromStorage());
-    setLastOrder(loadLastOrderFromStorage());
-    setOrderHistory(loadOrderHistoryFromStorage());
+    if (!authHydrated) return;
+
+    if (!globalHydratedRef.current) {
+      migrateBrowserStorageIfNeeded(DEFAULT_FAVORITE_IDS);
+      const products = loadProductsFromStorage(getInitialCatalogProducts());
+      const orders = loadOrderHistoryFromStorage();
+      catalogProductsRef.current = products;
+      allOrdersRef.current = orders;
+      setCatalogProducts(products);
+      setAllOrders(orders);
+      globalHydratedRef.current = true;
+    }
+
+    const previousScope = loadedScopeRef.current;
+    const nextFavorites = loadFavoritesFromStorage(DEFAULT_FAVORITE_IDS, activeScopeKey);
+    const nextReviews = loadCustomReviewsFromStorage(activeScopeKey);
+    const nextHelpful = loadHelpfulVotesFromStorage(activeScopeKey);
+    const nextCart = loadCartFromStorage(activeScopeKey);
+    const nextPromo = loadPromoCodeFromStorage(activeScopeKey);
+    const nextLastOrder = loadLastOrderFromStorage(activeScopeKey);
+
+    cartItemsRef.current = nextCart;
+    setFavorites(nextFavorites);
+    setCustomReviews(nextReviews);
+    setHelpfulReviewIds(nextHelpful);
+    setCartItems(nextCart);
+    setPromoCode(nextPromo);
+    setLastOrder(nextLastOrder);
+
+    if (previousScope !== null && previousScope !== activeScopeKey) {
+      setFavoritesOnly(false);
+    }
+
+    loadedScopeRef.current = activeScopeKey;
+    setLoadedScope(activeScopeKey);
     setHasHydrated(true);
-  }, []);
+  }, [authHydrated, activeScopeKey]);
+
+  const isScopeSynced =
+    hasHydrated && loadedScope !== null && loadedScope === activeScopeKey;
 
   useEffect(() => {
     if (!hasHydrated) return;
@@ -177,43 +242,38 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!hasHydrated) return;
-    saveCartToStorage(cartItems);
-  }, [cartItems, hasHydrated]);
+    saveOrderHistoryToStorage(allOrders);
+  }, [allOrders, hasHydrated]);
 
   useEffect(() => {
-    if (!hasHydrated) return;
-    saveFavoritesToStorage(favorites);
-  }, [favorites, hasHydrated]);
+    if (!isScopeSynced || !loadedScope) return;
+    saveCartToStorage(cartItems, loadedScope);
+  }, [cartItems, isScopeSynced, loadedScope]);
 
   useEffect(() => {
-    if (!hasHydrated) return;
-    saveCustomReviewsToStorage(customReviews);
-  }, [customReviews, hasHydrated]);
+    if (!isScopeSynced || !loadedScope) return;
+    saveFavoritesToStorage(favorites, loadedScope);
+  }, [favorites, isScopeSynced, loadedScope]);
 
   useEffect(() => {
-    if (!hasHydrated) return;
-    saveHelpfulVotesToStorage(helpfulReviewIds);
-  }, [helpfulReviewIds, hasHydrated]);
+    if (!isScopeSynced || !loadedScope) return;
+    saveCustomReviewsToStorage(customReviews, loadedScope);
+  }, [customReviews, isScopeSynced, loadedScope]);
 
   useEffect(() => {
-    if (!hasHydrated) return;
-    savePromoCodeToStorage(promoCode);
-  }, [promoCode, hasHydrated]);
+    if (!isScopeSynced || !loadedScope) return;
+    saveHelpfulVotesToStorage(helpfulReviewIds, loadedScope);
+  }, [helpfulReviewIds, isScopeSynced, loadedScope]);
 
   useEffect(() => {
-    if (!hasHydrated) return;
-    saveOrderHistoryToStorage(orderHistory);
-  }, [orderHistory, hasHydrated]);
+    if (!isScopeSynced || !loadedScope) return;
+    savePromoCodeToStorage(promoCode, loadedScope);
+  }, [promoCode, isScopeSynced, loadedScope]);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-    if (toastTimerRef.current) {
-      clearTimeout(toastTimerRef.current);
-    }
-    toastTimerRef.current = setTimeout(() => {
-      setToastMessage((prev) => (prev === msg ? null : prev));
-    }, 2400);
-  }, []);
+  const orderHistory = useMemo(
+    () => filterOrdersForUser(allOrders, activeUserId),
+    [allOrders, activeUserId]
+  );
 
   const activeCatalogProducts = useMemo(
     () => getActiveCatalogProducts(catalogProducts),
@@ -287,6 +347,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       });
       const newReview: ProductReview = {
         ...draft,
+        userId: activeUserIdRef.current,
         id: `user-rev-${Date.now()}`,
         date: formattedDate,
         helpfulCount: 0,
@@ -311,37 +372,29 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       quantity = 1,
       unitPrice?: number,
       customization?: LensCustomizationSummary
-    ) => {
-      const resolvedPrice = unitPrice ?? product.price;
-      const targetKey = customization?.configKey || lensOption;
-      setCartItems((prev) => {
-        const existing = prev.find(
-          (ci) =>
-            ci.product.id === product.id &&
-            ci.swatch.id === swatch.id &&
-            (ci.customization?.configKey || ci.lensOption) === targetKey
-        );
-        if (existing) {
-          return prev.map((ci) =>
-            ci === existing ? { ...ci, quantity: ci.quantity + quantity } : ci
-          );
-        }
-        return [
-          ...prev,
-          {
-            product,
-            swatch,
-            quantity,
-            lensOption,
-            unitPrice: resolvedPrice,
-            customization,
-          },
-        ];
+    ): boolean => {
+      const result = applyAddToCartState(cartItemsRef.current, {
+        product,
+        swatch,
+        lensOption,
+        quantity,
+        unitPrice,
+        customization,
+        catalogProducts: catalogProductsRef.current,
       });
+
+      if (!result.added) {
+        showToast(result.errorMessage || `${product.name} cannot be added to bag`);
+        return false;
+      }
+
+      cartItemsRef.current = result.items;
+      setCartItems(result.items);
       showToast(`Added ${product.name} (${swatch.name}) to bag`);
       if (customization) {
         setIsCartOpen(true);
       }
+      return true;
     },
     [showToast]
   );
@@ -352,34 +405,43 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       swatchId: string,
       configKeyOrLensOption: string,
       delta: number
-    ) => {
-      setCartItems((prev) =>
-        prev
-          .map((ci) =>
-            ci.product.id === productId &&
-            ci.swatch.id === swatchId &&
-            (ci.customization?.configKey || ci.lensOption) === configKeyOrLensOption
-              ? { ...ci, quantity: ci.quantity + delta }
-              : ci
-          )
-          .filter((ci) => ci.quantity > 0)
-      );
+    ): boolean => {
+      const result = applyUpdateCartQtyState(cartItemsRef.current, {
+        productId,
+        swatchId,
+        configKeyOrLensOption,
+        delta,
+        catalogProducts: catalogProductsRef.current,
+      });
+
+      if (!result.updated) {
+        if (result.errorMessage) {
+          showToast(result.errorMessage);
+        }
+        return false;
+      }
+
+      cartItemsRef.current = result.items;
+      setCartItems(result.items);
+      return true;
     },
-    []
+    [showToast]
   );
 
   const removeCartItem = useCallback(
     (productId: string, swatchId: string, configKeyOrLensOption: string) => {
-      setCartItems((prev) =>
-        prev.filter(
+      setCartItems((prev) => {
+        const next = prev.filter(
           (ci) =>
             !(
               ci.product.id === productId &&
               ci.swatch.id === swatchId &&
               (ci.customization?.configKey || ci.lensOption) === configKeyOrLensOption
             )
-        )
-      );
+        );
+        cartItemsRef.current = next;
+        return next;
+      });
     },
     []
   );
@@ -392,28 +454,47 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setFavoritesOnly(false);
   }, []);
 
-  const placeOrder = useCallback((order: CompletedOrder): CompletedOrder => {
-    const enrichedOrder: CompletedOrder = {
-      ...order,
-      status: order.status || 'Confirmed (Demo)',
-    };
-    saveLastOrderToStorage(enrichedOrder);
-    setLastOrder(enrichedOrder);
-    setOrderHistory((prev) => [enrichedOrder, ...prev]);
-    setCatalogProducts((prev) =>
-      prev.map((prod) => {
-        const orderedQty = order.items
-          .filter((i) => i.product.id === prod.id)
-          .reduce((sum, i) => sum + i.quantity, 0);
-        if (orderedQty === 0) return prod;
-        const currentStock = prod.stock ?? 25;
-        return { ...prod, stock: Math.max(0, currentStock - orderedQty) };
-      })
-    );
-    setCartItems([]);
-    setPromoCode(null);
-    return enrichedOrder;
-  }, []);
+  const placeOrder = useCallback(
+    (order: CompletedOrder): CompletedOrder | null => {
+      const scopedUserId = activeUserIdRef.current;
+      const scopeKey = activeScopeKeyRef.current || GUEST_SCOPE_KEY;
+      const ownedOrder: CompletedOrder = {
+        ...order,
+        userId: scopedUserId,
+      };
+
+      const result = applyPlaceOrderState({
+        order: ownedOrder,
+        catalogProducts: catalogProductsRef.current,
+        orderHistory: allOrdersRef.current,
+      });
+
+      if (!result.ok || !result.order) {
+        showToast(
+          result.errorMessage || 'Some items in your bag exceed available stock.'
+        );
+        return null;
+      }
+
+      catalogProductsRef.current = result.catalogProducts;
+      allOrdersRef.current = result.orderHistory;
+      cartItemsRef.current = [];
+
+      saveLastOrderToStorage(result.order, scopeKey);
+      saveCartToStorage([], scopeKey);
+      savePromoCodeToStorage(null, scopeKey);
+      saveOrderHistoryToStorage(result.orderHistory);
+      saveProductsToStorage(result.catalogProducts);
+
+      setLastOrder(result.order);
+      setAllOrders(result.orderHistory);
+      setCatalogProducts(result.catalogProducts);
+      setCartItems([]);
+      setPromoCode(null);
+      return result.order;
+    },
+    [showToast]
+  );
 
   const saveAdminProduct = useCallback(
     (saved: EyewearProduct, isNew: boolean) => {
@@ -462,16 +543,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const updateOrderStatus = useCallback(
     (orderNumber: string, status: OrderStatusLabel) => {
-      setOrderHistory((prev) =>
-        prev.map((order) =>
+      setAllOrders((prev) => {
+        const next = prev.map((order) =>
           order.orderNumber === orderNumber ? { ...order, status } : order
-        )
-      );
+        );
+        allOrdersRef.current = next;
+        return next;
+      });
+      updateLastOrderStatusInStorage(orderNumber, status);
       setLastOrder((prev) => {
         if (!prev || prev.orderNumber !== orderNumber) return prev;
-        const updated = { ...prev, status };
-        saveLastOrderToStorage(updated);
-        return updated;
+        return { ...prev, status };
       });
       showToast(`Order #${orderNumber} updated to ${status.replace(' (Demo)', '')}`);
     },
@@ -499,6 +581,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     promoCode,
     lastOrder,
     orderHistory,
+    allOrders,
     searchQuery,
     activeFilter,
     activeShape,

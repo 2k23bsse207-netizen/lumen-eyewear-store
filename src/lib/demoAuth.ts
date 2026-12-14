@@ -10,6 +10,13 @@ import { appConfig } from '@/config/env';
  * Frontend-only Demo Authentication Boundary.
  */
 
+let demoUserIdSeq = 0;
+
+function generateDemoUserId(): string {
+  demoUserIdSeq += 1;
+  return `demo-user-${Date.now()}-${demoUserIdSeq}`;
+}
+
 export const DEMO_DEFAULT_USER: DemoUser = {
   id: 'demo-user-1',
   firstName: 'Jordan',
@@ -92,7 +99,7 @@ export function demoSignIn(
     fallbackFirst.slice(1).replace(/[^a-zA-Z]/g, '');
 
   const user: DemoUser = existingProfile || {
-    id: `demo-user-${Date.now()}`,
+    id: generateDemoUserId(),
     firstName: formattedFirst || 'Lumen',
     lastName: 'Member',
     email: normalizedEmail,
@@ -191,7 +198,7 @@ export function demoCreateAccount(
         phone: (input.phone || existing.phone || '').trim(),
       }
     : {
-        id: `demo-user-${Date.now()}`,
+        id: generateDemoUserId(),
         firstName: input.firstName.trim(),
         lastName: input.lastName.trim(),
         email: normalizedEmail,

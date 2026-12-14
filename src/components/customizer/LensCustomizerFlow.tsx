@@ -6,6 +6,7 @@ import {
   DEFAULT_PRESCRIPTION,
   ENGRAVING_COLORS,
   EXTRA_ADD_ONS,
+  formatPrescriptionSummary,
   getCompatibleCoatings,
   getCompatibleIndexes,
   getRecommendedHighIndex,
@@ -13,7 +14,10 @@ import {
   LENS_COATING_OPTIONS,
   LENS_INDEX_OPTIONS,
   LENS_TYPE_OPTIONS,
+  normalizePrescriptionForUsage,
+  serializePrescriptionKey,
   USAGE_OPTIONS,
+  validatePrescription,
 } from '@/lib/lensConfig';
 import {
   CoatingId,
@@ -31,6 +35,10 @@ import { StepUsageSelector } from '@/components/customizer/StepUsageSelector';
 import { StepPrescriptionForm } from '@/components/customizer/StepPrescriptionForm';
 import { StepLensEnhancements } from '@/components/customizer/StepLensEnhancements';
 import { StepAddOnsAndReview } from '@/components/customizer/StepAddOnsAndReview';
+import {
+  isValidPurchaseQuantity,
+  resolveProductStock,
+} from '@/lib/cartStock';
 
 export type CustomizerStepIndex = 0 | 1 | 2 | 3;
 
@@ -47,6 +55,7 @@ interface LensCustomizerFlowProps {
   onSelectSwatch: (swatch: FrameSwatch) => void;
   initialQuantity?: number;
   initialUsageId?: LensUsageId;
+  remainingStock?: number;
   onBackToFrame: () => void;
   onCompleteCustomization: (
     customization: LensCustomizationSummary,
@@ -61,12 +70,22 @@ export function LensCustomizerFlow({
   onSelectSwatch,
   initialQuantity = 1,
   initialUsageId = 'single-vision',
+  remainingStock,
   onBackToFrame,
   onCompleteCustomization,
 }: LensCustomizerFlowProps) {
   const [currentStep, setCurrentStep] = useState<CustomizerStepIndex>(0);
   const [maxUnlockedStep, setMaxUnlockedStep] = useState<CustomizerStepIndex>(0);
   const [quantity, setQuantity] = useState(initialQuantity);
+
+  const availableStock = resolveProductStock(product);
+  const effectiveStock =
+    typeof remainingStock === 'number'
+      ? Math.max(0, Math.min(availableStock, Math.floor(remainingStock)))
+      : availableStock;
+  const maxSelectableQty = Math.min(10, effectiveStock);
+  const isOutOfStock = availableStock <= 0;
+  const canAddToBag = isValidPurchaseQuantity(quantity, effectiveStock);
 
   const [usageId, setUsageId] = useState<LensUsageId>(initialUsageId);
   const [prescription, setPrescription] = useState<PrescriptionData>(DEFAULT_PRESCRIPTION);
@@ -231,18 +250,15 @@ export function LensCustomizerFlow({
     extraAddOnsCost,
   ]);
 
-  const prescriptionSummary = useMemo(() => {
-    if (!usageObj.requiresRx) return 'Non-prescription (Plano)';
-    if (prescription.method === 'later') return 'Provide Prescription Later';
-    if (prescription.method === 'upload') {
-      return `Uploaded: ${prescription.uploadedFileName || 'RX File'}`;
-    }
-    const pdText =
-      prescription.pdMode === 'single'
-        ? `PD ${prescription.pdSingle}`
-        : `PD ${prescription.pdRight}/${prescription.pdLeft}`;
-    return `OD ${prescription.od.sph} / OS ${prescription.os.sph} · ${pdText}`;
-  }, [usageObj.requiresRx, prescription]);
+  const prescriptionSummary = useMemo(
+    () => formatPrescriptionSummary(prescription, usageId),
+    [prescription, usageId]
+  );
+
+  const normalizedPrescriptionData = useMemo(
+    () => normalizePrescriptionForUsage(prescription, usageId),
+    [prescription, usageId]
+  );
 
   const handleToggleExtraAddOn = (id: 'clip-on-sun' | 'premium-care-kit') => {
     setExtraAddOns((prev) =>
@@ -251,6 +267,14 @@ export function LensCustomizerFlow({
   };
 
   const handleAddToBag = () => {
+    if (!canAddToBag) return;
+
+    const rxCheck = validatePrescription(prescription, usageId);
+    if (!rxCheck.valid) {
+      goToStep(1);
+      return;
+    }
+
     const enhancementsSummary: string[] = [];
     if (isPolarized) enhancementsSummary.push('Polarized UV400');
     if (engraving.insideEnabled) {
@@ -276,7 +300,7 @@ export function LensCustomizerFlow({
 
     const configKey = [
       usageId,
-      prescriptionSummary,
+      serializePrescriptionKey(prescription, usageId),
       lensTypeId,
       tintColor,
       isPolarized ? 'pol' : 'std',
@@ -293,6 +317,7 @@ export function LensCustomizerFlow({
         usageId,
         usageLabel: usageObj.shortTitle,
         prescriptionSummary,
+        prescriptionData: normalizedPrescriptionData,
         lensTypeLabel: lensTypeDesc,
         lensIndexLabel: indexObj.title,
         coatingLabel: coatingObj.title,
@@ -318,6 +343,7 @@ export function LensCustomizerFlow({
             breakdown={breakdown}
             unitPrice={unitPrice}
             quantity={quantity}
+            maxQuantity={maxSelectableQty}
             onChangeQuantity={setQuantity}
             showSubjectToChangeNotice={
               usageObj.requiresRx && hasStrongRxWarning(prescription)
@@ -372,10 +398,15 @@ export function LensCustomizerFlow({
               selectedUsageId={usageId}
               onSelectUsage={(nextUsage) => {
                 setUsageId(nextUsage);
+                let nextRx = prescription;
                 if (nextUsage === 'non-prescription') {
-                  setPrescription((p) => ({ ...p, method: 'non-rx' }));
+                  nextRx = { ...prescription, method: 'non-rx' };
                 } else if (prescription.method === 'non-rx') {
-                  setPrescription((p) => ({ ...p, method: 'manual' }));
+                  nextRx = { ...prescription, method: 'manual' };
+                }
+                setPrescription(nextRx);
+                if (!validatePrescription(nextRx, nextUsage).valid) {
+                  setMaxUnlockedStep((prev) => (prev > 1 ? 1 : prev));
                 }
               }}
               onContinue={() => goToStep(1)}
@@ -435,6 +466,8 @@ export function LensCustomizerFlow({
               breakdown={breakdown}
               unitPrice={unitPrice}
               quantity={quantity}
+              canAddToBag={canAddToBag}
+              isOutOfStock={isOutOfStock}
               onJumpToStep={(s) => goToStep(s)}
               onAddToBag={handleAddToBag}
             />

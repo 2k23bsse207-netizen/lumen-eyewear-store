@@ -1,6 +1,6 @@
 'use client';
 
-import { ReactNode } from 'react';
+import { ReactNode, useEffect, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { Accessibility } from 'lucide-react';
 import { ALL_PRODUCTS } from '@/data/catalog';
@@ -18,6 +18,7 @@ export function StorefrontShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const { currentUser, signOutCustomer } = useAuth();
   const {
+    catalogProducts,
     liveHolidayBestSellers,
     cartItems,
     cartCount,
@@ -25,6 +26,9 @@ export function StorefrontShell({ children }: { children: ReactNode }) {
     promoCode,
     searchQuery,
     activeFilter,
+    activeShape,
+    maxPrice,
+    favoritesOnly,
     isCartOpen,
     quickViewState,
     infoModal,
@@ -32,6 +36,7 @@ export function StorefrontShell({ children }: { children: ReactNode }) {
     setSearchQuery,
     setActiveFilter,
     setFavoritesOnly,
+    clearAllFilters,
     setIsCartOpen,
     setQuickViewState,
     setInfoModal,
@@ -43,8 +48,23 @@ export function StorefrontShell({ children }: { children: ReactNode }) {
     removeCartItem,
   } = useStore();
 
+  const prevPathnameRef = useRef(pathname);
+  useEffect(() => {
+    if (prevPathnameRef.current !== pathname) {
+      prevPathnameRef.current = pathname;
+      if (pathname === '/checkout') {
+        setIsCartOpen(false);
+      }
+    }
+  }, [pathname, setIsCartOpen]);
+
   const activeCollectionSlug = pathname?.startsWith('/collections/')
     ? pathname.slice('/collections/'.length).split('/')[0] || null
+    : null;
+
+  const liveQuickViewProduct = quickViewState
+    ? catalogProducts.find((p) => p.id === quickViewState.product.id) ||
+      quickViewState.product
     : null;
 
   const handleOpenTryOn = () => {
@@ -55,6 +75,13 @@ export function StorefrontShell({ children }: { children: ReactNode }) {
       startTryOn: true,
     });
   };
+
+  const hasActiveFilters =
+    Boolean(searchQuery) ||
+    activeFilter !== null ||
+    activeShape !== null ||
+    maxPrice !== null ||
+    favoritesOnly;
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-gray-900">
@@ -87,27 +114,24 @@ export function StorefrontShell({ children }: { children: ReactNode }) {
             router.push('/');
           }
         }}
+        onLogoClick={() => {
+          if (hasActiveFilters) {
+            clearAllFilters();
+          }
+        }}
         cartCount={cartCount}
         favoritesCount={favoritesCount}
         currentUser={currentUser}
         onOpenCart={() => setIsCartOpen(true)}
-        onOpenFavorites={() => {
-          if (currentUser) {
-            router.push('/account/wishlist');
-            return;
-          }
+        onOpenGuestFavorites={(e) => {
           setFavoritesOnly(true);
-          if (pathname !== '/') {
-            router.push('/');
-          } else {
-            setTimeout(() => {
+          if (pathname === '/') {
+            e.preventDefault();
+            requestAnimationFrame(() => {
               const el = document.getElementById('filtered-results');
               if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }, 60);
+            });
           }
-        }}
-        onOpenOrders={() => {
-          router.push(currentUser ? '/account/orders' : '/login');
         }}
         onSignOut={() => {
           signOutCustomer();
@@ -149,14 +173,16 @@ export function StorefrontShell({ children }: { children: ReactNode }) {
       <CartDrawer
         open={isCartOpen}
         items={cartItems}
+        catalogProducts={catalogProducts}
         promoCode={promoCode}
         onApplyPromoCode={(nextCode) => setPromoCode(nextCode)}
         onClose={() => setIsCartOpen(false)}
         onUpdateQty={updateCartQty}
         onRemoveItem={removeCartItem}
         onCheckout={() => {
-          setIsCartOpen(false);
-          router.push('/checkout');
+          if (pathname === '/checkout') {
+            setIsCartOpen(false);
+          }
         }}
       />
 
@@ -166,12 +192,13 @@ export function StorefrontShell({ children }: { children: ReactNode }) {
             ? `${quickViewState.product.id}-${quickViewState.startTryOn}`
             : 'closed'
         }
-        product={quickViewState?.product || null}
+        product={liveQuickViewProduct}
         initialSwatch={quickViewState?.swatch || null}
         initialTryOn={quickViewState?.startTryOn}
+        cartItems={cartItems}
         onClose={() => setQuickViewState(null)}
-        onAddToCart={(product, swatch, lensOption) =>
-          addToCart(product, swatch, lensOption, 1)
+        onAddToCart={(product, swatch, lensOption, unitPrice) =>
+          addToCart(product, swatch, lensOption, 1, unitPrice)
         }
       />
 

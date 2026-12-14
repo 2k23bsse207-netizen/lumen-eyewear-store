@@ -29,6 +29,8 @@ interface StepAddOnsAndReviewProps {
   breakdown: { label: string; price: number }[];
   unitPrice: number;
   quantity: number;
+  canAddToBag?: boolean;
+  isOutOfStock?: boolean;
   onJumpToStep: (step: 0 | 1 | 2) => void;
   onAddToBag: () => void;
 }
@@ -45,6 +47,8 @@ export function StepAddOnsAndReview({
   breakdown,
   unitPrice,
   quantity,
+  canAddToBag = true,
+  isOutOfStock = false,
   onJumpToStep,
   onAddToBag,
 }: StepAddOnsAndReviewProps) {
@@ -321,12 +325,21 @@ export function StepAddOnsAndReview({
 
       <button
         type="button"
+        disabled={isOutOfStock || !canAddToBag}
         onClick={onAddToBag}
-        className="w-full h-12 rounded-full bg-gray-950 text-white text-sm font-bold hover:bg-[#054A50] transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-md"
+        className="w-full h-12 rounded-full bg-gray-950 text-white text-sm font-bold hover:bg-[#054A50] transition-colors flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:bg-gray-200 disabled:text-gray-500 disabled:hover:bg-gray-200 disabled:cursor-not-allowed"
       >
-        <ShoppingBag className="w-4 h-4" />
-        <span className="tabular-nums">Add to Bag &mdash; ${totalPrice.toFixed(2)}</span>
-        <Check className="w-4 h-4 opacity-70" />
+        {isOutOfStock ? (
+          <span>Out of Stock</span>
+        ) : !canAddToBag ? (
+          <span>Requested Quantity Exceeds Available Stock</span>
+        ) : (
+          <>
+            <ShoppingBag className="w-4 h-4" />
+            <span className="tabular-nums">Add to Bag &mdash; ${totalPrice.toFixed(2)}</span>
+            <Check className="w-4 h-4 opacity-70" />
+          </>
+        )}
       </button>
     </div>
   );

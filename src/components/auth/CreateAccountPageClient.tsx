@@ -52,18 +52,15 @@ export function CreateAccountPageClient() {
     }
 
     setSubmitting(true);
-    window.setTimeout(() => {
-      setSubmitting(false);
-      createAccount({
-        firstName,
-        lastName,
-        email,
-        phone,
-      });
-      const dest = authRedirectPath || '/account';
-      setAuthRedirectPath(null);
-      router.push(dest);
-    }, 350);
+    createAccount({
+      firstName,
+      lastName,
+      email,
+      phone,
+    });
+    const dest = authRedirectPath || '/account';
+    setAuthRedirectPath(null);
+    router.push(dest);
   };
 
   const inputClass = (errKey: string) =>

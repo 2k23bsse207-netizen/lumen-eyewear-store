@@ -31,7 +31,7 @@ export function AdminDashboardClient() {
   const router = useRouter();
   const { setInspectOrderNumber } = useAdmin();
   const { accountSession } = useAuth();
-  const { catalogProducts: products, orderHistory: orders, quickRestockProduct } = useStore();
+  const { catalogProducts: products, allOrders: orders, quickRestockProduct } = useStore();
 
   const [period, setPeriod] = useState<RevenuePeriod>('7d');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);

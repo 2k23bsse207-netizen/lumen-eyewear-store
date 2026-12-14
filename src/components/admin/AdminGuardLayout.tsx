@@ -32,7 +32,7 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
   const {
     hasHydrated: storeHydrated,
     catalogProducts,
-    orderHistory,
+    allOrders,
   } = useStore();
 
   const isReady = adminHydrated && storeHydrated;
@@ -68,7 +68,7 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
 
   const activeTab = resolveAdminTab(pathname);
   const lowStockProducts = catalogProducts.filter((p) => (p.stock ?? 25) <= 10);
-  const pendingOrders = orderHistory.filter(
+  const pendingOrders = allOrders.filter(
     (o) =>
       !o.status ||
       o.status === 'Confirmed (Demo)' ||

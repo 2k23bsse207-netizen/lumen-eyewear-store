@@ -11,14 +11,16 @@ import {
   Truck,
 } from 'lucide-react';
 import { getItemPreviewTint } from '@/lib/checkout';
+import { findOwnedOrderByNumber } from '@/lib/customerIsolation';
+import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
+import { useAuth } from '@/context/AuthContext';
 import { useStore } from '@/context/StoreContext';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 export function AccountOrderDetailClient({ orderId }: { orderId: string }) {
+  const { currentUser } = useAuth();
   const { orderHistory } = useStore();
-  const normalizedTarget = orderId.replace(/^#/, '').toLowerCase();
-  const order =
-    orderHistory.find((o) => o.orderNumber.toLowerCase() === normalizedTarget) || null;
+  const order = findOwnedOrderByNumber(orderHistory, orderId, currentUser?.id);
 
   if (!order) {
     return (
@@ -153,12 +155,21 @@ export function AccountOrderDetailClient({ orderId }: { orderId: string }) {
                         ? `${item.customization.usageLabel} · ${item.customization.lensTypeLabel}`
                         : item.lensOption}
                     </p>
-                    <p>
+                    <div>
                       <strong className="text-gray-800">Prescription Status:</strong>{' '}
-                      {item.customization
-                        ? item.customization.prescriptionSummary
-                        : 'Non-prescription / Frame Standard'}
-                    </p>
+                      {item.customization ? (
+                        <div className="mt-0.5 space-y-0.5">
+                          {formatStructuredPrescriptionLines(
+                            item.customization.prescriptionData,
+                            item.customization.prescriptionSummary
+                          ).map((line) => (
+                            <p key={line}>{line}</p>
+                          ))}
+                        </div>
+                      ) : (
+                        'Non-prescription / Frame Standard'
+                      )}
+                    </div>
                     <p>
                       <strong className="text-gray-800">Lens Material:</strong>{' '}
                       {item.customization

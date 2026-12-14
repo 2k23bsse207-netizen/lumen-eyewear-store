@@ -1,6 +1,6 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import {
   CheckCircle2,
   CreditCard,
@@ -11,28 +11,15 @@ import {
   Truck,
 } from 'lucide-react';
 import { getItemPreviewTint } from '@/lib/checkout';
+import { isLastOrderVisibleForUser } from '@/lib/customerIsolation';
+import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
 import { useAuth } from '@/context/AuthContext';
 import { useStore } from '@/context/StoreContext';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 export function OrderConfirmationPageClient() {
-  const router = useRouter();
   const { hasHydrated, lastOrder } = useStore();
   const { currentUser, setAuthRedirectPath } = useAuth();
-
-  const handleContinueShopping = () => {
-    router.push('/');
-  };
-
-  const handleViewOrderDetails = (orderNumber: string) => {
-    const target = `/account/orders/${encodeURIComponent(orderNumber)}`;
-    if (!currentUser) {
-      setAuthRedirectPath(target);
-      router.push('/login');
-    } else {
-      router.push(target);
-    }
-  };
 
   if (!hasHydrated) {
     return (
@@ -44,7 +31,11 @@ export function OrderConfirmationPageClient() {
     );
   }
 
-  if (!lastOrder) {
+  const visibleOrder = isLastOrderVisibleForUser(lastOrder, currentUser?.id)
+    ? lastOrder
+    : null;
+
+  if (!visibleOrder) {
     return (
       <section className="max-w-[820px] mx-auto px-4 lg:px-8 py-14 sm:py-20">
         <div className="rounded-2xl border border-gray-200 bg-[#F8FAFB] p-8 sm:p-12 text-center space-y-4">
@@ -58,20 +49,19 @@ export function OrderConfirmationPageClient() {
             Your order confirmation details will appear here after placing a demonstration order from checkout.
           </p>
           <div className="pt-2">
-            <button
-              type="button"
-              onClick={handleContinueShopping}
-              className="px-7 py-3 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] transition-colors cursor-pointer"
+            <Link
+              href="/"
+              className="inline-block px-7 py-3 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] transition-colors"
             >
               Continue Shopping
-            </button>
+            </Link>
           </div>
         </div>
       </section>
     );
   }
 
-  const order = lastOrder;
+  const order = visibleOrder;
 
   return (
     <div className="bg-[#F8FAFB] border-t border-gray-200/80">
@@ -97,13 +87,23 @@ export function OrderConfirmationPageClient() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5 print:hidden">
-              <button
-                type="button"
-                onClick={() => handleViewOrderDetails(order.orderNumber)}
-                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full border border-[#054A50]/30 bg-[#F2F9FA] text-xs font-bold text-[#054A50] hover:bg-[#E3F2F6] transition-colors cursor-pointer"
+              <Link
+                href={
+                  currentUser
+                    ? `/account/orders/${encodeURIComponent(order.orderNumber)}`
+                    : '/login'
+                }
+                onClick={() => {
+                  if (!currentUser) {
+                    setAuthRedirectPath(
+                      `/account/orders/${encodeURIComponent(order.orderNumber)}`
+                    );
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full border border-[#054A50]/30 bg-[#F2F9FA] text-xs font-bold text-[#054A50] hover:bg-[#E3F2F6] transition-colors"
               >
                 <span>View in Account</span>
-              </button>
+              </Link>
               <button
                 type="button"
                 onClick={() => window.print()}
@@ -112,13 +112,12 @@ export function OrderConfirmationPageClient() {
                 <Printer className="w-3.5 h-3.5" />
                 <span>Print Receipt</span>
               </button>
-              <button
-                type="button"
-                onClick={handleContinueShopping}
-                className="px-5 py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors cursor-pointer"
+              <Link
+                href="/"
+                className="px-5 py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors"
               >
                 Continue Shopping
-              </button>
+              </Link>
             </div>
           </div>
 
@@ -267,12 +266,21 @@ export function OrderConfirmationPageClient() {
                           ? `${item.customization.usageLabel} · ${item.customization.lensTypeLabel}`
                           : item.lensOption}
                       </p>
-                      <p>
+                      <div>
                         <strong className="text-gray-800">Prescription:</strong>{' '}
-                        {item.customization
-                          ? item.customization.prescriptionSummary
-                          : 'Non-prescription / Standard'}
-                      </p>
+                        {item.customization ? (
+                          <div className="mt-0.5 space-y-0.5">
+                            {formatStructuredPrescriptionLines(
+                              item.customization.prescriptionData,
+                              item.customization.prescriptionSummary
+                            ).map((line) => (
+                              <p key={line}>{line}</p>
+                            ))}
+                          </div>
+                        ) : (
+                          'Non-prescription / Standard'
+                        )}
+                      </div>
                       {item.customization && (
                         <>
                           <p>

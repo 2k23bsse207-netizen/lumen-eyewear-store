@@ -47,13 +47,10 @@ export function SignInPageClient() {
     }
 
     setSubmitting(true);
-    window.setTimeout(() => {
-      setSubmitting(false);
-      signIn(email, password);
-      const dest = authRedirectPath || '/account';
-      setAuthRedirectPath(null);
-      router.push(dest);
-    }, 320);
+    signIn(email, password);
+    const dest = authRedirectPath || '/account';
+    setAuthRedirectPath(null);
+    router.push(dest);
   };
 
   const handleQuickDemo = () => {

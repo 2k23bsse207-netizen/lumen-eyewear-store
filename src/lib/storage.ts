@@ -5,193 +5,169 @@ import {
   DemoAccountSession,
   DemoAdminSession,
   EyewearProduct,
+  OrderStatusLabel,
   ProductReview,
 } from '@/types/eyewear';
+import {
+  GUEST_SCOPE_KEY,
+  LEGACY_STORAGE_KEYS,
+  migrateLegacyUnscopedStorage,
+  readAllOrders,
+  readScopedCart,
+  readScopedCheckoutDraft,
+  readScopedCustomReviews,
+  readScopedFavorites,
+  readScopedHelpfulVotes,
+  readScopedLastOrder,
+  readScopedPromoCode,
+  updateScopedLastOrderStatus,
+  writeAllOrders,
+  writeScopedCart,
+  writeScopedCheckoutDraft,
+  writeScopedCustomReviews,
+  writeScopedFavorites,
+  writeScopedHelpfulVotes,
+  writeScopedLastOrder,
+  writeScopedPromoCode,
+} from '@/lib/customerIsolation';
 
-const CART_STORAGE_KEY = 'zenni_eyewear_cart_v1';
-const FAVORITES_STORAGE_KEY = 'zenni_eyewear_favorites_v1';
-const CUSTOM_REVIEWS_STORAGE_KEY = 'zenni_eyewear_reviews_v1';
-const HELPFUL_VOTES_STORAGE_KEY = 'zenni_eyewear_helpful_v1';
-const PROMO_CODE_STORAGE_KEY = 'zenni_eyewear_promo_v1';
-const CHECKOUT_DRAFT_STORAGE_KEY = 'zenni_eyewear_checkout_draft_v1';
-const LAST_ORDER_STORAGE_KEY = 'zenni_eyewear_last_order_v1';
-const ORDER_HISTORY_STORAGE_KEY = 'zenni_eyewear_order_history_v1';
-const DEMO_ACCOUNT_STORAGE_KEY = 'zenni_eyewear_demo_account_v1';
+const DEMO_ACCOUNT_STORAGE_KEY = LEGACY_STORAGE_KEYS.DEMO_ACCOUNT;
 const ADMIN_PRODUCTS_STORAGE_KEY = 'zenni_eyewear_admin_products_v1';
 const DEMO_ADMIN_STORAGE_KEY = 'zenni_eyewear_demo_admin_v1';
 
-export function loadCartFromStorage(): CartItem[] {
+export function migrateBrowserStorageIfNeeded(defaultGuestFavorites: string[] = []): void {
+  if (typeof window === 'undefined') return;
+  try {
+    migrateLegacyUnscopedStorage(window.localStorage, defaultGuestFavorites);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadCartFromStorage(scopeKey = GUEST_SCOPE_KEY): CartItem[] {
   if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(CART_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  migrateBrowserStorageIfNeeded();
+  return readScopedCart(window.localStorage, scopeKey);
 }
 
-export function saveCartToStorage(items: CartItem[]): void {
+export function saveCartToStorage(
+  items: CartItem[],
+  scopeKey = GUEST_SCOPE_KEY
+): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(CART_STORAGE_KEY, JSON.stringify(items));
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeScopedCart(window.localStorage, scopeKey, items);
 }
 
-export function loadFavoritesFromStorage(defaultIds: string[]): string[] {
-  if (typeof window === 'undefined') return defaultIds;
-  try {
-    const raw = window.localStorage.getItem(FAVORITES_STORAGE_KEY);
-    if (!raw) return defaultIds;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : defaultIds;
-  } catch {
-    return defaultIds;
-  }
+export function loadFavoritesFromStorage(
+  defaultIds: string[],
+  scopeKey = GUEST_SCOPE_KEY
+): string[] {
+  if (typeof window === 'undefined') return scopeKey === GUEST_SCOPE_KEY ? defaultIds : [];
+  migrateBrowserStorageIfNeeded(defaultIds);
+  return readScopedFavorites(window.localStorage, scopeKey, defaultIds);
 }
 
-export function saveFavoritesToStorage(ids: string[]): void {
+export function saveFavoritesToStorage(
+  ids: string[],
+  scopeKey = GUEST_SCOPE_KEY
+): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(FAVORITES_STORAGE_KEY, JSON.stringify(ids));
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeScopedFavorites(window.localStorage, scopeKey, ids);
 }
 
-export function loadCustomReviewsFromStorage(): ProductReview[] {
+export function loadCustomReviewsFromStorage(
+  scopeKey = GUEST_SCOPE_KEY
+): ProductReview[] {
   if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(CUSTOM_REVIEWS_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  migrateBrowserStorageIfNeeded();
+  return readScopedCustomReviews(window.localStorage, scopeKey);
 }
 
-export function saveCustomReviewsToStorage(reviews: ProductReview[]): void {
+export function saveCustomReviewsToStorage(
+  reviews: ProductReview[],
+  scopeKey = GUEST_SCOPE_KEY
+): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(CUSTOM_REVIEWS_STORAGE_KEY, JSON.stringify(reviews));
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeScopedCustomReviews(window.localStorage, scopeKey, reviews);
 }
 
-export function loadHelpfulVotesFromStorage(): string[] {
+export function loadHelpfulVotesFromStorage(scopeKey = GUEST_SCOPE_KEY): string[] {
   if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(HELPFUL_VOTES_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  migrateBrowserStorageIfNeeded();
+  return readScopedHelpfulVotes(window.localStorage, scopeKey);
 }
 
-export function saveHelpfulVotesToStorage(ids: string[]): void {
+export function saveHelpfulVotesToStorage(
+  ids: string[],
+  scopeKey = GUEST_SCOPE_KEY
+): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(HELPFUL_VOTES_STORAGE_KEY, JSON.stringify(ids));
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeScopedHelpfulVotes(window.localStorage, scopeKey, ids);
 }
 
-export function loadPromoCodeFromStorage(): string | null {
+export function loadPromoCodeFromStorage(scopeKey = GUEST_SCOPE_KEY): string | null {
   if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(PROMO_CODE_STORAGE_KEY);
-    return raw ? raw : null;
-  } catch {
-    return null;
-  }
+  migrateBrowserStorageIfNeeded();
+  return readScopedPromoCode(window.localStorage, scopeKey);
 }
 
-export function savePromoCodeToStorage(code: string | null): void {
+export function savePromoCodeToStorage(
+  code: string | null,
+  scopeKey = GUEST_SCOPE_KEY
+): void {
   if (typeof window === 'undefined') return;
-  try {
-    if (code) {
-      window.localStorage.setItem(PROMO_CODE_STORAGE_KEY, code);
-    } else {
-      window.localStorage.removeItem(PROMO_CODE_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeScopedPromoCode(window.localStorage, scopeKey, code);
 }
 
-export function loadCheckoutDraftFromStorage(): CheckoutDraft | null {
+export function loadCheckoutDraftFromStorage(
+  scopeKey = GUEST_SCOPE_KEY
+): CheckoutDraft | null {
   if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(CHECKOUT_DRAFT_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
-  }
+  migrateBrowserStorageIfNeeded();
+  return readScopedCheckoutDraft(window.localStorage, scopeKey);
 }
 
-export function saveCheckoutDraftToStorage(draft: CheckoutDraft): void {
+export function saveCheckoutDraftToStorage(
+  draft: CheckoutDraft,
+  scopeKey = GUEST_SCOPE_KEY
+): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(CHECKOUT_DRAFT_STORAGE_KEY, JSON.stringify(draft));
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeScopedCheckoutDraft(window.localStorage, scopeKey, draft);
 }
 
-export function loadLastOrderFromStorage(): CompletedOrder | null {
+export function loadLastOrderFromStorage(
+  scopeKey = GUEST_SCOPE_KEY
+): CompletedOrder | null {
   if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(LAST_ORDER_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? parsed : null;
-  } catch {
-    return null;
-  }
+  migrateBrowserStorageIfNeeded();
+  return readScopedLastOrder(window.localStorage, scopeKey);
 }
 
-export function saveLastOrderToStorage(order: CompletedOrder): void {
+export function saveLastOrderToStorage(
+  order: CompletedOrder | null,
+  scopeKey = GUEST_SCOPE_KEY
+): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(LAST_ORDER_STORAGE_KEY, JSON.stringify(order));
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeScopedLastOrder(window.localStorage, scopeKey, order);
+}
+
+export function updateLastOrderStatusInStorage(
+  orderNumber: string,
+  status: OrderStatusLabel
+): void {
+  if (typeof window === 'undefined') return;
+  updateScopedLastOrderStatus(window.localStorage, orderNumber, status);
 }
 
 export function loadOrderHistoryFromStorage(): CompletedOrder[] {
   if (typeof window === 'undefined') return [];
-  try {
-    const raw = window.localStorage.getItem(ORDER_HISTORY_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-    // Migrate legacy single lastOrder if order history list does not exist yet
-    const lastOrder = loadLastOrderFromStorage();
-    return lastOrder ? [lastOrder] : [];
-  } catch {
-    return [];
-  }
+  migrateBrowserStorageIfNeeded();
+  return readAllOrders(window.localStorage);
 }
 
 export function saveOrderHistoryToStorage(orders: CompletedOrder[]): void {
   if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(ORDER_HISTORY_STORAGE_KEY, JSON.stringify(orders));
-  } catch {
-    // Ignore storage quota errors
-  }
+  writeAllOrders(window.localStorage, orders);
 }
 
 export function loadDemoAccountFromStorage(): DemoAccountSession | null {

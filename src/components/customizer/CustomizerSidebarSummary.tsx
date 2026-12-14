@@ -27,6 +27,7 @@ interface CustomizerSidebarSummaryProps {
   breakdown: { label: string; price: number }[];
   unitPrice: number;
   quantity: number;
+  maxQuantity?: number;
   onChangeQuantity: (qty: number) => void;
   showSubjectToChangeNotice: boolean;
   onBackToFrame: () => void;
@@ -42,6 +43,7 @@ export function CustomizerSidebarSummary({
   breakdown,
   unitPrice,
   quantity,
+  maxQuantity = 10,
   onChangeQuantity,
   showSubjectToChangeNotice,
   onBackToFrame,
@@ -165,9 +167,10 @@ export function CustomizerSidebarSummary({
             <div className="inline-flex items-center border border-gray-300 rounded-full h-7 px-1.5 bg-gray-50">
               <button
                 type="button"
+                disabled={maxQuantity <= 0 || quantity <= 1}
                 onClick={() => onChangeQuantity(Math.max(1, quantity - 1))}
                 aria-label="Decrease quantity"
-                className="w-5 h-5 rounded-full flex items-center justify-center text-gray-700 hover:bg-white cursor-pointer"
+                className="w-5 h-5 rounded-full flex items-center justify-center text-gray-700 hover:bg-white cursor-pointer disabled:text-gray-300 disabled:hover:bg-transparent disabled:cursor-not-allowed"
               >
                 <Minus className="w-3 h-3" />
               </button>
@@ -176,9 +179,10 @@ export function CustomizerSidebarSummary({
               </span>
               <button
                 type="button"
-                onClick={() => onChangeQuantity(Math.min(10, quantity + 1))}
+                disabled={maxQuantity <= 0 || quantity >= maxQuantity}
+                onClick={() => onChangeQuantity(Math.min(Math.max(1, maxQuantity), quantity + 1))}
                 aria-label="Increase quantity"
-                className="w-5 h-5 rounded-full flex items-center justify-center text-gray-700 hover:bg-white cursor-pointer"
+                className="w-5 h-5 rounded-full flex items-center justify-center text-gray-700 hover:bg-white cursor-pointer disabled:text-gray-300 disabled:hover:bg-transparent disabled:cursor-not-allowed"
               >
                 <Plus className="w-3 h-3" />
               </button>

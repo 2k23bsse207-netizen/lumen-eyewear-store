@@ -47,15 +47,12 @@ export function AdminLoginClient() {
     }
 
     setSubmitting(true);
-    window.setTimeout(() => {
-      setSubmitting(false);
-      authenticateAdminSession(result.session!);
-      const nextRoute = adminRedirectPath && adminRedirectPath !== '/admin/login'
-        ? adminRedirectPath
-        : '/admin';
-      setAdminRedirectPath(null);
-      router.push(nextRoute);
-    }, 240);
+    authenticateAdminSession(result.session);
+    const nextRoute = adminRedirectPath && adminRedirectPath !== '/admin/login'
+      ? adminRedirectPath
+      : '/admin';
+    setAdminRedirectPath(null);
+    router.push(nextRoute);
   };
 
   const handleContinueAsDemoAdmin = () => {

@@ -37,12 +37,12 @@ interface HeaderProps {
   activeFilter: string | null;
   activeCollectionSlug?: string | null;
   onSelectFilter: (filterId: string | null) => void;
+  onLogoClick: () => void;
   cartCount: number;
   favoritesCount: number;
   currentUser: DemoUser | null;
   onOpenCart: () => void;
-  onOpenFavorites: () => void;
-  onOpenOrders: () => void;
+  onOpenGuestFavorites: (e: React.MouseEvent<HTMLAnchorElement>) => void;
   onSignOut: () => void;
   onOpenTryOn: () => void;
 }
@@ -79,12 +79,12 @@ export function Header({
   activeFilter,
   activeCollectionSlug,
   onSelectFilter,
+  onLogoClick,
   cartCount,
   favoritesCount,
   currentUser,
   onOpenCart,
-  onOpenFavorites,
-  onOpenOrders,
+  onOpenGuestFavorites,
   onSignOut,
   onOpenTryOn,
 }: HeaderProps) {
@@ -127,8 +127,9 @@ export function Header({
             <Link
               href="/"
               onClick={() => {
-                onSelectFilter(null);
-                onSearchChange('');
+                setMobileMenuOpen(false);
+                setAccountMenuOpen(false);
+                onLogoClick();
               }}
               className="font-display font-extrabold text-2xl sm:text-[26px] tracking-[0.06em] text-[#054A50] whitespace-nowrap shrink-0 flex items-center"
             >
@@ -330,28 +331,42 @@ export function Header({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={onOpenFavorites}
-              className="relative flex flex-col items-center gap-0.5 hover:text-[#054A50] transition-colors cursor-pointer whitespace-nowrap"
-            >
-              <Heart className="w-4 h-4" />
-              {favoritesCount > 0 && (
-                <span className="absolute -top-1.5 -right-2 bg-rose-600 text-white text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center tabular-nums">
-                  {favoritesCount}
-                </span>
-              )}
-              <span className="hidden sm:inline text-[11px]">Favorites</span>
-            </button>
+            {currentUser ? (
+              <Link
+                href="/account/wishlist"
+                className="relative flex flex-col items-center gap-0.5 hover:text-[#054A50] transition-colors whitespace-nowrap"
+              >
+                <Heart className="w-4 h-4" />
+                {favoritesCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2 bg-rose-600 text-white text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center tabular-nums">
+                    {favoritesCount}
+                  </span>
+                )}
+                <span className="hidden sm:inline text-[11px]">Favorites</span>
+              </Link>
+            ) : (
+              <Link
+                href="/"
+                onClick={onOpenGuestFavorites}
+                className="relative flex flex-col items-center gap-0.5 hover:text-[#054A50] transition-colors whitespace-nowrap"
+              >
+                <Heart className="w-4 h-4" />
+                {favoritesCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2 bg-rose-600 text-white text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center tabular-nums">
+                    {favoritesCount}
+                  </span>
+                )}
+                <span className="hidden sm:inline text-[11px]">Favorites</span>
+              </Link>
+            )}
 
-            <button
-              type="button"
-              onClick={onOpenOrders}
-              className="hidden sm:flex flex-col items-center gap-0.5 hover:text-[#054A50] transition-colors cursor-pointer whitespace-nowrap"
+            <Link
+              href={currentUser ? '/account/orders' : '/login'}
+              className="hidden sm:flex flex-col items-center gap-0.5 hover:text-[#054A50] transition-colors whitespace-nowrap"
             >
               <Package className="w-4 h-4" />
               <span className="text-[11px]">Orders</span>
-            </button>
+            </Link>
 
             <button
               type="button"

@@ -15,6 +15,7 @@ import {
   ORDER_STATUS_OPTIONS,
 } from '@/lib/adminAnalytics';
 import { getItemPreviewTint } from '@/lib/checkout';
+import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
 import type { OrderStatusLabel } from '@/types/eyewear';
 import { useAdmin } from '@/context/AdminContext';
 import { useStore } from '@/context/StoreContext';
@@ -30,7 +31,7 @@ function parseOrderDate(placedAt: string): Date | null {
 
 export function AdminOrdersClient() {
   const { inspectOrderNumber, setInspectOrderNumber } = useAdmin();
-  const { orderHistory: orders, updateOrderStatus } = useStore();
+  const { allOrders: orders, updateOrderStatus } = useStore();
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | OrderStatusLabel>('all');
@@ -225,12 +226,21 @@ export function AdminOrdersClient() {
                                 ? `${item.customization.usageLabel} · ${item.customization.lensTypeLabel}`
                                 : item.lensOption}
                             </p>
-                            <p>
+                            <div>
                               <strong className="text-slate-900">Prescription Status:</strong>{' '}
-                              {item.customization
-                                ? item.customization.prescriptionSummary
-                                : 'Non-prescription / Frame Standard'}
-                            </p>
+                              {item.customization ? (
+                                <div className="mt-0.5 space-y-0.5">
+                                  {formatStructuredPrescriptionLines(
+                                    item.customization.prescriptionData,
+                                    item.customization.prescriptionSummary
+                                  ).map((line) => (
+                                    <p key={line}>{line}</p>
+                                  ))}
+                                </div>
+                              ) : (
+                                'Non-prescription / Frame Standard'
+                              )}
+                            </div>
                             <p>
                               <strong className="text-slate-900">Lens Material:</strong>{' '}
                               {item.customization

@@ -14,6 +14,11 @@ import {
   Truck,
 } from 'lucide-react';
 import { EyewearProduct, FrameSwatch, LensTintType } from '@/types/eyewear';
+import {
+  isValidPurchaseQuantity,
+  resolveProductStock,
+} from '@/lib/cartStock';
+import { roundCurrency } from '@/lib/quickViewPricing';
 
 export interface LensPackageOption {
   id: string;
@@ -62,9 +67,10 @@ interface ProductPurchasePanelProps {
   onSelectLens: (lens: LensPackageOption) => void;
   isFavorite: boolean;
   onToggleFavorite: () => void;
-  onAddToBag: (quantity: number) => void;
+  onAddToBag: (quantity: number) => boolean | void;
   onStartCustomizer: (quantity: number) => void;
   totalReviewsCount: number;
+  remainingStock?: number;
 }
 
 export function ProductPurchasePanel({
@@ -78,15 +84,27 @@ export function ProductPurchasePanel({
   onAddToBag,
   onStartCustomizer,
   totalReviewsCount,
+  remainingStock,
 }: ProductPurchasePanelProps) {
   const [quantity, setQuantity] = useState(1);
   const [addedJustNow, setAddedJustNow] = useState(false);
 
-  const unitPrice = product.price + selectedLens.priceAdd;
-  const totalLinePrice = unitPrice * quantity;
+  const availableStock = resolveProductStock(product);
+  const effectiveStock =
+    typeof remainingStock === 'number'
+      ? Math.max(0, Math.min(availableStock, Math.floor(remainingStock)))
+      : availableStock;
+  const maxSelectableQty = Math.min(10, effectiveStock);
+  const isOutOfStock = availableStock <= 0;
+  const hasValidQuantity = isValidPurchaseQuantity(quantity, effectiveStock);
+
+  const unitPrice = roundCurrency(product.price + selectedLens.priceAdd);
+  const totalLinePrice = roundCurrency(unitPrice * quantity);
 
   const handleAdd = () => {
-    onAddToBag(quantity);
+    if (!hasValidQuantity) return;
+    const added = onAddToBag(quantity);
+    if (added === false) return;
     setAddedJustNow(true);
     setTimeout(() => setAddedJustNow(false), 1600);
   };
@@ -235,8 +253,9 @@ export function ProductPurchasePanel({
           </span>
           <button
             type="button"
-            onClick={() => onStartCustomizer(quantity)}
-            className="text-xs font-semibold text-[#054A50] hover:underline cursor-pointer"
+            disabled={!hasValidQuantity}
+            onClick={() => hasValidQuantity && onStartCustomizer(quantity)}
+            className="text-xs font-semibold text-[#054A50] hover:underline cursor-pointer disabled:text-gray-400 disabled:no-underline disabled:cursor-not-allowed"
           >
             Full RX &amp; Coating Builder &rarr;
           </button>
@@ -274,11 +293,18 @@ export function ProductPurchasePanel({
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            onClick={() => onStartCustomizer(quantity)}
-            className="flex-1 h-12 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer px-6 shadow-sm"
+            disabled={!hasValidQuantity}
+            onClick={() => hasValidQuantity && onStartCustomizer(quantity)}
+            className="flex-1 h-12 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer px-6 shadow-sm disabled:bg-gray-200 disabled:text-gray-500 disabled:hover:bg-gray-200 disabled:active:scale-100 disabled:cursor-not-allowed"
           >
             <SlidersHorizontal className="w-4 h-4" />
-            <span>Select Lenses &amp; Prescription</span>
+            <span>
+              {isOutOfStock
+                ? 'Out of Stock'
+                : effectiveStock <= 0
+                ? 'Max Stock in Bag'
+                : 'Select Lenses & Prescription'}
+            </span>
           </button>
 
           <button
@@ -302,9 +328,10 @@ export function ProductPurchasePanel({
           >
             <button
               type="button"
+              disabled={isOutOfStock || quantity <= 1}
               onClick={() => setQuantity((q) => Math.max(1, q - 1))}
               aria-label="Decrease quantity"
-              className="w-7 h-7 rounded-full flex items-center justify-center text-gray-700 hover:bg-gray-100 cursor-pointer"
+              className="w-7 h-7 rounded-full flex items-center justify-center text-gray-700 hover:bg-gray-100 cursor-pointer disabled:text-gray-300 disabled:hover:bg-transparent disabled:cursor-not-allowed"
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
@@ -313,9 +340,12 @@ export function ProductPurchasePanel({
             </span>
             <button
               type="button"
-              onClick={() => setQuantity((q) => Math.min(10, q + 1))}
+              disabled={isOutOfStock || quantity >= maxSelectableQty}
+              onClick={() =>
+                setQuantity((q) => Math.min(Math.max(1, maxSelectableQty), q + 1))
+              }
               aria-label="Increase quantity"
-              className="w-7 h-7 rounded-full flex items-center justify-center text-gray-700 hover:bg-gray-100 cursor-pointer"
+              className="w-7 h-7 rounded-full flex items-center justify-center text-gray-700 hover:bg-gray-100 cursor-pointer disabled:text-gray-300 disabled:hover:bg-transparent disabled:cursor-not-allowed"
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
@@ -323,14 +353,23 @@ export function ProductPurchasePanel({
 
           <button
             type="button"
+            disabled={!hasValidQuantity}
             onClick={handleAdd}
-            className={`flex-1 h-11 rounded-full border text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap px-4 ${
+            className={`flex-1 h-11 rounded-full border text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap px-4 disabled:border-gray-200 disabled:bg-gray-100 disabled:text-gray-400 disabled:hover:bg-gray-100 disabled:cursor-not-allowed ${
               addedJustNow
                 ? 'border-emerald-700 bg-emerald-700 text-white'
                 : 'border-gray-900 bg-white text-gray-950 hover:bg-gray-50'
             }`}
           >
-            {addedJustNow ? (
+            {isOutOfStock ? (
+              <span>Out of Stock</span>
+            ) : !hasValidQuantity ? (
+              <span>
+                {effectiveStock <= 0
+                  ? 'Max Stock in Bag'
+                  : `Only ${effectiveStock} Available`}
+              </span>
+            ) : addedJustNow ? (
               <>
                 <Check className="w-4 h-4" />
                 <span>Added to Bag!</span>

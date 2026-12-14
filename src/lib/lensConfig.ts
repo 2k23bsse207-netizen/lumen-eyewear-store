@@ -447,37 +447,156 @@ export const ADD_VALUES = ['None', ...buildRangeOptions(0.75, 3.5, 0.25, true)];
 export const PD_SINGLE_VALUES = Array.from({ length: 27 }, (_, i) => String(52 + i));
 export const PD_DUAL_VALUES = buildRangeOptions(25.0, 40.0, 0.5, false);
 
+export const MAX_PRESCRIPTION_FILE_SIZE_BYTES = 10 * 1024 * 1024;
+export const ALLOWED_PRESCRIPTION_EXTENSIONS = [
+  '.jpg',
+  '.jpeg',
+  '.png',
+  '.heic',
+  '.heif',
+  '.pdf',
+] as const;
+export const ALLOWED_PRESCRIPTION_MIME_TYPES = [
+  'image/jpeg',
+  'image/jpg',
+  'image/png',
+  'image/heic',
+  'image/heif',
+  'application/pdf',
+] as const;
+
+export function formatPrescriptionFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 KB';
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  }
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function validatePrescriptionFile(file: {
+  name?: string;
+  size?: number;
+  type?: string;
+}): { valid: boolean; error?: string; formattedSize?: string } {
+  const name = file.name?.trim() || '';
+  if (!name) {
+    return {
+      valid: false,
+      error: 'Please select a valid prescription file (JPG, PNG, HEIC, or PDF up to 10 MB).',
+    };
+  }
+
+  const dotIdx = name.lastIndexOf('.');
+  const ext = dotIdx >= 0 ? name.slice(dotIdx).toLowerCase() : '';
+  const hasAllowedExtension = (
+    ALLOWED_PRESCRIPTION_EXTENSIONS as readonly string[]
+  ).includes(ext);
+
+  const mime = file.type?.trim().toLowerCase() || '';
+  const hasAllowedMime =
+    !mime || (ALLOWED_PRESCRIPTION_MIME_TYPES as readonly string[]).includes(mime);
+
+  if (!hasAllowedExtension || !hasAllowedMime) {
+    return {
+      valid: false,
+      error: 'Unsupported file type. Please choose a JPG, PNG, HEIC, or PDF file.',
+    };
+  }
+
+  const size = file.size;
+  if (typeof size !== 'number' || !Number.isFinite(size) || size <= 0) {
+    return {
+      valid: false,
+      error: 'Selected prescription file is empty or unreadable.',
+    };
+  }
+
+  if (size > MAX_PRESCRIPTION_FILE_SIZE_BYTES) {
+    return {
+      valid: false,
+      error: 'Prescription file exceeds the 10 MB maximum file size.',
+    };
+  }
+
+  return {
+    valid: true,
+    formattedSize: formatPrescriptionFileSize(size),
+  };
+}
+
 export const DEFAULT_PRESCRIPTION: PrescriptionData = {
   method: 'manual',
   od: { sph: '-1.25', cyl: '-0.50', axis: '90', add: 'None' },
   os: { sph: '-1.50', cyl: '0.00', axis: '', add: 'None' },
   pdMode: 'single',
   pdSingle: '63',
-  pdRight: '31.5',
-  pdLeft: '31.5',
+  pdRight: '31.50',
+  pdLeft: '31.50',
 };
+
+function isValidAddPower(raw: string): boolean {
+  const trimmed = raw?.trim() || '';
+  if (!trimmed || trimmed === 'None') return false;
+  const val = Number(trimmed);
+  if (!Number.isFinite(val)) return false;
+  if (val < 0.75 || val > 3.5) return false;
+  return Math.abs(Math.round(val * 4) - val * 4) < 1e-9;
+}
 
 export function validatePrescription(
   rx: PrescriptionData,
   usageId: LensUsageId
 ): { valid: boolean; errors: string[] } {
   const usage = USAGE_OPTIONS.find((u) => u.id === usageId);
-  if (!usage?.requiresRx || rx.method === 'later' || rx.method === 'non-rx') {
+  if (!usage) {
+    return { valid: false, errors: ['Please select a valid lens usage option.'] };
+  }
+
+  if (!usage.requiresRx) {
     return { valid: true, errors: [] };
+  }
+
+  if (rx.method === 'later') {
+    return { valid: true, errors: [] };
+  }
+
+  if (rx.method === 'non-rx') {
+    return {
+      valid: false,
+      errors: [
+        'Please enter your prescription, select a file, or choose Provide Later for prescription lenses.',
+      ],
+    };
   }
 
   const errors: string[] = [];
 
   if (rx.method === 'upload') {
-    if (!rx.uploadedFileName) {
-      errors.push('Please select a prescription image or PDF file to upload.');
+    if (!rx.uploadedFileName?.trim()) {
+      errors.push('Please select a prescription image (JPG, PNG, HEIC) or PDF file (max 10 MB).');
+    } else {
+      const fileResult = validatePrescriptionFile({
+        name: rx.uploadedFileName,
+        size: rx.uploadedFileBytes,
+        type: rx.uploadedFileType,
+      });
+      if (!fileResult.valid && fileResult.error) {
+        errors.push(fileResult.error);
+      }
     }
     return { valid: errors.length === 0, errors };
   }
 
-  const checkAxis = (eyeLabel: string, cyl: string, axis: string) => {
-    const cylVal = parseFloat(cyl);
-    if (!Number.isNaN(cylVal) && Math.abs(cylVal) > 0) {
+  const checkSphAndCyl = (eyeLabel: string, sph: string, cyl: string, axis: string) => {
+    const sphNum = Number(sph);
+    if (!sph?.trim() || !Number.isFinite(sphNum) || sphNum < -20 || sphNum > 20) {
+      errors.push(`${eyeLabel} Sphere (SPH) must be a valid power.`);
+    }
+
+    const cylNum = Number(cyl);
+    if (!cyl?.trim() || !Number.isFinite(cylNum) || cylNum < -10 || cylNum > 10) {
+      errors.push(`${eyeLabel} Cylinder (CYL) must be a valid power.`);
+    } else if (Math.abs(cylNum) > 0) {
       const axisNum = Number(axis);
       if (!axis.trim() || !Number.isInteger(axisNum) || axisNum < 1 || axisNum > 180) {
         errors.push(`${eyeLabel} Axis must be between 1 and 180 when CYL is non-zero.`);
@@ -485,23 +604,224 @@ export function validatePrescription(
     }
   };
 
-  checkAxis('Right Eye (OD)', rx.od.cyl, rx.od.axis);
-  checkAxis('Left Eye (OS)', rx.os.cyl, rx.os.axis);
+  checkSphAndCyl('Right Eye (OD)', rx.od.sph, rx.od.cyl, rx.od.axis);
+  checkSphAndCyl('Left Eye (OS)', rx.os.sph, rx.os.cyl, rx.os.axis);
 
   if (usage.requiresAdd) {
-    if (rx.od.add === 'None' && rx.os.add === 'None') {
-      errors.push('Multifocal / bifocal lenses require an ADD power value (+0.75 to +3.50).');
+    if (!isValidAddPower(rx.od.add)) {
+      errors.push(
+        'Right Eye (OD) ADD power is required (+0.75 to +3.50) for multifocal / bifocal lenses.'
+      );
+    }
+    if (!isValidAddPower(rx.os.add)) {
+      errors.push(
+        'Left Eye (OS) ADD power is required (+0.75 to +3.50) for multifocal / bifocal lenses.'
+      );
     }
   }
 
   if (rx.pdMode === 'single') {
     const pd = Number(rx.pdSingle);
-    if (!rx.pdSingle || Number.isNaN(pd) || pd < 48 || pd > 80) {
+    if (!rx.pdSingle?.trim() || !Number.isFinite(pd) || pd < 48 || pd > 80) {
       errors.push('Please select a valid Pupillary Distance (48–80 mm).');
+    }
+  } else {
+    const rightPd = Number(rx.pdRight);
+    const leftPd = Number(rx.pdLeft);
+    if (!rx.pdRight?.trim() || !Number.isFinite(rightPd) || rightPd < 25 || rightPd > 40) {
+      errors.push('Please select a valid Right Eye (OD) Pupillary Distance (25.0–40.0 mm).');
+    }
+    if (!rx.pdLeft?.trim() || !Number.isFinite(leftPd) || leftPd < 25 || leftPd > 40) {
+      errors.push('Please select a valid Left Eye (OS) Pupillary Distance (25.0–40.0 mm).');
     }
   }
 
   return { valid: errors.length === 0, errors };
+}
+
+export function normalizePrescriptionForUsage(
+  rx: PrescriptionData,
+  usageId: LensUsageId
+): PrescriptionData {
+  const usage = USAGE_OPTIONS.find((u) => u.id === usageId);
+  if (!usage?.requiresRx) {
+    return {
+      method: 'non-rx',
+      od: { sph: '0.00', cyl: '0.00', axis: '', add: 'None' },
+      os: { sph: '0.00', cyl: '0.00', axis: '', add: 'None' },
+      pdMode: rx.pdMode,
+      pdSingle: rx.pdSingle,
+      pdRight: rx.pdRight,
+      pdLeft: rx.pdLeft,
+    };
+  }
+
+  if (rx.method === 'later') {
+    return {
+      method: 'later',
+      od: { sph: '0.00', cyl: '0.00', axis: '', add: 'None' },
+      os: { sph: '0.00', cyl: '0.00', axis: '', add: 'None' },
+      pdMode: rx.pdMode,
+      pdSingle: rx.pdSingle,
+      pdRight: rx.pdRight,
+      pdLeft: rx.pdLeft,
+      clinicName: rx.clinicName?.trim() || undefined,
+    };
+  }
+
+  if (rx.method === 'upload') {
+    return {
+      method: 'upload',
+      od: { sph: '0.00', cyl: '0.00', axis: '', add: 'None' },
+      os: { sph: '0.00', cyl: '0.00', axis: '', add: 'None' },
+      pdMode: rx.pdMode,
+      pdSingle: rx.pdSingle,
+      pdRight: rx.pdRight,
+      pdLeft: rx.pdLeft,
+      uploadedFileName: rx.uploadedFileName?.trim() || undefined,
+      uploadedFileSize: rx.uploadedFileSize?.trim() || undefined,
+      uploadedFileBytes: rx.uploadedFileBytes,
+      uploadedFileType: rx.uploadedFileType?.trim() || undefined,
+      uploadedFileStored: false,
+      clinicName: rx.clinicName?.trim() || undefined,
+    };
+  }
+
+  const normalizeEye = (eye: PrescriptionData['od']) => {
+    const cylVal = parseFloat(eye.cyl);
+    const hasCyl = !Number.isNaN(cylVal) && Math.abs(cylVal) > 0;
+    return {
+      sph: eye.sph,
+      cyl: eye.cyl,
+      axis: hasCyl ? eye.axis.trim() : '',
+      add: usage.requiresAdd ? eye.add : 'None',
+    };
+  };
+
+  return {
+    method: 'manual',
+    od: normalizeEye(rx.od),
+    os: normalizeEye(rx.os),
+    pdMode: rx.pdMode,
+    pdSingle: rx.pdSingle,
+    pdRight: rx.pdRight,
+    pdLeft: rx.pdLeft,
+  };
+}
+
+function formatSingleEyeSummary(
+  label: 'OD' | 'OS',
+  eye: PrescriptionData['od'],
+  includeAdd: boolean
+): string {
+  const cylVal = parseFloat(eye.cyl);
+  const cylPart =
+    !Number.isNaN(cylVal) && Math.abs(cylVal) > 0
+      ? ` (${eye.cyl} x ${eye.axis})`
+      : '';
+  const addPart =
+    includeAdd && eye.add && eye.add !== 'None' ? ` ADD ${eye.add}` : '';
+  return `${label} ${eye.sph}${cylPart}${addPart}`;
+}
+
+export function formatPrescriptionSummary(
+  rx: PrescriptionData,
+  usageId: LensUsageId
+): string {
+  const usage = USAGE_OPTIONS.find((u) => u.id === usageId);
+  if (!usage?.requiresRx) return 'Non-prescription (Plano)';
+  if (rx.method === 'later') return 'Provide Prescription Later';
+  if (rx.method === 'upload') {
+    const fileLabel = rx.uploadedFileName || 'RX File';
+    const sizeLabel = rx.uploadedFileSize ? ` (${rx.uploadedFileSize})` : '';
+    return `Selected file (not uploaded/stored): ${fileLabel}${sizeLabel}`;
+  }
+
+  const pdText =
+    rx.pdMode === 'single'
+      ? `PD ${rx.pdSingle} mm`
+      : `PD R ${rx.pdRight} / L ${rx.pdLeft} mm`;
+
+  return `${formatSingleEyeSummary('OD', rx.od, usage.requiresAdd)} / ${formatSingleEyeSummary(
+    'OS',
+    rx.os,
+    usage.requiresAdd
+  )} · ${pdText}`;
+}
+
+export function serializePrescriptionKey(
+  rx: PrescriptionData,
+  usageId: LensUsageId
+): string {
+  const normalized = normalizePrescriptionForUsage(rx, usageId);
+  if (normalized.method === 'non-rx') return 'non-rx';
+  if (normalized.method === 'later') {
+    return `later:${normalized.clinicName || ''}`;
+  }
+  if (normalized.method === 'upload') {
+    return [
+      'upload',
+      normalized.uploadedFileName || '',
+      normalized.uploadedFileBytes ?? '',
+      normalized.uploadedFileType || '',
+      normalized.clinicName || '',
+    ].join(':');
+  }
+  return [
+    'manual',
+    `od:${normalized.od.sph}/${normalized.od.cyl}/${normalized.od.axis}/${normalized.od.add}`,
+    `os:${normalized.os.sph}/${normalized.os.cyl}/${normalized.os.axis}/${normalized.os.add}`,
+    normalized.pdMode === 'single'
+      ? `pd1:${normalized.pdSingle}`
+      : `pd2:${normalized.pdRight}/${normalized.pdLeft}`,
+  ].join(':');
+}
+
+export function formatStructuredPrescriptionLines(
+  rx: PrescriptionData | undefined,
+  fallbackSummary: string
+): string[] {
+  if (!rx) return [fallbackSummary];
+  if (rx.method === 'non-rx') return ['Non-prescription (Plano zero-power lenses)'];
+  if (rx.method === 'later') {
+    return [
+      'Provide Prescription Later',
+      ...(rx.clinicName ? [`Clinic: ${rx.clinicName}`] : []),
+    ];
+  }
+  if (rx.method === 'upload') {
+    const lines = [
+      `File selected (metadata only — not uploaded/stored): ${
+        rx.uploadedFileName || 'RX File'
+      }${rx.uploadedFileSize ? ` · ${rx.uploadedFileSize}` : ''}`,
+    ];
+    if (rx.clinicName) {
+      lines.push(`Clinic: ${rx.clinicName}`);
+    }
+    return lines;
+  }
+
+  const formatEyeDetail = (eyeLabel: string, eye: PrescriptionData['od']) => {
+    const parts = [`SPH ${eye.sph}`, `CYL ${eye.cyl}`];
+    if (Math.abs(parseFloat(eye.cyl) || 0) > 0 && eye.axis) {
+      parts.push(`AXIS ${eye.axis}°`);
+    }
+    if (eye.add && eye.add !== 'None') {
+      parts.push(`ADD ${eye.add}`);
+    }
+    return `${eyeLabel}: ${parts.join(' · ')}`;
+  };
+
+  const pdLine =
+    rx.pdMode === 'single'
+      ? `PD (Single): ${rx.pdSingle} mm`
+      : `PD (Dual): OD ${rx.pdRight} mm / OS ${rx.pdLeft} mm`;
+
+  return [
+    formatEyeDetail('OD (Right)', rx.od),
+    formatEyeDetail('OS (Left)', rx.os),
+    pdLine,
+  ];
 }
 
 export function getRecommendedHighIndex(rx: PrescriptionData): LensIndexId {

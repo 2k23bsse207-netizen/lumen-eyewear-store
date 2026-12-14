@@ -2,27 +2,37 @@
 
 import { useEffect, useState } from 'react';
 import { Box, Check, RotateCcw, ShoppingBag, Star, X } from 'lucide-react';
-import { EyewearProduct, FrameSwatch, LensTintType } from '@/types/eyewear';
+import { CartItem, EyewearProduct, FrameSwatch } from '@/types/eyewear';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import {
+  QUICK_VIEW_LENS_OPTIONS,
+  calculateQuickViewUnitPrice,
+  getQuickViewLensOption,
+} from '@/lib/quickViewPricing';
+import {
+  getRemainingStockForProduct,
+  resolveProductStock,
+} from '@/lib/cartStock';
 
 interface QuickViewModalProps {
   product: EyewearProduct | null;
   initialSwatch: FrameSwatch | null;
   initialTryOn?: boolean;
+  cartItems?: CartItem[];
   onClose: () => void;
-  onAddToCart: (product: EyewearProduct, swatch: FrameSwatch, lensOption: string) => void;
+  onAddToCart: (
+    product: EyewearProduct,
+    swatch: FrameSwatch,
+    lensOption: string,
+    unitPrice: number
+  ) => boolean | void;
 }
-
-const LENS_OPTIONS: { id: string; label: string; priceAdd: number; tint: LensTintType }[] = [
-  { id: 'single-vision', label: 'Standard Clear (Included)', priceAdd: 0, tint: 'clear' },
-  { id: 'blokz-blue', label: 'Blokz® Blue Light (+$16.95)', priceAdd: 16.95, tint: 'bluelight' },
-  { id: 'transitions', label: 'Transitions® Gen S (+$49.00)', priceAdd: 49.0, tint: 'transition-amber' },
-];
 
 export function QuickViewModal({
   product,
   initialSwatch,
   initialTryOn = false,
+  cartItems = [],
   onClose,
   onAddToCart,
 }: QuickViewModalProps) {
@@ -44,11 +54,17 @@ export function QuickViewModal({
   if (!product) return null;
 
   const activeSwatch = selectedSwatch || product.swatches[0];
-  const activeLens = LENS_OPTIONS.find((l) => l.id === selectedLensId) || LENS_OPTIONS[0];
-  const totalPrice = product.price + activeLens.priceAdd;
+  const activeLens = getQuickViewLensOption(selectedLensId);
+  const totalPrice = calculateQuickViewUnitPrice(product.price, selectedLensId);
+  const availableStock = resolveProductStock(product);
+  const remainingStock = getRemainingStockForProduct(cartItems, product);
+  const isOutOfStock = availableStock <= 0;
+  const canAddToCart = !isOutOfStock && remainingStock > 0;
 
   const handleAdd = () => {
-    onAddToCart(product, activeSwatch, activeLens.label);
+    if (!canAddToCart) return;
+    const added = onAddToCart(product, activeSwatch, activeLens.label, totalPrice);
+    if (added === false) return;
     setAddedFeedback(true);
     setTimeout(() => setAddedFeedback(false), 1400);
   };
@@ -162,13 +178,28 @@ export function QuickViewModal({
               {product.name}
             </h2>
 
-            <div className="flex items-center gap-3 mt-2">
+            <div className="flex items-center gap-3 mt-2 flex-wrap">
               <span className="font-bold text-xl text-gray-950 tabular-nums">
                 ${totalPrice.toFixed(2)}
               </span>
               <span className="inline-flex items-center gap-1 text-xs font-medium text-gray-600 tabular-nums">
                 <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
                 {product.rating.toFixed(1)} ({product.reviewCount} reviews)
+              </span>
+              <span
+                className={`text-xs font-semibold ${
+                  isOutOfStock
+                    ? 'text-rose-700'
+                    : availableStock <= 10
+                    ? 'text-amber-700'
+                    : 'text-emerald-700'
+                }`}
+              >
+                {isOutOfStock
+                  ? 'Out of stock'
+                  : availableStock <= 10
+                  ? `Only ${availableStock} left`
+                  : 'In stock'}
               </span>
             </div>
 
@@ -201,7 +232,7 @@ export function QuickViewModal({
             <div className="mt-5">
               <p className="text-xs font-semibold text-gray-800 mb-2">Select Lens Type</p>
               <div className="space-y-2">
-                {LENS_OPTIONS.map((opt) => (
+                {QUICK_VIEW_LENS_OPTIONS.map((opt) => (
                   <button
                     key={opt.id}
                     type="button"
@@ -221,10 +252,15 @@ export function QuickViewModal({
 
           <button
             type="button"
+            disabled={!canAddToCart}
             onClick={handleAdd}
-            className="mt-6 w-full py-3 rounded-full bg-gray-950 text-white text-sm font-bold hover:bg-[#054A50] transition-colors flex items-center justify-center gap-2 cursor-pointer"
+            className="mt-6 w-full py-3 rounded-full bg-gray-950 text-white text-sm font-bold hover:bg-[#054A50] transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:bg-gray-300 disabled:text-gray-500 disabled:hover:bg-gray-300 disabled:cursor-not-allowed"
           >
-            {addedFeedback ? (
+            {isOutOfStock ? (
+              <span>Out of Stock</span>
+            ) : !canAddToCart ? (
+              <span>Max Stock in Bag</span>
+            ) : addedFeedback ? (
               <>
                 <Check className="w-4 h-4" />
                 <span>Added to Cart</span>

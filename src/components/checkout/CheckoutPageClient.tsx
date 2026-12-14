@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
@@ -28,6 +29,7 @@ import {
   loadCheckoutDraftFromStorage,
   saveCheckoutDraftToStorage,
 } from '@/lib/storage';
+import { resolveCustomerScopeKey } from '@/lib/customerIsolation';
 import { useAuth } from '@/context/AuthContext';
 import { useStore } from '@/context/StoreContext';
 import {
@@ -36,6 +38,7 @@ import {
   PaymentMethodType,
   ShippingMethodId,
 } from '@/types/eyewear';
+import { validateOrderStock } from '@/lib/cartStock';
 import { CheckoutOrderSummary } from '@/components/checkout/CheckoutOrderSummary';
 
 type FieldErrors = Record<string, string>;
@@ -51,11 +54,13 @@ export function CheckoutPageClient() {
   const router = useRouter();
   const {
     hasHydrated: storeHydrated,
+    catalogProducts,
     cartItems,
     promoCode,
     setPromoCode,
     setIsCartOpen,
     placeOrder,
+    showToast,
   } = useStore();
   const {
     hasHydrated: authHydrated,
@@ -63,8 +68,9 @@ export function CheckoutPageClient() {
     defaultAddress,
   } = useAuth();
 
+  const activeScopeKey = resolveCustomerScopeKey(currentUser?.id ?? null);
   const [draft, setDraft] = useState<CheckoutDraft>(DEFAULT_CHECKOUT_DRAFT);
-  const [draftHydrated, setDraftHydrated] = useState(false);
+  const [loadedDraftScope, setLoadedDraftScope] = useState<string | null>(null);
 
   // Payment fields kept strictly in ephemeral component state (never persisted to localStorage)
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>('card');
@@ -76,11 +82,13 @@ export function CheckoutPageClient() {
 
   const [errors, setErrors] = useState<FieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [orderCompleted, setOrderCompleted] = useState(false);
 
-  // Hydrate checkout draft cleanly on client mount once contexts hydrate
+  // Hydrate checkout draft cleanly per customer scope so PII never leaks across sign-out or account switches
   useEffect(() => {
-    if (!storeHydrated || !authHydrated || draftHydrated) return;
-    const saved = loadCheckoutDraftFromStorage() || DEFAULT_CHECKOUT_DRAFT;
+    if (!storeHydrated || !authHydrated || loadedDraftScope === activeScopeKey) return;
+    const saved =
+      loadCheckoutDraftFromStorage(activeScopeKey) || DEFAULT_CHECKOUT_DRAFT;
     setDraft({
       ...saved,
       contact: {
@@ -100,16 +108,31 @@ export function CheckoutPageClient() {
         zipCode: saved.address.zipCode || defaultAddress?.zipCode || '',
       },
     });
-    setDraftHydrated(true);
-  }, [storeHydrated, authHydrated, draftHydrated, currentUser, defaultAddress]);
+    if (loadedDraftScope !== null) {
+      setCardholderName('');
+      setCardNumber('');
+      setCardExpiry('');
+      setCardCvv('');
+      setErrors({});
+    }
+    setLoadedDraftScope(activeScopeKey);
+  }, [
+    storeHydrated,
+    authHydrated,
+    loadedDraftScope,
+    activeScopeKey,
+    currentUser,
+    defaultAddress,
+  ]);
 
-  // Persist non-sensitive contact, address, and shipping selection
+  // Persist non-sensitive contact, address, and shipping selection strictly within active scope
   useEffect(() => {
-    if (!draftHydrated) return;
-    saveCheckoutDraftToStorage(draft);
-  }, [draft, draftHydrated]);
+    if (!loadedDraftScope || loadedDraftScope !== activeScopeKey) return;
+    saveCheckoutDraftToStorage(draft, loadedDraftScope);
+  }, [draft, loadedDraftScope, activeScopeKey]);
 
   const totals = calculateCheckoutTotals(cartItems, promoCode, draft.shippingMethodId);
+  const stockValidation = validateOrderStock(cartItems, catalogProducts);
 
   const handleBackToBag = () => {
     if (typeof window !== 'undefined' && window.history.length > 1) {
@@ -118,10 +141,6 @@ export function CheckoutPageClient() {
       router.push('/');
     }
     setIsCartOpen(true);
-  };
-
-  const handleContinueShopping = () => {
-    router.push('/');
   };
 
   const clearError = (key: string) => {
@@ -227,6 +246,14 @@ export function CheckoutPageClient() {
     e.preventDefault();
     if (cartItems.length === 0 || isSubmitting) return;
 
+    if (!stockValidation.valid) {
+      setErrors((prev) => ({
+        ...prev,
+        'stock.availability': stockValidation.errors[0],
+      }));
+      return;
+    }
+
     const validationErrors = validateAll();
     if (Object.keys(validationErrors).length > 0) {
       setErrors(validationErrors);
@@ -266,6 +293,7 @@ export function CheckoutPageClient() {
 
     const order: CompletedOrder = {
       orderNumber: generateDemoOrderNumber(),
+      userId: currentUser?.id ?? null,
       placedAt: new Date().toLocaleString('en-US', {
         month: 'short',
         day: 'numeric',
@@ -304,11 +332,19 @@ export function CheckoutPageClient() {
       },
     };
 
-    window.setTimeout(() => {
+    const placed = placeOrder(order);
+    if (!placed) {
       setIsSubmitting(false);
-      placeOrder(order);
-      router.push('/order-confirmation');
-    }, 450);
+      setErrors((prev) => ({
+        ...prev,
+        'stock.availability':
+          'Some items in your bag are out of stock or exceed available inventory.',
+      }));
+      return;
+    }
+    setOrderCompleted(true);
+    showToast(`Order #${placed.orderNumber} confirmed!`);
+    router.push('/order-confirmation');
   };
 
   if (!storeHydrated) {
@@ -316,6 +352,20 @@ export function CheckoutPageClient() {
       <section className="max-w-[920px] mx-auto px-4 lg:px-8 py-14 sm:py-20">
         <div className="rounded-2xl border border-gray-200 bg-[#F8FAFB] p-8 sm:p-12 text-center text-sm text-gray-500">
           Loading checkout...
+        </div>
+      </section>
+    );
+  }
+
+  if (orderCompleted) {
+    return (
+      <section className="max-w-[920px] mx-auto px-4 lg:px-8 py-14 sm:py-20">
+        <div className="rounded-2xl border border-emerald-200 bg-[#EBF7F4] p-8 sm:p-12 text-center space-y-3">
+          <CheckCircle2 className="w-8 h-8 text-[#054A50] mx-auto" />
+          <h1 className="font-display font-extrabold text-xl sm:text-2xl text-gray-950">
+            Order confirmed
+          </h1>
+          <p className="text-sm text-gray-600">Opening your order confirmation...</p>
         </div>
       </section>
     );
@@ -335,13 +385,12 @@ export function CheckoutPageClient() {
             Add frames or custom prescription lenses to your bag before checking out. Your saved favorites and collections are ready to browse.
           </p>
           <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
-            <button
-              type="button"
-              onClick={handleContinueShopping}
-              className="px-6 py-3 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] transition-colors cursor-pointer"
+            <Link
+              href="/"
+              className="px-6 py-3 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] transition-colors"
             >
               Browse Eyewear Frames
-            </button>
+            </Link>
             <button
               type="button"
               onClick={handleBackToBag}
@@ -415,6 +464,21 @@ export function CheckoutPageClient() {
             noValidate
             className="lg:col-span-7 space-y-6"
           >
+            {!stockValidation.valid && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 flex items-start gap-2.5 text-xs text-rose-900"
+              >
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Inventory availability updated</p>
+                  <p className="mt-0.5 text-rose-700">
+                    {stockValidation.errors.join(' ')}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {Object.keys(errors).length > 0 && (
               <div
                 role="alert"
@@ -988,8 +1052,8 @@ export function CheckoutPageClient() {
               </div>
               <button
                 type="submit"
-                disabled={isSubmitting}
-                className="w-full sm:w-auto px-8 py-3.5 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
+                disabled={isSubmitting || !stockValidation.valid}
+                className="w-full sm:w-auto px-8 py-3.5 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] disabled:opacity-60 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
               >
                 {isSubmitting ? 'Placing Demo Order...' : 'Place Order'}
               </button>
@@ -1004,7 +1068,7 @@ export function CheckoutPageClient() {
               shippingMethodId={draft.shippingMethodId}
               onApplyPromoCode={(nextCode) => setPromoCode(nextCode)}
               formId="lumen-checkout-form"
-              isSubmitting={isSubmitting}
+              isSubmitting={isSubmitting || !stockValidation.valid}
               variant="desktop"
             />
           </div>

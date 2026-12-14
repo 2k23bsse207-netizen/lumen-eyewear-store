@@ -25,7 +25,7 @@ import {
   loadDemoAccountFromStorage,
   saveDemoAccountToStorage,
 } from '@/lib/storage';
-import { useStore } from '@/context/StoreContext';
+import { useToast } from '@/context/ToastContext';
 import type {
   CustomerAccountSettings,
   DemoAccountSession,
@@ -65,7 +65,7 @@ export interface AuthContextValue extends ProviderHydrationState {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const { showToast } = useStore();
+  const { showToast } = useToast();
   const [hasHydrated, setHasHydrated] = useState(false);
   const [accountSession, setAccountSession] = useState<DemoAccountSession>(() =>
     createInitialDemoAccountSession()

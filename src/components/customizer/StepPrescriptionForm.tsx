@@ -19,6 +19,7 @@ import {
   SPH_VALUES,
   USAGE_OPTIONS,
   validatePrescription,
+  validatePrescriptionFile,
 } from '@/lib/lensConfig';
 import { LensUsageId, PrescriptionData } from '@/types/eyewear';
 
@@ -111,14 +112,38 @@ export function StepPrescriptionForm({
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+
+    const fileCheck = validatePrescriptionFile({
+      name: file.name,
+      size: file.size,
+      type: file.type,
+    });
+
+    if (!fileCheck.valid) {
+      setValidationErrors([fileCheck.error || 'Invalid prescription file.']);
+      onChangePrescription({
+        ...prescription,
+        method: 'upload',
+        uploadedFileName: undefined,
+        uploadedFileSize: undefined,
+        uploadedFileBytes: undefined,
+        uploadedFileType: undefined,
+        uploadedFileStored: undefined,
+      });
+      return;
+    }
+
     setValidationErrors([]);
-    const sizeKb = Math.max(1, Math.round(file.size / 1024));
     onChangePrescription({
       ...prescription,
       method: 'upload',
       uploadedFileName: file.name,
-      uploadedFileSize: `${sizeKb} KB`,
+      uploadedFileSize: fileCheck.formattedSize,
+      uploadedFileBytes: file.size,
+      uploadedFileType: file.type || undefined,
+      uploadedFileStored: false,
     });
   };
 
@@ -319,9 +344,10 @@ export function StepPrescriptionForm({
               <div className="inline-flex rounded-full bg-gray-100 p-0.5 text-[11px] font-semibold">
                 <button
                   type="button"
-                  onClick={() =>
-                    onChangePrescription({ ...prescription, pdMode: 'single' })
-                  }
+                  onClick={() => {
+                    setValidationErrors([]);
+                    onChangePrescription({ ...prescription, pdMode: 'single' });
+                  }}
                   className={`px-3 py-1 rounded-full cursor-pointer transition-colors ${
                     prescription.pdMode === 'single'
                       ? 'bg-white text-[#054A50] shadow-xs'
@@ -332,9 +358,10 @@ export function StepPrescriptionForm({
                 </button>
                 <button
                   type="button"
-                  onClick={() =>
-                    onChangePrescription({ ...prescription, pdMode: 'dual' })
-                  }
+                  onClick={() => {
+                    setValidationErrors([]);
+                    onChangePrescription({ ...prescription, pdMode: 'dual' });
+                  }}
                   className={`px-3 py-1 rounded-full cursor-pointer transition-colors ${
                     prescription.pdMode === 'dual'
                       ? 'bg-white text-[#054A50] shadow-xs'
@@ -357,9 +384,10 @@ export function StepPrescriptionForm({
                 <select
                   aria-label="Single Pupillary Distance in millimeters"
                   value={prescription.pdSingle}
-                  onChange={(e) =>
-                    onChangePrescription({ ...prescription, pdSingle: e.target.value })
-                  }
+                  onChange={(e) => {
+                    setValidationErrors([]);
+                    onChangePrescription({ ...prescription, pdSingle: e.target.value });
+                  }}
                   className="w-full h-9 px-3 rounded-lg border border-gray-300 bg-white text-xs font-semibold tabular-nums focus:outline-none focus:border-[#054A50]"
                 >
                   {PD_SINGLE_VALUES.map((pd) => (
@@ -372,14 +400,20 @@ export function StepPrescriptionForm({
             ) : (
               <div className="grid grid-cols-2 gap-3 max-w-xs">
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                  <label
+                    htmlFor="pd-right-select"
+                    className="block text-[11px] font-semibold text-gray-600 mb-1"
+                  >
                     Right PD (OD)
                   </label>
                   <select
+                    id="pd-right-select"
+                    aria-label="Right Eye (OD) Pupillary Distance in millimeters"
                     value={prescription.pdRight}
-                    onChange={(e) =>
-                      onChangePrescription({ ...prescription, pdRight: e.target.value })
-                    }
+                    onChange={(e) => {
+                      setValidationErrors([]);
+                      onChangePrescription({ ...prescription, pdRight: e.target.value });
+                    }}
                     className="w-full h-9 px-2.5 rounded-lg border border-gray-300 bg-white text-xs font-semibold tabular-nums"
                   >
                     {PD_DUAL_VALUES.map((pd) => (
@@ -390,14 +424,20 @@ export function StepPrescriptionForm({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold text-gray-600 mb-1">
+                  <label
+                    htmlFor="pd-left-select"
+                    className="block text-[11px] font-semibold text-gray-600 mb-1"
+                  >
                     Left PD (OS)
                   </label>
                   <select
+                    id="pd-left-select"
+                    aria-label="Left Eye (OS) Pupillary Distance in millimeters"
                     value={prescription.pdLeft}
-                    onChange={(e) =>
-                      onChangePrescription({ ...prescription, pdLeft: e.target.value })
-                    }
+                    onChange={(e) => {
+                      setValidationErrors([]);
+                      onChangePrescription({ ...prescription, pdLeft: e.target.value });
+                    }}
                     className="w-full h-9 px-2.5 rounded-lg border border-gray-300 bg-white text-xs font-semibold tabular-nums"
                   >
                     {PD_DUAL_VALUES.map((pd) => (
@@ -427,56 +467,47 @@ export function StepPrescriptionForm({
             </span>
             <input
               type="file"
-              accept="image/*,.pdf"
+              accept=".jpg,.jpeg,.png,.heic,.heif,.pdf,image/jpeg,image/png,image/heic,image/heif,application/pdf"
               onChange={handleFileChange}
               className="hidden"
             />
           </label>
 
           {prescription.uploadedFileName ? (
-            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 flex items-center justify-between gap-3 text-xs">
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 flex items-center justify-between gap-3 text-xs">
               <div className="flex items-center gap-2.5 min-w-0">
-                <FileCheck2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                <div className="truncate">
-                  <p className="font-bold text-emerald-950 truncate">
+                <FileCheck2 className="w-4 h-4 text-[#054A50] shrink-0" />
+                <div className="min-w-0">
+                  <p className="font-bold text-gray-950 truncate">
                     {prescription.uploadedFileName}
                   </p>
-                  <p className="text-emerald-700">
-                    {prescription.uploadedFileSize} · Ready for verification
+                  <p className="text-gray-700">
+                    {prescription.uploadedFileSize} · Validated locally (file metadata only — not uploaded or stored)
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onChangePrescription({
-                    ...prescription,
-                    uploadedFileName: undefined,
-                    uploadedFileSize: undefined,
-                  })
-                }
-                className="text-xs font-bold text-emerald-900 underline shrink-0 cursor-pointer"
-              >
-                Remove
-              </button>
-            </div>
-          ) : (
-            <div className="text-center">
               <button
                 type="button"
                 onClick={() => {
                   setValidationErrors([]);
                   onChangePrescription({
                     ...prescription,
-                    uploadedFileName: 'Rx_Optometry_Dec2026.pdf',
-                    uploadedFileSize: '342 KB',
+                    uploadedFileName: undefined,
+                    uploadedFileSize: undefined,
+                    uploadedFileBytes: undefined,
+                    uploadedFileType: undefined,
+                    uploadedFileStored: undefined,
                   });
                 }}
-                className="text-xs font-semibold text-[#054A50] hover:underline cursor-pointer"
+                className="text-xs font-bold text-[#054A50] underline shrink-0 cursor-pointer"
               >
-                Or attach sample prescription document (Rx_Optometry_Dec2026.pdf)
+                Remove
               </button>
             </div>
+          ) : (
+            <p className="text-[11px] text-gray-500 text-center leading-relaxed">
+              File format and size (up to 10 MB) are checked locally in your browser. Selected files are not uploaded or stored because no cloud file storage is connected.
+            </p>
           )}
 
           <div>

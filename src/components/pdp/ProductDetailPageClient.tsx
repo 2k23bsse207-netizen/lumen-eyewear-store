@@ -10,6 +10,11 @@ import {
   getReviewsForProduct,
 } from '@/lib/data';
 import { useStore } from '@/context/StoreContext';
+import {
+  getRemainingStockForProduct,
+  resolveProductStock,
+} from '@/lib/cartStock';
+import { roundCurrency } from '@/lib/quickViewPricing';
 import { FrameSwatch, LensCustomizationSummary } from '@/types/eyewear';
 import { ProductGallery } from '@/components/pdp/ProductGallery';
 import {
@@ -34,6 +39,7 @@ export function ProductDetailPageClient({
   const {
     hasHydrated,
     activeCatalogProducts,
+    cartItems,
     favorites,
     customReviews,
     helpfulReviewIds,
@@ -104,14 +110,19 @@ export function ProductDetailPageClient({
   const hasCustomReviewsForProduct = customReviews.some(
     (r) => r.productId === product.id
   );
-  const unitPrice = product.price + selectedLens.priceAdd;
+  const unitPrice = roundCurrency(product.price + selectedLens.priceAdd);
+  const availableStock = resolveProductStock(product);
+  const remainingStock = getRemainingStockForProduct(cartItems, product);
+  const isOutOfStock = availableStock <= 0;
+  const canStartPurchase = !isOutOfStock && remainingStock > 0;
 
   const handleQuickAdd = (qty = 1) => {
-    addToCart(product, activeSwatch, selectedLens.label, qty, unitPrice);
+    return addToCart(product, activeSwatch, selectedLens.label, qty, unitPrice);
   };
 
   const handleStartCustomizer = (qty: number) => {
-    setCustomizerQuantity(qty);
+    if (!canStartPurchase) return;
+    setCustomizerQuantity(Math.min(qty, remainingStock));
     setCustomizerActive(true);
     if (typeof window !== 'undefined') {
       window.scrollTo({ top: 0, behavior: 'auto' });
@@ -204,6 +215,7 @@ export function ProductDetailPageClient({
           selectedSwatch={activeSwatch}
           onSelectSwatch={setSelectedSwatch}
           initialQuantity={customizerQuantity}
+          remainingStock={remainingStock}
           onBackToFrame={() => {
             setCustomizerActive(false);
             if (typeof window !== 'undefined') {
@@ -238,6 +250,7 @@ export function ProductDetailPageClient({
                   onAddToBag={(qty) => handleQuickAdd(qty)}
                   onStartCustomizer={handleStartCustomizer}
                   totalReviewsCount={reviews.length}
+                  remainingStock={remainingStock}
                 />
               </div>
             </div>
@@ -276,11 +289,18 @@ export function ProductDetailPageClient({
             </div>
             <button
               type="button"
+              disabled={!canStartPurchase}
               onClick={() => handleStartCustomizer(1)}
-              className="px-5 py-2 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+              className="px-5 py-2 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] inline-flex items-center gap-1.5 shrink-0 cursor-pointer disabled:bg-gray-200 disabled:text-gray-500 disabled:hover:bg-gray-200 disabled:cursor-not-allowed"
             >
               <SlidersHorizontal className="w-3.5 h-3.5" />
-              <span>Select Lenses</span>
+              <span>
+                {isOutOfStock
+                  ? 'Out of Stock'
+                  : !canStartPurchase
+                  ? 'Max in Bag'
+                  : 'Select Lenses'}
+              </span>
             </button>
           </div>
         </>

@@ -1,10 +1,10 @@
 'use client';
 
 import { Check } from 'lucide-react';
-import { useStore } from '@/context/StoreContext';
+import { useToast } from '@/context/ToastContext';
 
 export function GlobalToast() {
-  const { toastMessage } = useStore();
+  const { toastMessage } = useToast();
   if (!toastMessage) return null;
 
   return (

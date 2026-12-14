@@ -17,7 +17,7 @@ import {
   loadDemoAdminFromStorage,
   saveDemoAdminToStorage,
 } from '@/lib/storage';
-import { useStore } from '@/context/StoreContext';
+import { useToast } from '@/context/ToastContext';
 import type { DemoAdminSession, DemoAdminUser } from '@/types/eyewear';
 import type { ProviderHydrationState } from '@/types';
 
@@ -37,7 +37,7 @@ export interface AdminContextValue extends ProviderHydrationState {
 const AdminContext = createContext<AdminContextValue | undefined>(undefined);
 
 export function AdminProvider({ children }: { children: ReactNode }) {
-  const { showToast } = useStore();
+  const { showToast } = useToast();
   const [hasHydrated, setHasHydrated] = useState(false);
   const [adminSession, setAdminSession] = useState<DemoAdminSession>(() =>
     createInitialDemoAdminSession()
