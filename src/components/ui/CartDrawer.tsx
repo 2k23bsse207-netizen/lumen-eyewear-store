@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { Minus, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
 import {
@@ -28,7 +28,7 @@ interface CartDrawerProps {
   onCheckout: () => void;
 }
 
-export function CartDrawer({
+export const CartDrawer = memo(function CartDrawer({
   open,
   items,
   catalogProducts,
@@ -324,4 +324,4 @@ export function CartDrawer({
       </aside>
     </div>
   );
-}
+});

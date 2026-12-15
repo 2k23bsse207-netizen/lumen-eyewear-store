@@ -3,7 +3,12 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Heart, ShoppingBag, Star, Trash2 } from 'lucide-react';
-import { useStore } from '@/context/StoreContext';
+import {
+  useStoreActions,
+  useStoreCart,
+  useStoreCatalog,
+  useStoreFavorites,
+} from '@/context/StoreContext';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 import {
   getRemainingStockForProduct,
@@ -12,7 +17,10 @@ import {
 import type { FrameSwatch } from '@/types/eyewear';
 
 export function AccountWishlistClient() {
-  const { favorites, activeCatalogProducts, cartItems, toggleFavorite, addToCart } = useStore();
+  const { activeCatalogProducts } = useStoreCatalog();
+  const { cartItems } = useStoreCart();
+  const { favorites } = useStoreFavorites();
+  const { toggleFavorite, addToCart } = useStoreActions();
   const savedProducts = activeCatalogProducts.filter((p) => favorites.includes(p.id));
   const [selectedSwatches, setSelectedSwatches] = useState<Record<string, FrameSwatch>>({});
 

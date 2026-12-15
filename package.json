@@ -7,13 +7,16 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test",
+    "db:seed": "tsx src/lib/db/seed.ts"
   },
   "dependencies": {
     "lucide-react": "^0.546.0",
+    "mongoose": "^9.13.5",
     "next": "^15.3.0",
     "react": "^19.0.1",
-    "react-dom": "^19.0.1"
+    "react-dom": "^19.0.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.1.0",

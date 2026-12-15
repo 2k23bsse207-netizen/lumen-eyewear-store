@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import Link from 'next/link';
 import { FRAME_SHAPES } from '@/data/catalog';
 import { FrameShape } from '@/types/eyewear';
@@ -10,7 +11,7 @@ interface FrameShapeGridProps {
   activeShape: FrameShape | null;
 }
 
-export function FrameShapeGrid({ activeShape }: FrameShapeGridProps) {
+export const FrameShapeGrid = memo(function FrameShapeGrid({ activeShape }: FrameShapeGridProps) {
   return (
     <section className="max-w-[1400px] mx-auto px-4 lg:px-8 py-10 sm:py-12">
       <SectionHeader
@@ -52,4 +53,4 @@ export function FrameShapeGrid({ activeShape }: FrameShapeGridProps) {
       </div>
     </section>
   );
-}
+});

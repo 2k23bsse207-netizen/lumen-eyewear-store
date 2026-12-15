@@ -5,6 +5,7 @@ import {
   ReactNode,
   useCallback,
   useContext,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -14,7 +15,10 @@ export interface ToastContextValue {
   showToast: (msg: string) => void;
 }
 
-const ToastContext = createContext<ToastContextValue | undefined>(undefined);
+const ToastMessageContext = createContext<string | null>(null);
+const ToastActionContext = createContext<((msg: string) => void) | undefined>(
+  undefined
+);
 
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -31,16 +35,29 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   }, []);
 
   return (
-    <ToastContext.Provider value={{ toastMessage, showToast }}>
-      {children}
-    </ToastContext.Provider>
+    <ToastActionContext.Provider value={showToast}>
+      <ToastMessageContext.Provider value={toastMessage}>
+        {children}
+      </ToastMessageContext.Provider>
+    </ToastActionContext.Provider>
   );
 }
 
-export function useToast(): ToastContextValue {
-  const ctx = useContext(ToastContext);
-  if (!ctx) {
-    throw new Error('useToast must be used within ToastProvider');
+export function useShowToast(): (msg: string) => void {
+  const showToast = useContext(ToastActionContext);
+  if (!showToast) {
+    throw new Error('useShowToast must be used within ToastProvider');
   }
-  return ctx;
+  return showToast;
+}
+
+export function useToastMessage(): string | null {
+  useShowToast();
+  return useContext(ToastMessageContext);
+}
+
+export function useToast(): ToastContextValue {
+  const showToast = useShowToast();
+  const toastMessage = useContext(ToastMessageContext);
+  return useMemo(() => ({ toastMessage, showToast }), [toastMessage, showToast]);
 }

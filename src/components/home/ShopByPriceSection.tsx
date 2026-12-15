@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import Link from 'next/link';
 import { PRICE_TIERS } from '@/data/catalog';
 
@@ -5,7 +6,7 @@ interface ShopByPriceSectionProps {
   activeMaxPrice: number | null;
 }
 
-export function ShopByPriceSection({ activeMaxPrice }: ShopByPriceSectionProps) {
+export const ShopByPriceSection = memo(function ShopByPriceSection({ activeMaxPrice }: ShopByPriceSectionProps) {
   return (
     <section className="max-w-[1400px] mx-auto px-4 lg:px-8 py-10 text-center">
       <h2 className="font-display font-extrabold text-2xl sm:text-[28px] tracking-tight text-gray-950 uppercase mb-5">
@@ -36,4 +37,4 @@ export function ShopByPriceSection({ activeMaxPrice }: ShopByPriceSectionProps) 
       </div>
     </section>
   );
-}
+});

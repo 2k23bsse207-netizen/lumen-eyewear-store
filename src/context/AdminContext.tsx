@@ -6,6 +6,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -17,7 +18,7 @@ import {
   loadDemoAdminFromStorage,
   saveDemoAdminToStorage,
 } from '@/lib/storage';
-import { useToast } from '@/context/ToastContext';
+import { useShowToast } from '@/context/ToastContext';
 import type { DemoAdminSession, DemoAdminUser } from '@/types/eyewear';
 import type { ProviderHydrationState } from '@/types';
 
@@ -37,7 +38,7 @@ export interface AdminContextValue extends ProviderHydrationState {
 const AdminContext = createContext<AdminContextValue | undefined>(undefined);
 
 export function AdminProvider({ children }: { children: ReactNode }) {
-  const { showToast } = useToast();
+  const showToast = useShowToast();
   const [hasHydrated, setHasHydrated] = useState(false);
   const [adminSession, setAdminSession] = useState<DemoAdminSession>(() =>
     createInitialDemoAdminSession()
@@ -88,25 +89,34 @@ export function AdminProvider({ children }: { children: ReactNode }) {
     showToast('Signed out of Admin Portal');
   }, [showToast]);
 
-  return (
-    <AdminContext.Provider
-      value={{
-        hasHydrated,
-        adminSession,
-        currentAdmin,
-        isAdminAuthenticated,
-        inspectOrderNumber,
-        adminRedirectPath,
-        setInspectOrderNumber,
-        setAdminRedirectPath,
-        consumeAdminRedirectSuppression,
-        authenticateAdminSession,
-        signOutAdmin,
-      }}
-    >
-      {children}
-    </AdminContext.Provider>
+  const value = useMemo<AdminContextValue>(
+    () => ({
+      hasHydrated,
+      adminSession,
+      currentAdmin,
+      isAdminAuthenticated,
+      inspectOrderNumber,
+      adminRedirectPath,
+      setInspectOrderNumber,
+      setAdminRedirectPath,
+      consumeAdminRedirectSuppression,
+      authenticateAdminSession,
+      signOutAdmin,
+    }),
+    [
+      hasHydrated,
+      adminSession,
+      currentAdmin,
+      isAdminAuthenticated,
+      inspectOrderNumber,
+      adminRedirectPath,
+      consumeAdminRedirectSuppression,
+      authenticateAdminSession,
+      signOutAdmin,
+    ]
   );
+
+  return <AdminContext.Provider value={value}>{children}</AdminContext.Provider>;
 }
 
 export function useAdmin(): AdminContextValue {

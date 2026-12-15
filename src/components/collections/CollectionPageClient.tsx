@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import {
@@ -13,8 +13,12 @@ import {
   Tag,
 } from 'lucide-react';
 import { getCollectionBySlug, getProductsForCollection } from '@/lib/data';
-import { useStore } from '@/context/StoreContext';
-import { FrameShape } from '@/types/eyewear';
+import {
+  useStoreActions,
+  useStoreCatalog,
+  useStoreFavorites,
+} from '@/context/StoreContext';
+import { EyewearProduct, FrameShape, FrameSwatch } from '@/types/eyewear';
 import { ProductCard } from '@/components/ui/ProductCard';
 
 type SortOption = 'relevance' | 'price-asc' | 'price-desc' | 'rating';
@@ -25,13 +29,23 @@ interface CollectionPageClientProps {
 }
 
 export function CollectionPageClient({ slug }: CollectionPageClientProps) {
-  const {
-    activeCatalogProducts,
-    favorites,
-    toggleFavorite,
-    addToCart,
-    setQuickViewState,
-  } = useStore();
+  const { activeCatalogProducts } = useStoreCatalog();
+  const { favorites } = useStoreFavorites();
+  const { toggleFavorite, addToCart, setQuickViewState } = useStoreActions();
+
+  const handleOpenQuickView = useCallback(
+    (product: EyewearProduct, swatch: FrameSwatch, startTryOn = false) => {
+      setQuickViewState({ product, swatch, startTryOn });
+    },
+    [setQuickViewState]
+  );
+
+  const handleAddToCart = useCallback(
+    (product: EyewearProduct, swatch: FrameSwatch) => {
+      addToCart(product, swatch);
+    },
+    [addToCart]
+  );
 
   const collection = useMemo(() => getCollectionBySlug(slug), [slug]);
   const baseProducts = useMemo(
@@ -465,10 +479,8 @@ export function CollectionPageClient({ slug }: CollectionPageClientProps) {
                     product={product}
                     isFavorite={favorites.includes(product.id)}
                     onToggleFavorite={toggleFavorite}
-                    onOpenQuickView={(p, sw, startTryOn = false) =>
-                      setQuickViewState({ product: p, swatch: sw, startTryOn })
-                    }
-                    onAddToCart={(p, sw) => addToCart(p, sw)}
+                    onOpenQuickView={handleOpenQuickView}
+                    onAddToCart={handleAddToCart}
                   />
                 ))}
               </div>

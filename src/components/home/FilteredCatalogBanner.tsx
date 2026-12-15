@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import { X } from 'lucide-react';
 import { EyewearProduct, FrameShape, FrameSwatch } from '@/types/eyewear';
 import { ProductCard } from '@/components/ui/ProductCard';
@@ -19,7 +20,7 @@ interface FilteredCatalogBannerProps {
   onNavigateToProduct?: (slug: string, swatchId?: string) => void;
 }
 
-export function FilteredCatalogBanner({
+export const FilteredCatalogBanner = memo(function FilteredCatalogBanner({
   products,
   searchQuery,
   activeFilter,
@@ -105,4 +106,4 @@ export function FilteredCatalogBanner({
       </div>
     </section>
   );
-}
+});

@@ -9,7 +9,12 @@ import {
   getRelatedProducts,
   getReviewsForProduct,
 } from '@/lib/data';
-import { useStore } from '@/context/StoreContext';
+import {
+  useStoreActions,
+  useStoreCart,
+  useStoreCatalog,
+  useStoreFavorites,
+} from '@/context/StoreContext';
 import {
   getRemainingStockForProduct,
   resolveProductStock,
@@ -39,16 +44,18 @@ export function ProductDetailPageClient({
   const {
     hasHydrated,
     activeCatalogProducts,
-    cartItems,
-    favorites,
     customReviews,
     helpfulReviewIds,
+  } = useStoreCatalog();
+  const { cartItems } = useStoreCart();
+  const { favorites } = useStoreFavorites();
+  const {
     toggleHelpfulReview,
     submitReview,
     toggleFavorite,
     addToCart,
     setQuickViewState,
-  } = useStore();
+  } = useStoreActions();
 
   const product = useMemo(
     () => getProductBySlug(slug, activeCatalogProducts),

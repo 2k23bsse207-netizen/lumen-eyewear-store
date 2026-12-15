@@ -1,5 +1,6 @@
 'use client';
 
+import { memo } from 'react';
 import Link from 'next/link';
 import { Award, Mail, MessageSquare, Phone, ShieldCheck } from 'lucide-react';
 import { FOOTER_COLUMNS } from '@/data/catalog';
@@ -30,7 +31,7 @@ function getCollectionHrefForFooterLabel(label: string): string | null {
   return null;
 }
 
-export function Footer({ onSelectLink }: FooterProps) {
+export const Footer = memo(function Footer({ onSelectLink }: FooterProps) {
   return (
     <footer className="bg-white border-t border-gray-200 text-gray-700 pt-10 pb-8">
       <div className="max-w-[1400px] mx-auto px-4 lg:px-8">
@@ -207,4 +208,4 @@ export function Footer({ onSelectLink }: FooterProps) {
       </div>
     </footer>
   );
-}
+});

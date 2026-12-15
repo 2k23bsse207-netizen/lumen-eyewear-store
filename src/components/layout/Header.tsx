@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   Award,
@@ -73,7 +73,7 @@ function renderChipIcon(iconName: QuickFilterChip['iconName']) {
   }
 }
 
-export function Header({
+export const Header = memo(function Header({
   searchQuery,
   onSearchChange,
   activeFilter,
@@ -589,4 +589,4 @@ export function Header({
       )}
     </header>
   );
-}
+});

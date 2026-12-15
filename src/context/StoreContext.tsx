@@ -47,7 +47,7 @@ import {
   applyUpdateCartQtyState,
 } from '@/lib/cartStock';
 import { useAuth } from '@/context/AuthContext';
-import { useToast } from '@/context/ToastContext';
+import { useShowToast } from '@/context/ToastContext';
 import type {
   CartItem,
   CompletedOrder,
@@ -73,34 +73,41 @@ export interface InfoModalState {
   body: string;
 }
 
-export interface StoreContextValue extends ProviderHydrationState {
+export interface StoreCatalogContextValue extends ProviderHydrationState {
   catalogProducts: EyewearProduct[];
   activeCatalogProducts: EyewearProduct[];
   liveHolidayBestSellers: EyewearProduct[];
   liveTrendingNowProducts: EyewearProduct[];
-  filteredProducts: EyewearProduct[];
-  favorites: string[];
-  favoritesCount: number;
   customReviews: ProductReview[];
   helpfulReviewIds: string[];
-  cartItems: CartItem[];
-  cartCount: number;
-  promoCode: string | null;
   lastOrder: CompletedOrder | null;
   /** Customer-scoped order history: strictly owned by currentUser.id (empty when signed out) */
   orderHistory: CompletedOrder[];
   /** Store-wide order list for Admin portal views */
   allOrders: CompletedOrder[];
+}
+
+export interface StoreFavoritesContextValue {
+  favorites: string[];
+  favoritesCount: number;
+}
+
+export interface StoreCartContextValue {
+  cartItems: CartItem[];
+  cartCount: number;
+  promoCode: string | null;
+}
+
+export interface StoreFilterContextValue {
+  filteredProducts: EyewearProduct[];
   searchQuery: string;
   activeFilter: string | null;
   activeShape: FrameShape | null;
   maxPrice: number | null;
   favoritesOnly: boolean;
-  isCartOpen: boolean;
-  quickViewState: QuickViewState | null;
-  infoModal: InfoModalState | null;
-  toastMessage: string | null;
-  showTopBanner: boolean;
+}
+
+export interface StoreActionsContextValue {
   setSearchQuery: (q: string) => void;
   setActiveFilter: (filter: string | null) => void;
   setActiveShape: (shape: FrameShape | null) => void;
@@ -143,11 +150,32 @@ export interface StoreContextValue extends ProviderHydrationState {
   updateOrderStatus: (orderNumber: string, status: OrderStatusLabel) => void;
 }
 
+export interface StoreContextValue
+  extends StoreCatalogContextValue,
+    StoreFavoritesContextValue,
+    StoreCartContextValue,
+    StoreFilterContextValue,
+    StoreActionsContextValue {
+  isCartOpen: boolean;
+  quickViewState: QuickViewState | null;
+  infoModal: InfoModalState | null;
+  showTopBanner: boolean;
+}
+
 const StoreContext = createContext<StoreContextValue | undefined>(undefined);
+const StoreCatalogContext = createContext<StoreCatalogContextValue | undefined>(undefined);
+const StoreFavoritesContext = createContext<StoreFavoritesContextValue | undefined>(undefined);
+const StoreCartContext = createContext<StoreCartContextValue | undefined>(undefined);
+const StoreFilterContext = createContext<StoreFilterContextValue | undefined>(undefined);
+const StoreActionsContext = createContext<StoreActionsContextValue | undefined>(undefined);
+const StoreCartOpenContext = createContext<boolean>(false);
+const StoreQuickViewContext = createContext<QuickViewState | null>(null);
+const StoreInfoModalContext = createContext<InfoModalState | null>(null);
+const StoreTopBannerContext = createContext<boolean>(true);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
   const { hasHydrated: authHydrated, currentUser } = useAuth();
-  const { toastMessage, showToast } = useToast();
+  const showToast = useShowToast();
 
   const activeUserId = currentUser?.id ?? null;
   const activeScopeKey = resolveCustomerScopeKey(activeUserId);
@@ -191,6 +219,8 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   cartItemsRef.current = cartItems;
   const allOrdersRef = useRef(allOrders);
   allOrdersRef.current = allOrders;
+  const favoritesRef = useRef(favorites);
+  favoritesRef.current = favorites;
 
   // Hydrate catalog + orders once auth hydrates, and reload customer-scoped data on any account switch / sign-out
   useEffect(() => {
@@ -215,6 +245,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     const nextPromo = loadPromoCodeFromStorage(activeScopeKey);
     const nextLastOrder = loadLastOrderFromStorage(activeScopeKey);
 
+    favoritesRef.current = nextFavorites;
     cartItemsRef.current = nextCart;
     setFavorites(nextFavorites);
     setCustomReviews(nextReviews);
@@ -329,11 +360,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const toggleFavorite = useCallback(
     (productId: string) => {
-      setFavorites((prev) => {
-        const exists = prev.includes(productId);
-        showToast(exists ? 'Removed from favorites' : 'Saved to favorites');
-        return exists ? prev.filter((id) => id !== productId) : [...prev, productId];
-      });
+      const current = favoritesRef.current;
+      const exists = current.includes(productId);
+      const next = exists
+        ? current.filter((id) => id !== productId)
+        : [...current, productId];
+      favoritesRef.current = next;
+      setFavorites(next);
+      showToast(exists ? 'Removed from favorites' : 'Saved to favorites');
     },
     [showToast]
   );
@@ -430,18 +464,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const removeCartItem = useCallback(
     (productId: string, swatchId: string, configKeyOrLensOption: string) => {
-      setCartItems((prev) => {
-        const next = prev.filter(
-          (ci) =>
-            !(
-              ci.product.id === productId &&
-              ci.swatch.id === swatchId &&
-              (ci.customization?.configKey || ci.lensOption) === configKeyOrLensOption
-            )
-        );
-        cartItemsRef.current = next;
-        return next;
-      });
+      const next = cartItemsRef.current.filter(
+        (ci) =>
+          !(
+            ci.product.id === productId &&
+            ci.swatch.id === swatchId &&
+            (ci.customization?.configKey || ci.lensOption) === configKeyOrLensOption
+          )
+      );
+      cartItemsRef.current = next;
+      setCartItems(next);
     },
     []
   );
@@ -565,60 +597,162 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [cartItems]
   );
 
-  const value: StoreContextValue = {
-    hasHydrated,
-    catalogProducts,
-    activeCatalogProducts,
-    liveHolidayBestSellers,
-    liveTrendingNowProducts,
-    filteredProducts,
-    favorites,
-    favoritesCount: favorites.length,
-    customReviews,
-    helpfulReviewIds,
-    cartItems,
-    cartCount,
-    promoCode,
-    lastOrder,
-    orderHistory,
-    allOrders,
-    searchQuery,
-    activeFilter,
-    activeShape,
-    maxPrice,
-    favoritesOnly,
-    isCartOpen,
-    quickViewState,
-    infoModal,
-    toastMessage,
-    showTopBanner,
-    setSearchQuery,
-    setActiveFilter,
-    setActiveShape,
-    setMaxPrice,
-    setFavoritesOnly,
-    setIsCartOpen,
-    setQuickViewState,
-    setInfoModal,
-    setShowTopBanner,
-    setPromoCode,
-    showToast,
-    toggleFavorite,
-    submitReview,
-    toggleHelpfulReview,
-    addToCart,
-    updateCartQty,
-    removeCartItem,
-    clearAllFilters,
-    placeOrder,
-    saveAdminProduct,
-    deleteAdminProduct,
-    toggleAdminProductStatus,
-    quickRestockProduct,
-    updateOrderStatus,
-  };
+  const catalogValue = useMemo<StoreCatalogContextValue>(
+    () => ({
+      hasHydrated,
+      catalogProducts,
+      activeCatalogProducts,
+      liveHolidayBestSellers,
+      liveTrendingNowProducts,
+      customReviews,
+      helpfulReviewIds,
+      lastOrder,
+      orderHistory,
+      allOrders,
+    }),
+    [
+      hasHydrated,
+      catalogProducts,
+      activeCatalogProducts,
+      liveHolidayBestSellers,
+      liveTrendingNowProducts,
+      customReviews,
+      helpfulReviewIds,
+      lastOrder,
+      orderHistory,
+      allOrders,
+    ]
+  );
 
-  return <StoreContext.Provider value={value}>{children}</StoreContext.Provider>;
+  const favoritesValue = useMemo<StoreFavoritesContextValue>(
+    () => ({
+      favorites,
+      favoritesCount: favorites.length,
+    }),
+    [favorites]
+  );
+
+  const cartValue = useMemo<StoreCartContextValue>(
+    () => ({
+      cartItems,
+      cartCount,
+      promoCode,
+    }),
+    [cartItems, cartCount, promoCode]
+  );
+
+  const filterValue = useMemo<StoreFilterContextValue>(
+    () => ({
+      filteredProducts,
+      searchQuery,
+      activeFilter,
+      activeShape,
+      maxPrice,
+      favoritesOnly,
+    }),
+    [
+      filteredProducts,
+      searchQuery,
+      activeFilter,
+      activeShape,
+      maxPrice,
+      favoritesOnly,
+    ]
+  );
+
+  const actionsValue = useMemo<StoreActionsContextValue>(
+    () => ({
+      setSearchQuery,
+      setActiveFilter,
+      setActiveShape,
+      setMaxPrice,
+      setFavoritesOnly,
+      setIsCartOpen,
+      setQuickViewState,
+      setInfoModal,
+      setShowTopBanner,
+      setPromoCode,
+      showToast,
+      toggleFavorite,
+      submitReview,
+      toggleHelpfulReview,
+      addToCart,
+      updateCartQty,
+      removeCartItem,
+      clearAllFilters,
+      placeOrder,
+      saveAdminProduct,
+      deleteAdminProduct,
+      toggleAdminProductStatus,
+      quickRestockProduct,
+      updateOrderStatus,
+    }),
+    [
+      showToast,
+      toggleFavorite,
+      submitReview,
+      toggleHelpfulReview,
+      addToCart,
+      updateCartQty,
+      removeCartItem,
+      clearAllFilters,
+      placeOrder,
+      saveAdminProduct,
+      deleteAdminProduct,
+      toggleAdminProductStatus,
+      quickRestockProduct,
+      updateOrderStatus,
+    ]
+  );
+
+  const value = useMemo<StoreContextValue>(
+    () => ({
+      ...catalogValue,
+      ...favoritesValue,
+      ...cartValue,
+      ...filterValue,
+      ...actionsValue,
+      isCartOpen,
+      quickViewState,
+      infoModal,
+      showTopBanner,
+    }),
+    [
+      catalogValue,
+      favoritesValue,
+      cartValue,
+      filterValue,
+      actionsValue,
+      isCartOpen,
+      quickViewState,
+      infoModal,
+      showTopBanner,
+    ]
+  );
+
+  return (
+    <StoreActionsContext.Provider value={actionsValue}>
+      <StoreCatalogContext.Provider value={catalogValue}>
+        <StoreFavoritesContext.Provider value={favoritesValue}>
+          <StoreCartContext.Provider value={cartValue}>
+            <StoreFilterContext.Provider value={filterValue}>
+              <StoreCartOpenContext.Provider value={isCartOpen}>
+                <StoreQuickViewContext.Provider value={quickViewState}>
+                  <StoreInfoModalContext.Provider value={infoModal}>
+                    <StoreTopBannerContext.Provider value={showTopBanner}>
+                      <StoreContext.Provider value={value}>
+                        {children}
+                      </StoreContext.Provider>
+                    </StoreTopBannerContext.Provider>
+                  </StoreInfoModalContext.Provider>
+                </StoreQuickViewContext.Provider>
+              </StoreCartOpenContext.Provider>
+            </StoreFilterContext.Provider>
+          </StoreCartContext.Provider>
+        </StoreFavoritesContext.Provider>
+      </StoreCatalogContext.Provider>
+    </StoreActionsContext.Provider>
+  );
 }
 
 export function useStore(): StoreContextValue {
@@ -627,4 +761,64 @@ export function useStore(): StoreContextValue {
     throw new Error('useStore must be used within StoreProvider');
   }
   return ctx;
+}
+
+export function useStoreActions(): StoreActionsContextValue {
+  const ctx = useContext(StoreActionsContext);
+  if (!ctx) {
+    throw new Error('useStoreActions must be used within StoreProvider');
+  }
+  return ctx;
+}
+
+export function useStoreCatalog(): StoreCatalogContextValue {
+  const ctx = useContext(StoreCatalogContext);
+  if (!ctx) {
+    throw new Error('useStoreCatalog must be used within StoreProvider');
+  }
+  return ctx;
+}
+
+export function useStoreFavorites(): StoreFavoritesContextValue {
+  const ctx = useContext(StoreFavoritesContext);
+  if (!ctx) {
+    throw new Error('useStoreFavorites must be used within StoreProvider');
+  }
+  return ctx;
+}
+
+export function useStoreCart(): StoreCartContextValue {
+  const ctx = useContext(StoreCartContext);
+  if (!ctx) {
+    throw new Error('useStoreCart must be used within StoreProvider');
+  }
+  return ctx;
+}
+
+export function useStoreFilter(): StoreFilterContextValue {
+  const ctx = useContext(StoreFilterContext);
+  if (!ctx) {
+    throw new Error('useStoreFilter must be used within StoreProvider');
+  }
+  return ctx;
+}
+
+export function useStoreCartOpen(): boolean {
+  useStoreActions();
+  return useContext(StoreCartOpenContext);
+}
+
+export function useStoreQuickView(): QuickViewState | null {
+  useStoreActions();
+  return useContext(StoreQuickViewContext);
+}
+
+export function useStoreInfoModal(): InfoModalState | null {
+  useStoreActions();
+  return useContext(StoreInfoModalContext);
+}
+
+export function useStoreTopBanner(): boolean {
+  useStoreActions();
+  return useContext(StoreTopBannerContext);
 }

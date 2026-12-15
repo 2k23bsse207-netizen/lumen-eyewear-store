@@ -25,7 +25,7 @@ import {
   loadDemoAccountFromStorage,
   saveDemoAccountToStorage,
 } from '@/lib/storage';
-import { useToast } from '@/context/ToastContext';
+import { useShowToast } from '@/context/ToastContext';
 import type {
   CustomerAccountSettings,
   DemoAccountSession,
@@ -65,17 +65,20 @@ export interface AuthContextValue extends ProviderHydrationState {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const { showToast } = useToast();
+  const showToast = useShowToast();
   const [hasHydrated, setHasHydrated] = useState(false);
   const [accountSession, setAccountSession] = useState<DemoAccountSession>(() =>
     createInitialDemoAccountSession()
   );
+  const accountSessionRef = useRef(accountSession);
+  accountSessionRef.current = accountSession;
   const [authRedirectPath, setAuthRedirectPath] = useState<string | null>(null);
   const suppressAuthRedirectRef = useRef(false);
 
   useEffect(() => {
     const stored = loadDemoAccountFromStorage();
     if (stored) {
+      accountSessionRef.current = stored;
       setAccountSession(stored);
     }
     setHasHydrated(true);
@@ -89,10 +92,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const currentUser =
     accountSession.isAuthenticated && accountSession.user ? accountSession.user : null;
 
-  const customerSession: DemoSessionPlaceholder = {
-    isAuthenticated: Boolean(currentUser),
-    email: currentUser?.email ?? null,
-  };
+  const customerSession: DemoSessionPlaceholder = useMemo(
+    () => ({
+      isAuthenticated: Boolean(currentUser),
+      email: currentUser?.email ?? null,
+    }),
+    [currentUser]
+  );
 
   const activeUserAddresses = useMemo(
     () => (currentUser ? getUserAddresses(accountSession, currentUser.id) : []),
@@ -114,20 +120,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(
     (email: string, password: string): DemoUser | null => {
-      const nextSession = demoSignIn(accountSession, email, password);
+      const nextSession = demoSignIn(accountSessionRef.current, email, password);
+      accountSessionRef.current = nextSession;
       setAccountSession(nextSession);
       showToast(`Welcome back, ${nextSession.user?.firstName || 'Customer'}`);
       return nextSession.user;
     },
-    [accountSession, showToast]
+    [showToast]
   );
 
   const quickDemoSignIn = useCallback((): DemoUser | null => {
-    const nextSession = demoSignInWithPreset(accountSession);
+    const nextSession = demoSignInWithPreset(accountSessionRef.current);
+    accountSessionRef.current = nextSession;
     setAccountSession(nextSession);
     showToast(`Signed in as ${nextSession.user?.firstName}`);
     return nextSession.user;
-  }, [accountSession, showToast]);
+  }, [showToast]);
 
   const createAccount = useCallback(
     (input: {
@@ -136,12 +144,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       email: string;
       phone?: string;
     }): DemoUser | null => {
-      const nextSession = demoCreateAccount(accountSession, input);
+      const nextSession = demoCreateAccount(accountSessionRef.current, input);
+      accountSessionRef.current = nextSession;
       setAccountSession(nextSession);
       showToast(`Account created for ${nextSession.user?.firstName}`);
       return nextSession.user;
     },
-    [accountSession, showToast]
+    [showToast]
   );
 
   const consumeAuthRedirectSuppression = useCallback(() => {
@@ -153,7 +162,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const signOutCustomer = useCallback(() => {
     suppressAuthRedirectRef.current = true;
     setAuthRedirectPath(null);
-    setAccountSession((prev) => demoSignOut(prev));
+    const nextSession = demoSignOut(accountSessionRef.current);
+    accountSessionRef.current = nextSession;
+    setAccountSession(nextSession);
   }, []);
 
   const updateProfile = useCallback(
@@ -299,35 +310,55 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     showToast('Demo account reset to defaults');
   }, [showToast]);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        hasHydrated,
-        accountSession,
-        currentUser,
-        customerSession,
-        activeUserAddresses,
-        activeUserSettings,
-        defaultAddress,
-        authRedirectPath,
-        setAuthRedirectPath,
-        consumeAuthRedirectSuppression,
-        signIn,
-        quickDemoSignIn,
-        createAccount,
-        signOutCustomer,
-        updateProfile,
-        addAddress,
-        updateAddress,
-        deleteAddress,
-        selectDefaultAddress,
-        updateSettings,
-        resetDemoAccount,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo<AuthContextValue>(
+    () => ({
+      hasHydrated,
+      accountSession,
+      currentUser,
+      customerSession,
+      activeUserAddresses,
+      activeUserSettings,
+      defaultAddress,
+      authRedirectPath,
+      setAuthRedirectPath,
+      consumeAuthRedirectSuppression,
+      signIn,
+      quickDemoSignIn,
+      createAccount,
+      signOutCustomer,
+      updateProfile,
+      addAddress,
+      updateAddress,
+      deleteAddress,
+      selectDefaultAddress,
+      updateSettings,
+      resetDemoAccount,
+    }),
+    [
+      hasHydrated,
+      accountSession,
+      currentUser,
+      customerSession,
+      activeUserAddresses,
+      activeUserSettings,
+      defaultAddress,
+      authRedirectPath,
+      consumeAuthRedirectSuppression,
+      signIn,
+      quickDemoSignIn,
+      createAccount,
+      signOutCustomer,
+      updateProfile,
+      addAddress,
+      updateAddress,
+      deleteAddress,
+      selectDefaultAddress,
+      updateSettings,
+      resetDemoAccount,
+    ]
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth(): AuthContextValue {

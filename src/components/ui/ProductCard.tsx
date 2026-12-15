@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import Link from 'next/link';
 import { Box, Heart, ShoppingBag, Star } from 'lucide-react';
 import { EyewearProduct, FrameSwatch } from '@/types/eyewear';
@@ -17,7 +17,7 @@ interface ProductCardProps {
   onNavigateToProduct?: (slug: string, swatchId?: string) => void;
 }
 
-export function ProductCard({
+export const ProductCard = memo(function ProductCard({
   product,
   isFavorite,
   onToggleFavorite,
@@ -205,4 +205,4 @@ export function ProductCard({
       </div>
     </article>
   );
-}
+});

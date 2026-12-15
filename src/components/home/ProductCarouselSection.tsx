@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef } from 'react';
+import { memo, useCallback, useRef } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { EyewearProduct, FrameSwatch } from '@/types/eyewear';
 import { ProductCard } from '@/components/ui/ProductCard';
@@ -20,7 +20,7 @@ interface ProductCarouselSectionProps {
   onShopAll?: () => void;
 }
 
-export function ProductCarouselSection({
+export const ProductCarouselSection = memo(function ProductCarouselSection({
   id,
   title,
   products,
@@ -36,11 +36,11 @@ export function ProductCarouselSection({
   const scrollRef = useRef<HTMLDivElement>(null);
   const isTeal = theme === 'teal';
 
-  const scrollByCards = (direction: 'left' | 'right') => {
+  const scrollByCards = useCallback((direction: 'left' | 'right') => {
     if (!scrollRef.current) return;
     const offset = direction === 'left' ? -300 : 300;
     scrollRef.current.scrollBy({ left: offset, behavior: 'smooth' });
-  };
+  }, []);
 
   return (
     <section
@@ -97,4 +97,4 @@ export function ProductCarouselSection({
       </div>
     </section>
   );
-}
+});
