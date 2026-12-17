@@ -46,8 +46,17 @@ export async function connectToDatabase(): Promise<Mongoose> {
         serverSelectionTimeoutMS: 5000,
         maxPoolSize: 10,
       })
-      .then((instance) => instance)
-      .catch(() => {
+      .then((instance) => {
+        console.log(
+          `[db] MongoDB connected successfully to ${instance.connection.host}/${instance.connection.name}`
+        );
+        return instance;
+      })
+      .catch((error) => {
+        console.error(
+          '[db] MongoDB connection failed:',
+          error instanceof Error ? error.message : error
+        );
         cached.promise = null;
         cached.conn = null;
         throw new DatabaseConnectionError(

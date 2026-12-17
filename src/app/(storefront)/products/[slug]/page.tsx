@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { appConfig } from '@/config/env';
-import { getProductBySlug } from '@/lib/data';
+import { mongoCatalog } from '@/lib/db/catalog';
 import { ProductDetailPageClient } from '@/components/pdp/ProductDetailPageClient';
 
 interface ProductRouteProps {
@@ -8,10 +8,18 @@ interface ProductRouteProps {
   searchParams: Promise<{ color?: string | string[]; swatch?: string | string[] }>;
 }
 
+function decodeSlug(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export async function generateMetadata({ params }: ProductRouteProps): Promise<Metadata> {
   const { slug } = await params;
-  const decodedSlug = decodeURIComponent(slug);
-  const product = getProductBySlug(decodedSlug);
+  // D11: server components read Mongo directly through the shared data layer.
+  const product = await mongoCatalog.getProductBySlug(decodeSlug(slug));
 
   if (!product) {
     return {
@@ -35,9 +43,19 @@ export async function generateMetadata({ params }: ProductRouteProps): Promise<M
 export default async function ProductPage({ params, searchParams }: ProductRouteProps) {
   const { slug } = await params;
   const resolvedSearchParams = await searchParams;
-  const decodedSlug = decodeURIComponent(slug);
+  const decodedSlug = decodeSlug(slug);
   const rawColor = resolvedSearchParams?.color ?? resolvedSearchParams?.swatch;
   const initialSwatchId = Array.isArray(rawColor) ? rawColor[0] ?? null : rawColor ?? null;
 
-  return <ProductDetailPageClient slug={decodedSlug} initialSwatchId={initialSwatchId} />;
+  const product = await mongoCatalog.getProductBySlug(decodedSlug);
+  const related = product ? await mongoCatalog.getRelatedProducts(product, 4) : [];
+
+  return (
+    <ProductDetailPageClient
+      slug={decodedSlug}
+      product={product}
+      related={related}
+      initialSwatchId={initialSwatchId}
+    />
+  );
 }

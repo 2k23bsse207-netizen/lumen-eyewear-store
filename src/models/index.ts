@@ -23,3 +23,4 @@ export {
   type IPromotion,
   type DiscountType,
 } from '@/models/Promotion';
+export { SessionModel, type ISession } from '@/models/Session';

@@ -12,24 +12,27 @@ import {
   SlidersHorizontal,
   Tag,
 } from 'lucide-react';
-import { getCollectionBySlug, getProductsForCollection } from '@/lib/data';
+import { getCollectionBySlug } from '@/lib/data';
+import {
+  applyCollectionSubFilters,
+  type CollectionSizeOption,
+  type CollectionSortOption,
+  type PriceFilterOption,
+} from '@/lib/catalogFilter';
 import {
   useStoreActions,
-  useStoreCatalog,
   useStoreFavorites,
 } from '@/context/StoreContext';
 import { EyewearProduct, FrameShape, FrameSwatch } from '@/types/eyewear';
 import { ProductCard } from '@/components/ui/ProductCard';
 
-type SortOption = 'relevance' | 'price-asc' | 'price-desc' | 'rating';
-type PriceFilterOption = 'all' | 'under-20' | 'under-30' | '30-plus';
-
 interface CollectionPageClientProps {
   slug: string;
+  /** Base collection products fetched server-side from Mongo (D11). */
+  products: EyewearProduct[];
 }
 
-export function CollectionPageClient({ slug }: CollectionPageClientProps) {
-  const { activeCatalogProducts } = useStoreCatalog();
+export function CollectionPageClient({ slug, products }: CollectionPageClientProps) {
   const { favorites } = useStoreFavorites();
   const { toggleFavorite, addToCart, setQuickViewState } = useStoreActions();
 
@@ -48,14 +51,11 @@ export function CollectionPageClient({ slug }: CollectionPageClientProps) {
   );
 
   const collection = useMemo(() => getCollectionBySlug(slug), [slug]);
-  const baseProducts = useMemo(
-    () => (collection ? getProductsForCollection(collection, activeCatalogProducts) : []),
-    [collection, activeCatalogProducts]
-  );
+  const baseProducts = products;
 
-  const [sortBy, setSortBy] = useState<SortOption>('relevance');
+  const [sortBy, setSortBy] = useState<CollectionSortOption>('relevance');
   const [selectedShapes, setSelectedShapes] = useState<FrameShape[]>([]);
-  const [selectedSizes, setSelectedSizes] = useState<Array<'Narrow' | 'Medium' | 'Wide'>>([]);
+  const [selectedSizes, setSelectedSizes] = useState<CollectionSizeOption[]>([]);
   const [priceFilter, setPriceFilter] = useState<PriceFilterOption>('all');
   const [onSaleOnly, setOnSaleOnly] = useState(false);
   const [filtersOpen, setFiltersOpen] = useState(true);
@@ -74,40 +74,17 @@ export function CollectionPageClient({ slug }: CollectionPageClientProps) {
     return Array.from(shapes);
   }, [baseProducts]);
 
-  const filteredAndSortedProducts = useMemo(() => {
-    const filtered = baseProducts.filter((product) => {
-      if (onSaleOnly) {
-        const isSale =
-          (typeof product.originalPrice === 'number' &&
-            product.originalPrice > product.price) ||
-          product.categoryTags.includes('on-sale');
-        if (!isSale) return false;
-      }
-      if (selectedShapes.length > 0 && !selectedShapes.includes(product.shape)) {
-        return false;
-      }
-      if (
-        selectedSizes.length > 0 &&
-        !selectedSizes.includes(product.specifications.sizeLabel)
-      ) {
-        return false;
-      }
-      if (priceFilter === 'under-20' && product.price > 20) return false;
-      if (priceFilter === 'under-30' && product.price > 30) return false;
-      if (priceFilter === '30-plus' && product.price < 30) return false;
-      return true;
-    });
-
-    const sorted = [...filtered];
-    if (sortBy === 'price-asc') {
-      sorted.sort((a, b) => a.price - b.price);
-    } else if (sortBy === 'price-desc') {
-      sorted.sort((a, b) => b.price - a.price);
-    } else if (sortBy === 'rating') {
-      sorted.sort((a, b) => b.rating - a.rating);
-    }
-    return sorted;
-  }, [baseProducts, onSaleOnly, selectedShapes, selectedSizes, priceFilter, sortBy]);
+  const filteredAndSortedProducts = useMemo(
+    () =>
+      applyCollectionSubFilters(baseProducts, {
+        onSaleOnly,
+        selectedShapes,
+        selectedSizes,
+        priceFilter,
+        sortBy,
+      }),
+    [baseProducts, onSaleOnly, selectedShapes, selectedSizes, priceFilter, sortBy]
+  );
 
   if (!collection) {
     return (
@@ -173,7 +150,7 @@ export function CollectionPageClient({ slug }: CollectionPageClientProps) {
     );
   };
 
-  const toggleSize = (size: 'Narrow' | 'Medium' | 'Wide') => {
+  const toggleSize = (size: CollectionSizeOption) => {
     setSelectedSizes((prev) =>
       prev.includes(size) ? prev.filter((s) => s !== size) : [...prev, size]
     );
@@ -331,7 +308,7 @@ export function CollectionPageClient({ slug }: CollectionPageClientProps) {
             <select
               id="collection-sort"
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortOption)}
+              onChange={(e) => setSortBy(e.target.value as CollectionSortOption)}
               className="h-9 px-3 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#054A50] cursor-pointer"
             >
               <option value="relevance">Relevance</option>

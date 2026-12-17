@@ -12,10 +12,12 @@ import {
 } from 'react';
 import {
   getActiveCatalogProducts,
-  getInitialCatalogProducts,
   HOLIDAY_BEST_SELLERS,
   TRENDING_NOW_PRODUCTS,
 } from '@/lib/data';
+import { filterCatalogProducts } from '@/lib/catalogFilter';
+import { apiGet } from '@/lib/api/client';
+import type { Paginated } from '@/lib/api/pagination';
 import {
   loadCartFromStorage,
   loadCustomReviewsFromStorage,
@@ -23,7 +25,6 @@ import {
   loadHelpfulVotesFromStorage,
   loadLastOrderFromStorage,
   loadOrderHistoryFromStorage,
-  loadProductsFromStorage,
   loadPromoCodeFromStorage,
   migrateBrowserStorageIfNeeded,
   saveCartToStorage,
@@ -32,7 +33,6 @@ import {
   saveHelpfulVotesToStorage,
   saveLastOrderToStorage,
   saveOrderHistoryToStorage,
-  saveProductsToStorage,
   savePromoCodeToStorage,
   updateLastOrderStatusInStorage,
 } from '@/lib/storage';
@@ -62,6 +62,13 @@ import type { ProviderHydrationState } from '@/types';
 
 const DEFAULT_FAVORITE_IDS = ['prod-1124125'];
 
+/** Catalog fetch lifecycle; `error` means the API/DB is unreachable (never static data). */
+export type CatalogStatus = 'loading' | 'ready' | 'error';
+
+/** shortcut: the client catalog is one `GET /api/products` page (MAX_LIMIT = 100);
+ * paginate here if the catalog ever outgrows 100 products. */
+const CATALOG_PAGE_LIMIT = 100;
+
 export interface QuickViewState {
   product: EyewearProduct;
   swatch: FrameSwatch;
@@ -76,6 +83,8 @@ export interface InfoModalState {
 export interface StoreCatalogContextValue extends ProviderHydrationState {
   catalogProducts: EyewearProduct[];
   activeCatalogProducts: EyewearProduct[];
+  /** Loading/ready/error state of the API-backed catalog fetch. */
+  catalogStatus: CatalogStatus;
   liveHolidayBestSellers: EyewearProduct[];
   liveTrendingNowProducts: EyewearProduct[];
   customReviews: ProductReview[];
@@ -183,10 +192,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [hasHydrated, setHasHydrated] = useState(false);
   const [loadedScope, setLoadedScope] = useState<string | null>(null);
 
-  // Deterministic SSR-safe initial values (browser storage loaded after mount & auth hydration)
-  const [catalogProducts, setCatalogProducts] = useState<EyewearProduct[]>(() =>
-    getInitialCatalogProducts()
-  );
+  // Catalog comes from the API only — no static or localStorage seeding.
+  const [catalogProducts, setCatalogProducts] = useState<EyewearProduct[]>([]);
+  const [catalogStatus, setCatalogStatus] = useState<CatalogStatus>('loading');
   const [favorites, setFavorites] = useState<string[]>(DEFAULT_FAVORITE_IDS);
   const [customReviews, setCustomReviews] = useState<ProductReview[]>([]);
   const [helpfulReviewIds, setHelpfulReviewIds] = useState<string[]>([]);
@@ -222,17 +230,35 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const favoritesRef = useRef(favorites);
   favoritesRef.current = favorites;
 
-  // Hydrate catalog + orders once auth hydrates, and reload customer-scoped data on any account switch / sign-out
+  // Hydrate the catalog from the API once on mount; failure surfaces as
+  // `catalogStatus: 'error'` and never falls back to static data.
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const page = await apiGet<Paginated<EyewearProduct>>(
+          `/api/products?limit=${CATALOG_PAGE_LIMIT}`
+        );
+        if (cancelled) return;
+        setCatalogProducts(page.items);
+        setCatalogStatus('ready');
+      } catch {
+        if (!cancelled) setCatalogStatus('error');
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Hydrate orders once auth hydrates, and reload customer-scoped data on any account switch / sign-out
   useEffect(() => {
     if (!authHydrated) return;
 
     if (!globalHydratedRef.current) {
       migrateBrowserStorageIfNeeded(DEFAULT_FAVORITE_IDS);
-      const products = loadProductsFromStorage(getInitialCatalogProducts());
       const orders = loadOrderHistoryFromStorage();
-      catalogProductsRef.current = products;
       allOrdersRef.current = orders;
-      setCatalogProducts(products);
       setAllOrders(orders);
       globalHydratedRef.current = true;
     }
@@ -265,11 +291,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const isScopeSynced =
     hasHydrated && loadedScope !== null && loadedScope === activeScopeKey;
-
-  useEffect(() => {
-    if (!hasHydrated) return;
-    saveProductsToStorage(catalogProducts);
-  }, [catalogProducts, hasHydrated]);
 
   useEffect(() => {
     if (!hasHydrated) return;
@@ -327,36 +348,26 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return matched.length > 0 ? matched : activeCatalogProducts.slice(0, 5);
   }, [activeCatalogProducts]);
 
-  const filteredProducts = useMemo(() => {
-    return activeCatalogProducts.filter((item) => {
-      if (favoritesOnly && !favorites.includes(item.id)) return false;
-      if (activeShape && item.shape !== activeShape) return false;
-      if (maxPrice !== null && item.price > maxPrice) return false;
-      if (activeFilter) {
-        const matchesTag =
-          item.categoryTags.includes(activeFilter) || item.shape === activeFilter;
-        if (!matchesTag) return false;
-      }
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
-        const matchesText =
-          item.name.toLowerCase().includes(q) ||
-          item.brandLine.toLowerCase().includes(q) ||
-          item.shape.toLowerCase().includes(q) ||
-          item.categoryTags.some((t) => t.includes(q));
-        if (!matchesText) return false;
-      }
-      return true;
-    });
-  }, [
-    activeCatalogProducts,
-    favoritesOnly,
-    favorites,
-    activeShape,
-    maxPrice,
-    activeFilter,
-    searchQuery,
-  ]);
+  const filteredProducts = useMemo(
+    () =>
+      filterCatalogProducts(activeCatalogProducts, {
+        favoritesOnly,
+        favorites,
+        activeShape,
+        maxPrice,
+        activeFilter,
+        searchQuery,
+      }),
+    [
+      activeCatalogProducts,
+      favoritesOnly,
+      favorites,
+      activeShape,
+      maxPrice,
+      activeFilter,
+      searchQuery,
+    ]
+  );
 
   const toggleFavorite = useCallback(
     (productId: string) => {
@@ -516,7 +527,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       saveCartToStorage([], scopeKey);
       savePromoCodeToStorage(null, scopeKey);
       saveOrderHistoryToStorage(result.orderHistory);
-      saveProductsToStorage(result.catalogProducts);
 
       setLastOrder(result.order);
       setAllOrders(result.orderHistory);
@@ -602,6 +612,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       hasHydrated,
       catalogProducts,
       activeCatalogProducts,
+      catalogStatus,
       liveHolidayBestSellers,
       liveTrendingNowProducts,
       customReviews,
@@ -614,6 +625,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       hasHydrated,
       catalogProducts,
       activeCatalogProducts,
+      catalogStatus,
       liveHolidayBestSellers,
       liveTrendingNowProducts,
       customReviews,

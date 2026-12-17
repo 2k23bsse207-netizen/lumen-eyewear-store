@@ -355,7 +355,8 @@ export async function seedDatabase(): Promise<SeedDatabaseResult> {
   };
 }
 
-function loadLocalEnvFiles(): void {
+/** Loads `.env.local` / `.env` when `MONGODB_URI` is unset (CLI scripts only). */
+export function loadLocalEnvFiles(): void {
   if (process.env.MONGODB_URI) return;
 
   const cwd = process.cwd();

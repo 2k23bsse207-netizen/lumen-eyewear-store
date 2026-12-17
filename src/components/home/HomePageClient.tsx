@@ -1,11 +1,7 @@
 'use client';
 
 import { memo, useCallback, useRef } from 'react';
-import {
-  ALL_PRODUCTS,
-  SEASONAL_PROMO_CARDS,
-  SPOTLIGHT_PROMO_CARDS,
-} from '@/data/catalog';
+import { SEASONAL_PROMO_CARDS, SPOTLIGHT_PROMO_CARDS } from '@/data/catalog';
 import {
   useStoreActions,
   useStoreCatalog,
@@ -43,6 +39,36 @@ const MemoPaymentOptionsSection = memo(PaymentOptionsSection);
 const MemoNewsletterSection = memo(NewsletterSection);
 const MemoAppDownloadBanner = memo(AppDownloadBanner);
 
+/** Loading placeholder for API-backed product carousels. */
+function CarouselSkeleton({ theme }: { theme: 'ice' | 'teal' }) {
+  const isTeal = theme === 'teal';
+  return (
+    <section
+      className={`py-10 sm:py-12 ${isTeal ? 'bg-[#054A50]' : 'bg-[#E3F2F6]'}`}
+      aria-busy="true"
+      aria-label="Loading frames"
+    >
+      <div className="max-w-[1400px] mx-auto px-4 lg:px-8 space-y-6">
+        <div
+          className={`h-6 w-56 rounded animate-pulse ${
+            isTeal ? 'bg-white/20' : 'bg-white/70'
+          }`}
+        />
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          {[0, 1, 2, 3].map((i) => (
+            <div
+              key={i}
+              className={`h-64 rounded-2xl animate-pulse ${
+                isTeal ? 'bg-white/10' : 'bg-white/60'
+              }`}
+            />
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+
 const FilteredCatalogBannerSlot = memo(function FilteredCatalogBannerSlot() {
   const {
     filteredProducts,
@@ -52,6 +78,7 @@ const FilteredCatalogBannerSlot = memo(function FilteredCatalogBannerSlot() {
     maxPrice,
     favoritesOnly,
   } = useStoreFilter();
+  const { catalogStatus } = useStoreCatalog();
   const { favorites } = useStoreFavorites();
   const { clearAllFilters, toggleFavorite, setQuickViewState, addToCart } =
     useStoreActions();
@@ -69,6 +96,19 @@ const FilteredCatalogBannerSlot = memo(function FilteredCatalogBannerSlot() {
     },
     [addToCart]
   );
+
+  // Honest loading/error states: never claim "no matches" before the catalog arrived.
+  if (catalogStatus === 'loading') {
+    return (
+      <p
+        id="filtered-results"
+        className="max-w-[1400px] mx-auto px-4 lg:px-8 py-8 text-center text-sm font-semibold text-gray-600 animate-pulse"
+      >
+        Loading frames…
+      </p>
+    );
+  }
+  if (catalogStatus === 'error') return null;
 
   return (
     <FilteredCatalogBanner
@@ -98,7 +138,7 @@ const ShopByPriceSlot = memo(function ShopByPriceSlot() {
 });
 
 const HolidayBestSellersSlot = memo(function HolidayBestSellersSlot() {
-  const { liveHolidayBestSellers } = useStoreCatalog();
+  const { liveHolidayBestSellers, catalogStatus } = useStoreCatalog();
   const { favorites } = useStoreFavorites();
   const { toggleFavorite, setQuickViewState, addToCart } = useStoreActions();
 
@@ -115,6 +155,9 @@ const HolidayBestSellersSlot = memo(function HolidayBestSellersSlot() {
     },
     [addToCart]
   );
+
+  if (catalogStatus === 'loading') return <CarouselSkeleton theme="ice" />;
+  if (catalogStatus === 'error') return null;
 
   return (
     <ProductCarouselSection
@@ -132,7 +175,7 @@ const HolidayBestSellersSlot = memo(function HolidayBestSellersSlot() {
 });
 
 const TrendingNowSlot = memo(function TrendingNowSlot() {
-  const { liveTrendingNowProducts } = useStoreCatalog();
+  const { liveTrendingNowProducts, catalogStatus } = useStoreCatalog();
   const { favorites } = useStoreFavorites();
   const { toggleFavorite, setQuickViewState, addToCart } = useStoreActions();
 
@@ -149,6 +192,9 @@ const TrendingNowSlot = memo(function TrendingNowSlot() {
     },
     [addToCart]
   );
+
+  if (catalogStatus === 'loading') return <CarouselSkeleton theme="teal" />;
+  if (catalogStatus === 'error') return null;
 
   return (
     <ProductCarouselSection
@@ -169,11 +215,12 @@ const TrustStripSlot = memo(function TrustStripSlot() {
   const { liveHolidayBestSellers } = useStoreCatalog();
   const { setQuickViewState, setInfoModal } = useStoreActions();
 
-  const firstBestSellerRef = useRef(liveHolidayBestSellers[0] || ALL_PRODUCTS[0]);
-  firstBestSellerRef.current = liveHolidayBestSellers[0] || ALL_PRODUCTS[0];
+  const firstBestSellerRef = useRef<EyewearProduct | undefined>(undefined);
+  firstBestSellerRef.current = liveHolidayBestSellers[0];
 
   const handleOpenTryOn = useCallback(() => {
     const heroFrame = firstBestSellerRef.current;
+    if (!heroFrame) return;
     setQuickViewState({
       product: heroFrame,
       swatch: heroFrame.swatches[0],
@@ -198,6 +245,7 @@ const TrustStripSlot = memo(function TrustStripSlot() {
 
 export function HomePageClient() {
   const { setInfoModal } = useStoreActions();
+  const { catalogStatus } = useStoreCatalog();
 
   const handleHolidayLearnMore = useCallback(() => {
     setInfoModal({
@@ -229,6 +277,15 @@ export function HomePageClient() {
 
   return (
     <>
+      {catalogStatus === 'error' && (
+        <div
+          role="alert"
+          className="bg-[#FDECEC] border-b border-[#F3C2C2] text-[#8A1F1F] text-center text-xs sm:text-sm font-semibold py-2.5 px-4"
+        >
+          We couldn&apos;t load the frame catalog. Please refresh the page to try again.
+        </div>
+      )}
+
       {/* Active Search / Favorites Results Panel */}
       <FilteredCatalogBannerSlot />
 

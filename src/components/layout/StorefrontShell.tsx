@@ -3,8 +3,8 @@
 import { memo, ReactNode, useCallback, useEffect, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { Accessibility } from 'lucide-react';
-import { ALL_PRODUCTS } from '@/data/catalog';
 import { useAuth } from '@/context/AuthContext';
+import type { EyewearProduct } from '@/types/eyewear';
 import {
   useStoreActions,
   useStoreCart,
@@ -78,11 +78,12 @@ const HeaderSlot = memo(function HeaderSlot() {
     maxPrice !== null ||
     favoritesOnly;
 
-  const firstBestSellerRef = useRef(liveHolidayBestSellers[0] || ALL_PRODUCTS[0]);
-  firstBestSellerRef.current = liveHolidayBestSellers[0] || ALL_PRODUCTS[0];
+  const firstBestSellerRef = useRef<EyewearProduct | undefined>(undefined);
+  firstBestSellerRef.current = liveHolidayBestSellers[0];
 
   const handleOpenTryOn = useCallback(() => {
     const firstFrame = firstBestSellerRef.current;
+    if (!firstFrame) return;
     setQuickViewState({
       product: firstFrame,
       swatch: firstFrame.swatches[0],

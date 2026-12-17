@@ -1,12 +1,10 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ChevronRight, Home, SlidersHorizontal } from 'lucide-react';
 import {
   getPrimaryCategoryForProduct,
-  getProductBySlug,
-  getRelatedProducts,
   getReviewsForProduct,
 } from '@/lib/data';
 import {
@@ -20,7 +18,7 @@ import {
   resolveProductStock,
 } from '@/lib/cartStock';
 import { roundCurrency } from '@/lib/quickViewPricing';
-import { FrameSwatch, LensCustomizationSummary } from '@/types/eyewear';
+import { EyewearProduct, FrameSwatch, LensCustomizationSummary } from '@/types/eyewear';
 import { ProductGallery } from '@/components/pdp/ProductGallery';
 import {
   PDP_LENS_OPTIONS,
@@ -34,19 +32,20 @@ import { LensCustomizerFlow } from '@/components/customizer/LensCustomizerFlow';
 
 interface ProductDetailPageClientProps {
   slug: string;
+  /** Server-fetched product (`null` = unknown/inactive slug -> 404 UI). */
+  product: EyewearProduct | null;
+  /** Server-fetched related products (empty when `product` is null). */
+  related: EyewearProduct[];
   initialSwatchId?: string | null;
 }
 
 export function ProductDetailPageClient({
   slug,
+  product,
+  related,
   initialSwatchId,
 }: ProductDetailPageClientProps) {
-  const {
-    hasHydrated,
-    activeCatalogProducts,
-    customReviews,
-    helpfulReviewIds,
-  } = useStoreCatalog();
+  const { customReviews, helpfulReviewIds } = useStoreCatalog();
   const { cartItems } = useStoreCart();
   const { favorites } = useStoreFavorites();
   const {
@@ -57,10 +56,6 @@ export function ProductDetailPageClient({
     setQuickViewState,
   } = useStoreActions();
 
-  const product = useMemo(
-    () => getProductBySlug(slug, activeCatalogProducts),
-    [slug, activeCatalogProducts]
-  );
   const productId = product?.id;
 
   const [selectedSwatch, setSelectedSwatch] = useState<FrameSwatch | null>(() => {
@@ -91,27 +86,11 @@ export function ProductDetailPageClient({
   }, [productId, initialSwatchId]);
 
   if (!product) {
-    if (!hasHydrated) {
-      return (
-        <div className="bg-white max-w-[1400px] mx-auto px-4 lg:px-8 py-16">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 animate-pulse">
-            <div className="lg:col-span-7 h-[420px] rounded-2xl bg-[#F6F9FA]" />
-            <div className="lg:col-span-5 space-y-4">
-              <div className="h-4 w-28 rounded bg-gray-100" />
-              <div className="h-8 w-56 rounded bg-gray-100" />
-              <div className="h-6 w-24 rounded bg-gray-100" />
-              <div className="h-32 w-full rounded-xl bg-gray-100 mt-4" />
-            </div>
-          </div>
-        </div>
-      );
-    }
     return <ProductNotFound slug={slug} />;
   }
 
   const activeSwatch = selectedSwatch || product.swatches[0];
   const isFavorite = favorites.includes(product.id);
-  const related = getRelatedProducts(product, 4, activeCatalogProducts);
   const category = getPrimaryCategoryForProduct(product);
   const reviews = getReviewsForProduct(product.id, customReviews);
   const hasCustomReviewsForProduct = customReviews.some(

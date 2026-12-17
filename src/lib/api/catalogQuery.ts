@@ -1,0 +1,258 @@
+import { z } from 'zod';
+import type { QueryFilter } from 'mongoose';
+import { ApiError } from '@/lib/api/response';
+import { firstIssueMessage } from '@/lib/api/validation';
+import { paginationSchema, MAX_LIMIT } from '@/lib/api/pagination';
+import { SLUG_REGEX, type IProduct } from '@/models/Product';
+import type { CollectionDefinition, EyewearProduct } from '@/types/eyewear';
+
+/**
+ * Phase 2 catalog query rules: pure zod schemas + Mongo filter/sort builders
+ * that mirror the storefront's client-side logic (`src/lib/catalogFilter.ts`,
+ * `getProductsForCollection`, `getRelatedProducts`) exactly. No DB access —
+ * routes and the shared data layer compose these; tests evaluate them with a
+ * small in-memory Mongo-filter interpreter for parity checks.
+ */
+
+export type ProductSort = 'relevance' | 'price-asc' | 'price-desc' | 'rating';
+export type PriceBucket = 'all' | 'under-20' | 'under-30' | '30-plus';
+
+const PRODUCT_SORTS = ['relevance', 'price-asc', 'price-desc', 'rating'] as const;
+const PRICE_BUCKETS = ['all', 'under-20', 'under-30', '30-plus'] as const;
+const FRAME_SIZES = ['Narrow', 'Medium', 'Wide'] as const;
+
+/** `?flag=true|false` — `z.coerce.boolean` would treat "false" as true. */
+const booleanParam = z
+  .union([z.boolean(), z.enum(['true', 'false'])])
+  .transform((value) => value === true || value === 'true');
+
+function splitList(value: string): string[] {
+  return value
+    .split(',')
+    .map((part) => part.trim())
+    .filter(Boolean);
+}
+
+/** Path params arrive possibly percent-encoded; decode defensively, then validate. */
+const slugParamSchema = z
+  .string()
+  .transform((raw) => {
+    try {
+      return decodeURIComponent(raw);
+    } catch {
+      return raw;
+    }
+  })
+  .refine((slug) => SLUG_REGEX.test(slug), { message: 'Invalid slug format.' });
+
+/** Slug path parameter -> 400 `ApiError` when the format cannot match any product. */
+export function parseSlugParam(raw: string): string {
+  const result = slugParamSchema.safeParse(raw);
+  if (!result.success) throw new ApiError(firstIssueMessage(result.error), 400);
+  return result.data;
+}
+
+/** `GET /api/products` query contract (Phase 1 pagination defaults). */
+export const productQuerySchema = z.object({
+  q: z.string().trim().min(1).optional(),
+  tag: z.string().trim().min(1).optional(),
+  shape: z.string().trim().min(1).optional(),
+  maxPrice: z.coerce.number().min(0).optional(),
+  sort: z.enum(PRODUCT_SORTS).default('relevance'),
+  favoritesOnly: booleanParam.optional(),
+  ids: z.string().trim().min(1).optional(),
+  ...paginationSchema.shape,
+});
+export type ProductQuery = z.infer<typeof productQuerySchema>;
+
+/** Collections render complete pages, so `limit` defaults to the maximum. */
+const collectionPaginationSchema = paginationSchema.extend({
+  limit: z.coerce.number().int().min(1).max(MAX_LIMIT).default(MAX_LIMIT),
+});
+
+/** `GET /api/collections/:slug/products` query contract (base rules + sidebar sub-filters). */
+export const collectionQuerySchema = z.object({
+  shape: z.string().trim().min(1).optional(),
+  size: z
+    .string()
+    .trim()
+    .min(1)
+    .transform(splitList)
+    .refine(
+      (list) => list.every((size) => (FRAME_SIZES as readonly string[]).includes(size)),
+      { message: 'Invalid frame size.' }
+    )
+    .optional(),
+  price: z.enum(PRICE_BUCKETS).default('all'),
+  onSale: booleanParam.optional(),
+  sort: z.enum(PRODUCT_SORTS).default('relevance'),
+  ...collectionPaginationSchema.shape,
+});
+export type CollectionQuery = z.infer<typeof collectionQuerySchema>;
+
+export interface ProductFilterInput {
+  q?: string;
+  tag?: string;
+  shape?: string;
+  maxPrice?: number;
+  favoritesOnly?: boolean;
+  ids?: string;
+}
+
+export interface CollectionSubFilterInput {
+  shape?: string;
+  sizes?: string[];
+  price?: PriceBucket;
+  onSale?: boolean;
+}
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * User-supplied strings (tag/shape/size) are matched as-is; Mongoose's strict
+ * enum typing can't know they came from validated query params.
+ */
+function cond(value: Record<string, unknown>): QueryFilter<IProduct> {
+  return value as QueryFilter<IProduct>;
+}
+
+/** Client "on sale" rule: stored original price (always > price) or the sale tag. */
+function discountedCondition(): QueryFilter<IProduct> {
+  // originalPrice is only stored when > price (model pre-validate), so any stored value means discounted.
+  return { $or: [{ originalPrice: { $gt: 0 } }, { categoryTags: 'on-sale' }] };
+}
+
+/**
+ * `GET /api/products` filter: always customer-facing (`status: 'active'`),
+ * with each condition matching the client filter in `filterCatalogProducts`.
+ */
+export function buildProductFilter(input: ProductFilterInput): QueryFilter<IProduct> {
+  const filter: QueryFilter<IProduct> = { status: 'active' };
+  const conditions: QueryFilter<IProduct>[] = [];
+
+  if (input.q) {
+    // Client semantics: case-insensitive substring over name/brandLine/shape/tags.
+    const pattern = new RegExp(escapeRegex(input.q), 'i');
+    conditions.push({
+      $or: [
+        { name: pattern },
+        { brandLine: pattern },
+        { shape: pattern },
+        { categoryTags: pattern },
+      ],
+    });
+  }
+  if (input.tag) {
+    // Client `activeFilter`: tag match or exact shape match.
+    conditions.push(cond({ $or: [{ categoryTags: input.tag }, { shape: input.tag }] }));
+  }
+  if (input.shape) {
+    conditions.push(cond({ shape: { $in: splitList(input.shape) } }));
+  }
+  if (input.maxPrice !== undefined) {
+    conditions.push({ price: { $lte: input.maxPrice } });
+  }
+  if (input.favoritesOnly) {
+    // Favorites are legacy frontend ids; an empty list must match nothing.
+    conditions.push({ sourceId: { $in: splitList(input.ids ?? '') } });
+  }
+
+  if (conditions.length > 0) filter.$and = conditions;
+  return filter;
+}
+
+function priceBucketCondition(bucket: PriceBucket): QueryFilter<IProduct> | null {
+  switch (bucket) {
+    case 'under-20':
+      return { price: { $lte: 20 } };
+    case 'under-30':
+      return { price: { $lte: 30 } };
+    case '30-plus':
+      return { price: { $gte: 30 } };
+    default:
+      return null;
+  }
+}
+
+/**
+ * Server-side port of `getProductsForCollection` plus the sidebar sub-filters
+ * from `applyCollectionSubFilters`. One condition per client rule, ANDed.
+ */
+export function buildCollectionFilter(
+  collection: CollectionDefinition,
+  sub: CollectionSubFilterInput = {}
+): QueryFilter<IProduct> {
+  const conditions: QueryFilter<IProduct>[] = [{ status: 'active' }];
+
+  if (collection.onlyDiscounted) conditions.push(discountedCondition());
+  if (collection.shapeFilter) conditions.push({ shape: collection.shapeFilter });
+  if (typeof collection.maxPrice === 'number') {
+    conditions.push({ price: { $lte: collection.maxPrice } });
+  }
+  if (collection.lensTypes && collection.lensTypes.length > 0) {
+    conditions.push({ lensType: { $in: collection.lensTypes } });
+  }
+  if (collection.requiredTags && collection.requiredTags.length > 0) {
+    // Client rule: any required tag matches either a category tag or the shape.
+    conditions.push(
+      cond({
+        $or: collection.requiredTags.flatMap((tag) => [
+          { categoryTags: tag },
+          { shape: tag },
+        ]),
+      })
+    );
+  }
+
+  if (sub.shape) conditions.push(cond({ shape: { $in: splitList(sub.shape) } }));
+  if (sub.sizes && sub.sizes.length > 0) {
+    conditions.push(cond({ 'specifications.sizeLabel': { $in: sub.sizes } }));
+  }
+  const bucket = priceBucketCondition(sub.price ?? 'all');
+  if (bucket) conditions.push(bucket);
+  if (sub.onSale) conditions.push(discountedCondition());
+
+  return conditions.length === 1 ? conditions[0]! : { $and: conditions };
+}
+
+/**
+ * Mongo sort spec for the four client sorts. `_id` tiebreaks replicate the
+ * client's stable sorts over catalog (seed/insertion) order = `_id` order.
+ */
+export function sortSpecFor(sort: ProductSort): Record<string, 1 | -1> {
+  switch (sort) {
+    case 'price-asc':
+      return { price: 1, _id: 1 };
+    case 'price-desc':
+      return { price: -1, _id: 1 };
+    case 'rating':
+      return { rating: -1, _id: 1 };
+    default:
+      return { _id: 1 };
+  }
+}
+
+/** Exact port of `getRelatedProducts` scoring (shape +3, shared tag +1 each). */
+export function scoreRelatedProducts(
+  product: EyewearProduct,
+  candidates: EyewearProduct[],
+  limit: number
+): EyewearProduct[] {
+  const others = candidates.filter(
+    (candidate) => candidate.id !== product.id && candidate.status !== 'inactive'
+  );
+  const scored = others.map((candidate) => {
+    let score = 0;
+    if (candidate.shape === product.shape) score += 3;
+    const sharedTags = candidate.categoryTags.filter((tag) =>
+      product.categoryTags.includes(tag)
+    ).length;
+    score += sharedTags;
+    return { candidate, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored.slice(0, limit).map((entry) => entry.candidate);
+}

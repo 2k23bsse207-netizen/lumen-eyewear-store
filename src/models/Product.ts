@@ -17,6 +17,11 @@ import type {
 export type ProductStatus = 'active' | 'inactive';
 
 export interface IProduct {
+  /**
+   * D1: legacy frontend id (`prod-1124125`) preserved so favorites, cart,
+   * reviews, and the guest default favorite keep resolving after the DB swap.
+   */
+  sourceId?: string;
   slug: string;
   sku: string;
   name: string;
@@ -42,7 +47,7 @@ export interface IProduct {
   updatedAt?: Date;
 }
 
-const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const SLUG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const productSchema = new Schema<IProduct>(
   {
@@ -53,6 +58,7 @@ const productSchema = new Schema<IProduct>(
       lowercase: true,
       match: [SLUG_REGEX, 'Product slug must be URL-safe lowercase alphanumeric/hyphens.'],
     },
+    sourceId: { type: String, trim: true },
     sku: { type: String, required: true, trim: true },
     name: { type: String, required: true, trim: true },
     brandLine: { type: String, required: true, trim: true, default: 'Lumen Studio' },
@@ -181,6 +187,12 @@ productSchema.pre('validate', function () {
 
 productSchema.index({ slug: 1 }, { unique: true });
 productSchema.index({ sku: 1 }, { unique: true });
+// D1: unique legacy-id lookups; partial (sparse equivalent) so products
+// without a sourceId are not indexed.
+productSchema.index(
+  { sourceId: 1 },
+  { unique: true, partialFilterExpression: { sourceId: { $type: 'string' } } }
+);
 productSchema.index({ status: 1, categoryTags: 1, price: 1 });
 productSchema.index({ status: 1, shape: 1, price: 1 });
 productSchema.index({ status: 1, stock: 1 });

@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import { appConfig } from '@/config/env';
 import { getCollectionBySlug } from '@/lib/data';
+import { mongoCatalog } from '@/lib/db/catalog';
+import { MAX_LIMIT } from '@/lib/api/pagination';
 import { CollectionPageClient } from '@/components/collections/CollectionPageClient';
 
 interface CollectionRouteProps {
@@ -34,6 +36,16 @@ export async function generateMetadata({ params }: CollectionRouteProps): Promis
 export default async function CollectionPage({ params }: CollectionRouteProps) {
   const { slug } = await params;
   const decodedSlug = decodeURIComponent(slug);
+  // D4: static collection definitions; D11: products read from Mongo directly.
+  const collection = getCollectionBySlug(decodedSlug);
+  const products = collection
+    ? (
+        await mongoCatalog.getCollectionProducts(collection, {
+          skip: 0,
+          limit: MAX_LIMIT,
+        })
+      ).items
+    : [];
 
-  return <CollectionPageClient slug={decodedSlug} />;
+  return <CollectionPageClient slug={decodedSlug} products={products} />;
 }
