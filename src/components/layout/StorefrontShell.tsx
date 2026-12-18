@@ -137,9 +137,9 @@ const HeaderSlot = memo(function HeaderSlot() {
     [pathname, setFavoritesOnly]
   );
 
-  const handleSignOut = useCallback(() => {
-    signOutCustomer();
-    showToast('Signed out of demo account');
+  const handleSignOut = useCallback(async () => {
+    await signOutCustomer();
+    showToast('Signed out of your account');
     if (pathname?.startsWith('/account')) {
       router.push('/');
     }
@@ -169,7 +169,7 @@ const CartDrawerConnected = memo(function CartDrawerConnected({
 }: {
   pathname: string | null;
 }) {
-  const { cartItems, promoCode } = useStoreCart();
+  const { cartItems, promoCode, appliedPromo } = useStoreCart();
   const { catalogProducts } = useStoreCatalog();
   const { setIsCartOpen, setPromoCode, updateCartQty, removeCartItem } =
     useStoreActions();
@@ -190,6 +190,7 @@ const CartDrawerConnected = memo(function CartDrawerConnected({
       items={cartItems}
       catalogProducts={catalogProducts}
       promoCode={promoCode}
+      appliedPromo={appliedPromo}
       onApplyPromoCode={setPromoCode}
       onClose={handleClose}
       onUpdateQty={updateCartQty}

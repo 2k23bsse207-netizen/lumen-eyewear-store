@@ -1,108 +1,47 @@
 'use client';
 
-import { useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, CheckCircle2, Info, Mail } from 'lucide-react';
-import { demoRequestPasswordReset } from '@/lib/demoAuth';
+import { ArrowLeft, Info } from 'lucide-react';
 import { AuthLayout } from '@/components/auth/AuthLayout';
 
 export function ForgotPasswordPageClient() {
-  const [email, setEmail] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-  const [confirmationMessage, setConfirmationMessage] = useState<string | null>(null);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submitting) return;
-
-    if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      setError('Enter the email address associated with your account.');
-      return;
-    }
-
-    setSubmitting(true);
-    window.setTimeout(() => {
-      setSubmitting(false);
-      const result = demoRequestPasswordReset(email);
-      setConfirmationMessage(result.message);
-    }, 320);
-  };
-
   return (
     <AuthLayout
       kicker="Account Recovery"
-      title="Reset your password"
-      subtitle="Enter your email address to simulate receiving a password recovery link."
+      title="Password Reset"
+      subtitle="Email-based password recovery is not yet available."
     >
-      <div className="rounded-xl border border-sky-200 bg-sky-50/90 px-3.5 py-3 flex items-start gap-2.5 text-xs text-slate-800">
-        <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
-        <div>
-          <p className="font-bold text-slate-950">Frontend Demo Password Reset</p>
-          <p className="mt-0.5 text-slate-700 leading-relaxed">
-            No email is sent in this frontend demonstration. Backend email recovery will be connected later.
+      <div
+        role="status"
+        className="rounded-xl border border-amber-200 bg-amber-50/90 px-4 py-4 flex items-start gap-3 text-xs text-amber-950"
+      >
+        <Info className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+        <div className="space-y-1.5">
+          <p className="font-bold text-amber-950">
+            Email password reset is not yet available
+          </p>
+          <p className="text-amber-900 leading-relaxed">
+            Automated password recovery links are deferred until transactional email verification is configured. If you are already signed in, you can change your password anytime from Account Settings.
           </p>
         </div>
       </div>
 
-      {confirmationMessage ? (
-        <div className="rounded-xl border border-emerald-200 bg-[#EBF7F4] p-4 space-y-3 text-xs text-emerald-950">
-          <div className="flex items-start gap-2.5">
-            <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold">Reset Flow Simulated</p>
-              <p className="mt-1 leading-relaxed text-emerald-900">
-                {confirmationMessage}
-              </p>
-            </div>
-          </div>
-          <Link
-            href="/login"
-            className="block w-full text-center py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors"
-          >
-            Return to Sign In
-          </Link>
-        </div>
-      ) : (
-        <form onSubmit={handleSubmit} noValidate className="space-y-4">
-          <div>
-            <label
-              htmlFor="forgot-email"
-              className="block text-xs font-semibold text-gray-800 mb-1.5"
-            >
-              Email Address
-            </label>
-            <input
-              id="forgot-email"
-              type="email"
-              autoComplete="email"
-              value={email}
-              onChange={(e) => {
-                setEmail(e.target.value);
-                if (error) setError(null);
-              }}
-              placeholder="you@example.com"
-              className={`w-full h-11 px-3.5 rounded-lg border text-sm text-gray-900 placeholder:text-gray-400 focus:outline-none focus:ring-2 transition-colors ${
-                error
-                  ? 'border-rose-500 focus:border-rose-600 focus:ring-rose-500/15'
-                  : 'border-gray-300 focus:border-[#054A50] focus:ring-[#054A50]/15'
-              }`}
-            />
-            {error && <p className="text-xs text-rose-600 mt-1">{error}</p>}
-          </div>
+      <div className="space-y-2.5 pt-1">
+        <Link
+          href="/login"
+          className="block w-full text-center py-3 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] transition-colors"
+        >
+          Return to Sign In
+        </Link>
+        <Link
+          href="/register"
+          className="block w-full text-center py-2.5 rounded-full border border-gray-300 bg-white text-xs font-bold text-gray-800 hover:border-[#054A50] hover:text-[#054A50] transition-colors"
+        >
+          Create a New Account
+        </Link>
+      </div>
 
-          <button
-            type="submit"
-            disabled={submitting}
-            className="w-full py-3 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] disabled:opacity-60 transition-colors flex items-center justify-center gap-2 cursor-pointer"
-          >
-            <Mail className="w-4 h-4" />
-            <span>{submitting ? 'Preparing Link...' : 'Send Reset Link'}</span>
-          </button>
-        </form>
-      )}
-
-      <div className="pt-3 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2 text-xs text-gray-600">
+      <div className="pt-3 border-t border-gray-100 flex items-center justify-between text-xs text-gray-600">
         <Link
           href="/login"
           className="inline-flex items-center gap-1.5 font-bold text-[#054A50] hover:underline"
@@ -110,12 +49,11 @@ export function ForgotPasswordPageClient() {
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>Back to Sign In</span>
         </Link>
-
         <Link
-          href="/register"
+          href="/account/settings"
           className="font-semibold text-gray-700 hover:text-[#054A50] hover:underline"
         >
-          Create an Account
+          Account Settings
         </Link>
       </div>
     </AuthLayout>

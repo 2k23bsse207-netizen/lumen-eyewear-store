@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -15,26 +15,36 @@ import {
   Truck,
 } from 'lucide-react';
 import {
+  FREE_SHIPPING_THRESHOLD,
   calculateCheckoutTotals,
   DEFAULT_CHECKOUT_DRAFT,
   detectCardBrand,
   formatCardExpiry,
   formatCardNumber,
-  generateDemoOrderNumber,
   isValidExpiry,
   SHIPPING_COUNTRIES,
   SHIPPING_METHODS,
+  type ShippingMethodOption,
 } from '@/lib/checkout';
 import {
-  loadCheckoutDraftFromStorage,
-  saveCheckoutDraftToStorage,
-} from '@/lib/storage';
+  ApiClientError,
+  apiPreviewOrder,
+  fetchShippingMethods,
+} from '@/lib/api/client';
+import {
+  useCheckoutDraftQuery,
+  useSaveCheckoutDraftMutation,
+} from '@/hooks/useCart';
+import { createOrderIdempotencyKey, type PlaceOrderInput } from '@/lib/orderShared';
+import {
+  type OrderPreviewResult,
+  serializeCartItemsForPreview,
+} from '@/lib/promoShared';
 import { resolveCustomerScopeKey } from '@/lib/customerIsolation';
 import { useAuth } from '@/context/AuthContext';
 import { useStore } from '@/context/StoreContext';
 import {
   CheckoutDraft,
-  CompletedOrder,
   PaymentMethodType,
   ShippingMethodId,
 } from '@/types/eyewear';
@@ -57,9 +67,11 @@ export function CheckoutPageClient() {
     catalogProducts,
     cartItems,
     promoCode,
+    appliedPromo,
     setPromoCode,
     setIsCartOpen,
     placeOrder,
+    refreshCatalog,
     showToast,
   } = useStore();
   const {
@@ -68,11 +80,27 @@ export function CheckoutPageClient() {
     defaultAddress,
   } = useAuth();
 
-  const activeScopeKey = resolveCustomerScopeKey(currentUser?.id ?? null);
+  const activeUserId = currentUser?.id ?? null;
+  const activeScopeKey = resolveCustomerScopeKey(activeUserId);
   const [draft, setDraft] = useState<CheckoutDraft>(DEFAULT_CHECKOUT_DRAFT);
   const [loadedDraftScope, setLoadedDraftScope] = useState<string | null>(null);
+  const skipNextDraftSaveRef = useRef(true);
 
-  // Payment fields kept strictly in ephemeral component state (never persisted to localStorage)
+  const draftQuery = useCheckoutDraftQuery(activeUserId, authHydrated);
+  const { mutate: saveDraftMutate } = useSaveCheckoutDraftMutation(activeUserId);
+
+  const [shippingMethods, setShippingMethods] =
+    useState<ShippingMethodOption[]>(SHIPPING_METHODS);
+  const [freeShippingThreshold, setFreeShippingThreshold] = useState<number>(
+    FREE_SHIPPING_THRESHOLD
+  );
+  const [serverPreview, setServerPreview] = useState<OrderPreviewResult | null>(null);
+  const [externalPromoFeedback, setExternalPromoFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Payment fields kept strictly in ephemeral component state (never persisted)
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethodType>('card');
   const [cardholderName, setCardholderName] = useState('');
   const [cardNumber, setCardNumber] = useState('');
@@ -83,12 +111,20 @@ export function CheckoutPageClient() {
   const [errors, setErrors] = useState<FieldErrors>({});
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [orderCompleted, setOrderCompleted] = useState(false);
+  const idempotencyKeyRef = useRef<string>(createOrderIdempotencyKey());
 
-  // Hydrate checkout draft cleanly per customer scope so PII never leaks across sign-out or account switches
+  // Hydrate checkout draft cleanly from server per customer scope
   useEffect(() => {
-    if (!storeHydrated || !authHydrated || loadedDraftScope === activeScopeKey) return;
-    const saved =
-      loadCheckoutDraftFromStorage(activeScopeKey) || DEFAULT_CHECKOUT_DRAFT;
+    if (
+      !storeHydrated ||
+      !authHydrated ||
+      draftQuery.isPending ||
+      loadedDraftScope === activeScopeKey
+    ) {
+      return;
+    }
+    const saved = draftQuery.data?.draft || DEFAULT_CHECKOUT_DRAFT;
+    skipNextDraftSaveRef.current = true;
     setDraft({
       ...saved,
       contact: {
@@ -119,20 +155,138 @@ export function CheckoutPageClient() {
   }, [
     storeHydrated,
     authHydrated,
+    draftQuery.isPending,
+    draftQuery.data?.draft,
     loadedDraftScope,
     activeScopeKey,
     currentUser,
     defaultAddress,
   ]);
 
-  // Persist non-sensitive contact, address, and shipping selection strictly within active scope
+  // Persist non-sensitive contact, address, and shipping selection strictly on server
   useEffect(() => {
     if (!loadedDraftScope || loadedDraftScope !== activeScopeKey) return;
-    saveCheckoutDraftToStorage(draft, loadedDraftScope);
-  }, [draft, loadedDraftScope, activeScopeKey]);
+    if (skipNextDraftSaveRef.current) {
+      skipNextDraftSaveRef.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      saveDraftMutate(draft);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [draft, loadedDraftScope, activeScopeKey, saveDraftMutate]);
 
-  const totals = calculateCheckoutTotals(cartItems, promoCode, draft.shippingMethodId);
-  const stockValidation = validateOrderStock(cartItems, catalogProducts);
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetchShippingMethods();
+        if (cancelled) return;
+        if (Array.isArray(res.methods) && res.methods.length > 0) {
+          setShippingMethods(res.methods);
+        }
+        if (typeof res.freeShippingThreshold === 'number') {
+          setFreeShippingThreshold(res.freeShippingThreshold);
+        }
+      } catch {
+        // Keep static fallback shipping options
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const previewItems = useMemo(() => serializeCartItemsForPreview(cartItems), [cartItems]);
+  const previewRequestKey = useMemo(
+    () =>
+      JSON.stringify({
+        items: previewItems,
+        promoCode,
+        shippingMethodId: draft.shippingMethodId,
+        userId: currentUser?.id ?? null,
+      }),
+    [previewItems, promoCode, draft.shippingMethodId, currentUser?.id]
+  );
+
+  useEffect(() => {
+    idempotencyKeyRef.current = createOrderIdempotencyKey();
+  }, [previewRequestKey]);
+
+  useEffect(() => {
+    if (!storeHydrated || !authHydrated || previewItems.length === 0) {
+      setServerPreview(null);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const preview = await apiPreviewOrder({
+          items: previewItems,
+          promoCode,
+          shippingMethodId: draft.shippingMethodId,
+        });
+        if (cancelled) return;
+        setServerPreview(preview);
+
+        if (promoCode && preview.promoValid === false && preview.promoMessage) {
+          setPromoCode(null, null);
+          setExternalPromoFeedback({ type: 'error', text: preview.promoMessage });
+        } else if (
+          preview.appliedPromoCode &&
+          preview.discountType &&
+          preview.discountValue > 0 &&
+          (!appliedPromo || appliedPromo.code !== preview.appliedPromoCode)
+        ) {
+          setPromoCode(preview.appliedPromoCode, {
+            code: preview.appliedPromoCode,
+            discountType: preview.discountType,
+            discountValue: preview.discountValue,
+          });
+        }
+      } catch {
+        // Preserve fallback calculation on transient error
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    storeHydrated,
+    authHydrated,
+    previewRequestKey,
+    previewItems,
+    promoCode,
+    draft.shippingMethodId,
+    appliedPromo,
+    setPromoCode,
+  ]);
+
+  const fallbackTotals = calculateCheckoutTotals(
+    cartItems,
+    promoCode,
+    draft.shippingMethodId,
+    appliedPromo
+  );
+  const totals = serverPreview
+    ? {
+        subtotal: serverPreview.subtotal,
+        appliedPromoCode: serverPreview.appliedPromoCode,
+        discountType: serverPreview.discountType,
+        discountValue: serverPreview.discountValue,
+        discountRate: serverPreview.discountRate,
+        discountAmount: serverPreview.discountAmount,
+        shippingCost: serverPreview.shippingCost,
+        total: serverPreview.total,
+        remainingForFreeShipping: serverPreview.remainingForFreeShipping,
+      }
+    : fallbackTotals;
+  const fallbackStockValidation = validateOrderStock(cartItems, catalogProducts);
+  const stockValidation = serverPreview
+    ? serverPreview.stockValidation
+    : fallbackStockValidation;
 
   const handleBackToBag = () => {
     if (typeof window !== 'undefined' && window.history.length > 1) {
@@ -242,7 +396,7 @@ export function CheckoutPageClient() {
     return nextErrors;
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cartItems.length === 0 || isSubmitting) return;
 
@@ -267,84 +421,80 @@ export function CheckoutPageClient() {
     }
 
     setIsSubmitting(true);
+    setErrors((prev) => {
+      const next = { ...prev };
+      delete next['submit.server'];
+      delete next['stock.availability'];
+      return next;
+    });
 
-    const selectedShipping =
-      SHIPPING_METHODS.find((m) => m.id === draft.shippingMethodId) || SHIPPING_METHODS[0];
     const cardDigits = cardNumber.replace(/\D/g, '');
     const cardBrand = detectCardBrand(cardDigits);
 
-    const paymentSummary: CompletedOrder['paymentSummary'] =
+    const paymentPayload: PlaceOrderInput['payment'] =
       paymentMethod === 'card'
         ? {
             method: 'card',
-            label: `${cardBrand} ending in ${cardDigits.slice(-4)} (Demo)`,
             cardBrand,
             cardLast4: cardDigits.slice(-4),
           }
         : {
             method: paymentMethod,
-            label:
-              paymentMethod === 'paypal'
-                ? 'PayPal Express (Demo)'
-                : paymentMethod === 'afterpay'
-                ? 'Afterpay 4x Installments (Demo)'
-                : 'FSA / HSA Vision Benefit (Demo)',
           };
 
-    const order: CompletedOrder = {
-      orderNumber: generateDemoOrderNumber(),
-      userId: currentUser?.id ?? null,
-      placedAt: new Date().toLocaleString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-        hour: 'numeric',
-        minute: '2-digit',
-      }),
-      items: cartItems.map((item) => ({ ...item })),
-      contact: {
-        email: draft.contact.email.trim(),
-        firstName: draft.contact.firstName.trim(),
-        lastName: draft.contact.lastName.trim(),
-        phone: draft.contact.phone.trim(),
-      },
-      address: {
-        country: draft.address.country.trim(),
-        street: draft.address.street.trim(),
-        apartment: draft.address.apartment.trim(),
-        city: draft.address.city.trim(),
-        state: draft.address.state.trim(),
-        zipCode: draft.address.zipCode.trim(),
-      },
-      shippingMethod: {
-        id: selectedShipping.id,
-        label: selectedShipping.label,
-        eta: selectedShipping.eta,
-        price: totals.shippingCost,
-      },
-      paymentSummary,
-      pricing: {
-        subtotal: totals.subtotal,
-        promoCode: totals.appliedPromoCode,
-        discountAmount: totals.discountAmount,
-        shippingCost: totals.shippingCost,
-        total: totals.total,
-      },
-    };
+    try {
+      const result = await placeOrder({
+        contact: {
+          email: draft.contact.email.trim(),
+          firstName: draft.contact.firstName.trim(),
+          lastName: draft.contact.lastName.trim(),
+          phone: draft.contact.phone.trim(),
+        },
+        shippingAddress: {
+          country: draft.address.country.trim(),
+          street: draft.address.street.trim(),
+          apartment: draft.address.apartment.trim(),
+          city: draft.address.city.trim(),
+          state: draft.address.state.trim(),
+          zipCode: draft.address.zipCode.trim(),
+        },
+        shippingMethodId: draft.shippingMethodId,
+        payment: paymentPayload,
+        promoCode,
+        idempotencyKey: idempotencyKeyRef.current,
+      });
 
-    const placed = placeOrder(order);
-    if (!placed) {
+      idempotencyKeyRef.current = createOrderIdempotencyKey();
+      setOrderCompleted(true);
+      showToast(`Order #${result.order.orderNumber} created`);
+      router.push(
+        `/order-confirmation?orderNumber=${encodeURIComponent(result.order.orderNumber)}`
+      );
+    } catch (error) {
       setIsSubmitting(false);
-      setErrors((prev) => ({
-        ...prev,
-        'stock.availability':
-          'Some items in your bag are out of stock or exceed available inventory.',
-      }));
-      return;
+      const message =
+        error instanceof ApiClientError
+          ? error.message
+          : 'Unable to place your order right now. Your shopping bag is still saved.';
+
+      if (error instanceof ApiClientError && error.status === 409) {
+        if (message.toLowerCase().includes('idempotency')) {
+          idempotencyKeyRef.current = createOrderIdempotencyKey();
+        }
+        setErrors((prev) => ({
+          ...prev,
+          'stock.availability': message,
+        }));
+        void refreshCatalog();
+      } else {
+        setErrors((prev) => ({
+          ...prev,
+          'submit.server': message,
+        }));
+      }
+
+      showToast(message);
     }
-    setOrderCompleted(true);
-    showToast(`Order #${placed.orderNumber} confirmed!`);
-    router.push('/order-confirmation');
   };
 
   if (!storeHydrated) {
@@ -363,7 +513,7 @@ export function CheckoutPageClient() {
         <div className="rounded-2xl border border-emerald-200 bg-[#EBF7F4] p-8 sm:p-12 text-center space-y-3">
           <CheckCircle2 className="w-8 h-8 text-[#054A50] mx-auto" />
           <h1 className="font-display font-extrabold text-xl sm:text-2xl text-gray-950">
-            Order confirmed
+            Order created
           </h1>
           <p className="text-sm text-gray-600">Opening your order confirmation...</p>
         </div>
@@ -448,9 +598,14 @@ export function CheckoutPageClient() {
         <div className="lg:hidden mt-6">
           <CheckoutOrderSummary
             items={cartItems}
+            serverLineItems={serverPreview?.items}
             totals={totals}
             shippingMethodId={draft.shippingMethodId}
-            onApplyPromoCode={(nextCode) => setPromoCode(nextCode)}
+            externalPromoFeedback={externalPromoFeedback}
+            onApplyPromoCode={(nextCode, rule) => {
+              setExternalPromoFeedback(null);
+              setPromoCode(nextCode, rule);
+            }}
             variant="mobile"
           />
         </div>
@@ -464,7 +619,33 @@ export function CheckoutPageClient() {
             noValidate
             className="lg:col-span-7 space-y-6"
           >
-            {!stockValidation.valid && (
+            {errors['stock.availability'] && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 flex items-start gap-2.5 text-xs text-rose-900"
+              >
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Inventory availability updated</p>
+                  <p className="mt-0.5 text-rose-700">{errors['stock.availability']}</p>
+                </div>
+              </div>
+            )}
+
+            {errors['submit.server'] && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 flex items-start gap-2.5 text-xs text-rose-900"
+              >
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Unable to complete checkout</p>
+                  <p className="mt-0.5 text-rose-700">{errors['submit.server']}</p>
+                </div>
+              </div>
+            )}
+
+            {!stockValidation.valid && !errors['stock.availability'] && (
               <div
                 role="alert"
                 className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 flex items-start gap-2.5 text-xs text-rose-900"
@@ -479,7 +660,9 @@ export function CheckoutPageClient() {
               </div>
             )}
 
-            {Object.keys(errors).length > 0 && (
+            {Object.keys(errors).some(
+              (k) => k !== 'stock.availability' && k !== 'submit.server'
+            ) && (
               <div
                 role="alert"
                 className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 flex items-start gap-2.5 text-xs text-rose-900"
@@ -756,12 +939,12 @@ export function CheckoutPageClient() {
               </div>
 
               <div className="space-y-3" role="radiogroup" aria-label="Shipping method">
-                {SHIPPING_METHODS.map((option) => {
+                {shippingMethods.map((option) => {
                   const isSelected = draft.shippingMethodId === option.id;
                   const price =
                     option.id === 'express'
                       ? option.basePrice
-                      : totals.subtotal >= 65
+                      : totals.subtotal >= freeShippingThreshold
                       ? 0
                       : option.basePrice;
 
@@ -1064,9 +1247,14 @@ export function CheckoutPageClient() {
           <div className="hidden lg:block lg:col-span-5">
             <CheckoutOrderSummary
               items={cartItems}
+              serverLineItems={serverPreview?.items}
               totals={totals}
               shippingMethodId={draft.shippingMethodId}
-              onApplyPromoCode={(nextCode) => setPromoCode(nextCode)}
+              externalPromoFeedback={externalPromoFeedback}
+              onApplyPromoCode={(nextCode, rule) => {
+                setExternalPromoFeedback(null);
+                setPromoCode(nextCode, rule);
+              }}
               formId="lumen-checkout-form"
               isSubmitting={isSubmitting || !stockValidation.valid}
               variant="desktop"

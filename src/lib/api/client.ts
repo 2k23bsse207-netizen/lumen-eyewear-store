@@ -1,5 +1,40 @@
 import type { ApiEnvelope } from '@/lib/api/response';
-import type { DemoUser } from '@/types/eyewear';
+import type {
+  OrderPreviewRequestPayload,
+  OrderPreviewResult,
+  PreviewItemInput,
+  PromoValidationResult,
+  ShippingMethodsPayload,
+} from '@/lib/promoShared';
+import type {
+  CreateReviewInput,
+  CreateReviewResult,
+  HelpfulVoteResult,
+  ProductReviewsPayload,
+  ReviewSortOption,
+} from '@/lib/reviewsShared';
+import type {
+  AddCartItemInput,
+  CartPayload,
+  CheckoutDraftPayload,
+  FavoritesPayload,
+  MergeCartInput,
+  ToggleFavoriteResult,
+  UpdateCartItemQtyInput,
+} from '@/lib/cartShared';
+import type {
+  LastOrderPayload,
+  OrderDetailPayload,
+  OrdersListPayload,
+  PlaceOrderInput,
+  PlaceOrderResult,
+} from '@/lib/orderShared';
+import type {
+  CheckoutDraft,
+  CustomerAccountSettings,
+  DemoUser,
+  SavedAddress,
+} from '@/types/eyewear';
 
 /**
  * Typed frontend API client: unwraps the shared `{ ok, status, message, data }`
@@ -64,11 +99,254 @@ export function apiPost<T>(path: string, body?: unknown): Promise<T> {
   return apiFetch<T>(path, { method: 'POST', body });
 }
 
+export function apiPut<T>(path: string, body?: unknown): Promise<T> {
+  return apiFetch<T>(path, { method: 'PUT', body });
+}
+
+export function apiPatch<T>(path: string, body?: unknown): Promise<T> {
+  return apiFetch<T>(path, { method: 'PATCH', body });
+}
+
+export function apiDelete<T>(path: string): Promise<T> {
+  return apiFetch<T>(path, { method: 'DELETE' });
+}
+
 /** Session hydration payload of `GET /api/auth/session` (D3). */
 export interface AuthSessionPayload {
   user: DemoUser | null;
 }
 
+export interface AccountSummaryPayload {
+  user: DemoUser;
+  addresses: SavedAddress[];
+  settings: CustomerAccountSettings;
+  passwordUpdatedAt?: string;
+}
+
 export function fetchSession(): Promise<AuthSessionPayload> {
   return apiGet<AuthSessionPayload>('/api/auth/session');
+}
+
+export function fetchAccountSummary(): Promise<AccountSummaryPayload> {
+  return apiGet<AccountSummaryPayload>('/api/account/summary');
+}
+
+export function apiRegister(input: {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone?: string;
+  password: string;
+  guestFavoriteIds?: string[];
+}): Promise<AccountSummaryPayload> {
+  return apiPost<AccountSummaryPayload>('/api/auth/register', input);
+}
+
+export function apiLogin(input: {
+  email: string;
+  password: string;
+  guestFavoriteIds?: string[];
+}): Promise<AccountSummaryPayload> {
+  return apiPost<AccountSummaryPayload>('/api/auth/login', input);
+}
+
+export function apiLogout(): Promise<{ loggedOut: boolean; user: null }> {
+  return apiPost<{ loggedOut: boolean; user: null }>('/api/auth/logout');
+}
+
+export function apiUpdateProfile(input: {
+  firstName: string;
+  lastName: string;
+  email: string;
+  phone?: string;
+  preferredPd?: string;
+}): Promise<{ user: DemoUser }> {
+  return apiPatch<{ user: DemoUser }>('/api/account/profile', input);
+}
+
+export function apiAddAddress(
+  input: Omit<SavedAddress, 'id'>
+): Promise<{ addresses: SavedAddress[] }> {
+  return apiPost<{ addresses: SavedAddress[] }>('/api/addresses', input);
+}
+
+export function apiUpdateAddress(
+  address: SavedAddress
+): Promise<{ addresses: SavedAddress[] }> {
+  const { id, ...body } = address;
+  return apiPut<{ addresses: SavedAddress[] }>(
+    `/api/addresses/${encodeURIComponent(id)}`,
+    body
+  );
+}
+
+export function apiDeleteAddress(
+  addressId: string
+): Promise<{ addresses: SavedAddress[] }> {
+  return apiDelete<{ addresses: SavedAddress[] }>(
+    `/api/addresses/${encodeURIComponent(addressId)}`
+  );
+}
+
+export function apiSelectDefaultAddress(
+  addressId: string
+): Promise<{ addresses: SavedAddress[] }> {
+  return apiPost<{ addresses: SavedAddress[] }>(
+    `/api/addresses/${encodeURIComponent(addressId)}/default`
+  );
+}
+
+export function apiUpdateSettings(
+  input: CustomerAccountSettings
+): Promise<{ settings: CustomerAccountSettings; passwordUpdatedAt?: string }> {
+  return apiPatch<{ settings: CustomerAccountSettings; passwordUpdatedAt?: string }>(
+    '/api/account/settings',
+    input
+  );
+}
+
+export function apiChangePassword(input: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<{ updated: boolean; passwordUpdatedAt: string }> {
+  return apiPost<{ updated: boolean; passwordUpdatedAt: string }>(
+    '/api/account/password',
+    input
+  );
+}
+
+export function apiValidatePromo(input: {
+  code: string;
+  subtotal?: number;
+  items?: PreviewItemInput[];
+}): Promise<PromoValidationResult> {
+  return apiPost<PromoValidationResult>('/api/promo/validate', input);
+}
+
+export function apiPreviewOrder(
+  input: OrderPreviewRequestPayload
+): Promise<OrderPreviewResult> {
+  return apiPost<OrderPreviewResult>('/api/orders/preview', input);
+}
+
+export function fetchShippingMethods(): Promise<ShippingMethodsPayload> {
+  return apiGet<ShippingMethodsPayload>('/api/shipping-methods');
+}
+
+export interface ProductReviewQueryParams {
+  sort?: ReviewSortOption;
+  stars?: number | null;
+  verifiedOnly?: boolean;
+}
+
+export function apiGetProductReviews(
+  slug: string,
+  params: ProductReviewQueryParams = {}
+): Promise<ProductReviewsPayload> {
+  const search = new URLSearchParams();
+  if (params.sort) search.set('sort', params.sort);
+  if (typeof params.stars === 'number') search.set('stars', String(params.stars));
+  if (params.verifiedOnly) search.set('verifiedOnly', 'true');
+  const qs = search.toString();
+  return apiGet<ProductReviewsPayload>(
+    `/api/products/${encodeURIComponent(slug)}/reviews${qs ? `?${qs}` : ''}`
+  );
+}
+
+export function apiCreateProductReview(
+  slug: string,
+  input: CreateReviewInput
+): Promise<CreateReviewResult> {
+  return apiPost<CreateReviewResult>(
+    `/api/products/${encodeURIComponent(slug)}/reviews`,
+    input
+  );
+}
+
+export function apiToggleReviewHelpful(reviewId: string): Promise<HelpfulVoteResult> {
+  return apiPost<HelpfulVoteResult>(
+    `/api/reviews/${encodeURIComponent(reviewId)}/helpful`
+  );
+}
+
+export function apiGetCart(): Promise<CartPayload> {
+  return apiGet<CartPayload>('/api/cart');
+}
+
+export function apiAddCartItem(input: AddCartItemInput): Promise<CartPayload> {
+  return apiPost<CartPayload>('/api/cart/items', input);
+}
+
+export function apiUpdateCartItem(
+  lineId: string,
+  input: UpdateCartItemQtyInput
+): Promise<CartPayload> {
+  return apiPatch<CartPayload>(
+    `/api/cart/items/${encodeURIComponent(lineId)}`,
+    input
+  );
+}
+
+export function apiRemoveCartItem(lineId: string): Promise<CartPayload> {
+  return apiDelete<CartPayload>(`/api/cart/items/${encodeURIComponent(lineId)}`);
+}
+
+export function apiClearCart(): Promise<CartPayload> {
+  return apiDelete<CartPayload>('/api/cart');
+}
+
+export function apiSetCartPromo(promoCode: string | null): Promise<CartPayload> {
+  return apiPut<CartPayload>('/api/cart/promo', { promoCode });
+}
+
+export function apiMergeGuestCart(input: MergeCartInput): Promise<CartPayload> {
+  return apiPost<CartPayload>('/api/cart/merge', input);
+}
+
+export function apiGetCheckoutDraft(): Promise<CheckoutDraftPayload> {
+  return apiGet<CheckoutDraftPayload>('/api/checkout/draft');
+}
+
+export function apiSaveCheckoutDraft(
+  draft: CheckoutDraft
+): Promise<CheckoutDraftPayload> {
+  return apiPut<CheckoutDraftPayload>('/api/checkout/draft', draft);
+}
+
+export function apiGetFavorites(): Promise<FavoritesPayload> {
+  return apiGet<FavoritesPayload>('/api/favorites');
+}
+
+export function apiToggleFavorite(productId: string): Promise<ToggleFavoriteResult> {
+  return apiPost<ToggleFavoriteResult>(
+    `/api/favorites/${encodeURIComponent(productId)}`
+  );
+}
+
+export function apiMergeFavorites(productIds: string[]): Promise<FavoritesPayload> {
+  return apiPost<FavoritesPayload>('/api/favorites/merge', { productIds });
+}
+
+export function apiPlaceOrder(input: PlaceOrderInput): Promise<PlaceOrderResult> {
+  return apiFetch<PlaceOrderResult>('/api/orders', {
+    method: 'POST',
+    body: input,
+    headers: input.idempotencyKey
+      ? { 'Idempotency-Key': input.idempotencyKey }
+      : undefined,
+  });
+}
+
+export function apiListOrders(): Promise<OrdersListPayload> {
+  return apiGet<OrdersListPayload>('/api/orders');
+}
+
+export function apiGetOrder(orderNumber: string): Promise<OrderDetailPayload> {
+  return apiGet<OrderDetailPayload>(
+    `/api/orders/${encodeURIComponent(orderNumber)}`
+  );
+}
+
+export function apiGetLastOrder(): Promise<LastOrderPayload> {
+  return apiGet<LastOrderPayload>('/api/orders/last');
 }

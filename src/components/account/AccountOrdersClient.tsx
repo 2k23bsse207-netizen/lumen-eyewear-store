@@ -3,11 +3,15 @@
 import Link from 'next/link';
 import { ArrowRight, Package, ShoppingBag } from 'lucide-react';
 import { getItemPreviewTint } from '@/lib/checkout';
-import { useStore } from '@/context/StoreContext';
+import { isOrderPaymentPending } from '@/lib/orderShared';
+import { useOrdersQuery } from '@/hooks/useOrders';
+import { useAuth } from '@/context/AuthContext';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 export function AccountOrdersClient() {
-  const { orderHistory } = useStore();
+  const { hasHydrated, currentUser } = useAuth();
+  const ordersQuery = useOrdersQuery(currentUser?.id ?? null, hasHydrated);
+  const orderHistory = ordersQuery.data?.orders ?? [];
 
   return (
     <div className="space-y-5">
@@ -16,11 +20,31 @@ export function AccountOrdersClient() {
           Order History
         </h2>
         <p className="text-xs sm:text-sm text-gray-600 mt-1">
-          Orders placed through checkout are saved here automatically with full frame and lens specifications.
+          Orders placed through checkout are saved to your account automatically with full frame and lens specifications.
         </p>
       </div>
 
-      {orderHistory.length === 0 ? (
+      {!hasHydrated || ordersQuery.isPending ? (
+        <div className="rounded-2xl border border-gray-200 bg-white p-10 text-center text-sm text-gray-500">
+          Loading your order history...
+        </div>
+      ) : ordersQuery.isError ? (
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-200 bg-rose-50 p-8 text-center space-y-3"
+        >
+          <p className="text-sm font-bold text-rose-950">
+            Unable to load your order history right now
+          </p>
+          <button
+            type="button"
+            onClick={() => void ordersQuery.refetch()}
+            className="px-5 py-2 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors cursor-pointer"
+          >
+            Try Again
+          </button>
+        </div>
+      ) : orderHistory.length === 0 ? (
         <div className="rounded-2xl border border-gray-200 bg-white p-10 text-center space-y-4">
           <div className="w-14 h-14 rounded-full bg-[#E3F2F6] text-[#054A50] flex items-center justify-center mx-auto">
             <ShoppingBag className="w-6 h-6" />
@@ -47,6 +71,7 @@ export function AccountOrdersClient() {
             const productNames = order.items
               .map((i) => `${i.product.name}${i.quantity > 1 ? ` (×${i.quantity})` : ''}`)
               .join(', ');
+            const isPaymentPending = isOrderPaymentPending(order.paymentStatus);
 
             return (
               <article
@@ -63,6 +88,14 @@ export function AccountOrdersClient() {
                       <span className="font-semibold text-[#054A50]">
                         {order.status || 'Confirmed (Demo)'}
                       </span>
+                      {isPaymentPending && (
+                        <>
+                          <span aria-hidden="true" className="text-gray-300">·</span>
+                          <span className="font-semibold text-sky-800">
+                            Payment Pending (Demo)
+                          </span>
+                        </>
+                      )}
                     </div>
                     <p className="text-xs text-gray-500">
                       Placed {order.placedAt} · {totalItems} {totalItems === 1 ? 'item' : 'items'}
@@ -71,7 +104,9 @@ export function AccountOrdersClient() {
 
                   <div className="flex items-center justify-between sm:justify-end gap-4">
                     <div className="sm:text-right">
-                      <span className="block text-[11px] text-gray-500">Total Paid</span>
+                      <span className="block text-[11px] text-gray-500">
+                        {isPaymentPending ? 'Order Total' : 'Total Paid'}
+                      </span>
                       <span className="font-display font-extrabold text-lg text-gray-950 tabular-nums">
                         ${order.pricing.total.toFixed(2)}
                       </span>

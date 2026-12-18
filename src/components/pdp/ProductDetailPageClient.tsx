@@ -1,16 +1,25 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, ChevronRight, Home, SlidersHorizontal } from 'lucide-react';
+import { getPrimaryCategoryForProduct } from '@/lib/data';
 import {
-  getPrimaryCategoryForProduct,
-  getReviewsForProduct,
-} from '@/lib/data';
+  computeReviewStats,
+  type CreateReviewInput,
+  type ProductReviewsPayload,
+  type ReviewSortOption,
+} from '@/lib/reviewsShared';
+import { ApiClientError } from '@/lib/api/client';
+import {
+  useCreateProductReviewMutation,
+  useProductReviewsQuery,
+  useToggleHelpfulVoteMutation,
+} from '@/hooks/useProductReviews';
+import { useAuth } from '@/context/AuthContext';
 import {
   useStoreActions,
   useStoreCart,
-  useStoreCatalog,
   useStoreFavorites,
 } from '@/context/StoreContext';
 import {
@@ -37,6 +46,9 @@ interface ProductDetailPageClientProps {
   /** Server-fetched related products (empty when `product` is null). */
   related: EyewearProduct[];
   initialSwatchId?: string | null;
+  /** Server-fetched initial reviews payload per D11. */
+  initialReviews?: ProductReviewsPayload | null;
+  initialViewerId?: string | null;
 }
 
 export function ProductDetailPageClient({
@@ -44,19 +56,22 @@ export function ProductDetailPageClient({
   product,
   related,
   initialSwatchId,
+  initialReviews = null,
+  initialViewerId = null,
 }: ProductDetailPageClientProps) {
-  const { customReviews, helpfulReviewIds } = useStoreCatalog();
+  const { currentUser, hasHydrated: authHydrated, setAuthRedirectPath } = useAuth();
   const { cartItems } = useStoreCart();
   const { favorites } = useStoreFavorites();
   const {
-    toggleHelpfulReview,
-    submitReview,
+    syncProductRating,
     toggleFavorite,
     addToCart,
     setQuickViewState,
+    showToast,
   } = useStoreActions();
 
   const productId = product?.id;
+  const productSlug = product?.slug ?? slug;
 
   const [selectedSwatch, setSelectedSwatch] = useState<FrameSwatch | null>(() => {
     if (!product) return null;
@@ -68,6 +83,13 @@ export function ProductDetailPageClient({
   const [selectedLens, setSelectedLens] = useState(PDP_LENS_OPTIONS[0]);
   const [customizerActive, setCustomizerActive] = useState(false);
   const [customizerQuantity, setCustomizerQuantity] = useState(1);
+
+  const [sortBy, setSortBy] = useState<ReviewSortOption>('newest');
+  const [starFilter, setStarFilter] = useState<number | null>(null);
+  const [verifiedOnly, setVerifiedOnly] = useState(false);
+  const [pendingHelpfulReviewId, setPendingHelpfulReviewId] = useState<string | null>(
+    null
+  );
 
   useEffect(() => {
     if (!product) {
@@ -81,29 +103,63 @@ export function ProductDetailPageClient({
     setSelectedLens(PDP_LENS_OPTIONS[0]);
     setCustomizerActive(false);
     setCustomizerQuantity(1);
+    setSortBy('newest');
+    setStarFilter(null);
+    setVerifiedOnly(false);
     // Reset local PDP controls only when navigating to a different product ID or initial swatch
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [productId, initialSwatchId]);
 
-  if (!product) {
+  const effectiveViewerId = authHydrated
+    ? (currentUser?.id ?? null)
+    : initialViewerId;
+
+  const reviewsQuery = useProductReviewsQuery({
+    slug: productSlug,
+    filters: { sort: sortBy, stars: starFilter, verifiedOnly },
+    viewerId: effectiveViewerId,
+    initialData: initialReviews,
+    initialViewerId,
+    enabled: Boolean(product),
+  });
+
+  const createReviewMutation = useCreateProductReviewMutation(productSlug);
+  const toggleHelpfulMutation = useToggleHelpfulVoteMutation(productSlug);
+
+  const reviewsPayload = reviewsQuery.data ?? initialReviews;
+
+  const displayProduct = useMemo(() => {
+    if (!product) return null;
+    if (!reviewsPayload) return product;
+    return {
+      ...product,
+      rating: reviewsPayload.productRating,
+      reviewCount: reviewsPayload.productReviewCount,
+    };
+  }, [product, reviewsPayload]);
+
+  if (!displayProduct) {
     return <ProductNotFound slug={slug} />;
   }
 
-  const activeSwatch = selectedSwatch || product.swatches[0];
-  const isFavorite = favorites.includes(product.id);
-  const category = getPrimaryCategoryForProduct(product);
-  const reviews = getReviewsForProduct(product.id, customReviews);
-  const hasCustomReviewsForProduct = customReviews.some(
-    (r) => r.productId === product.id
-  );
-  const unitPrice = roundCurrency(product.price + selectedLens.priceAdd);
-  const availableStock = resolveProductStock(product);
-  const remainingStock = getRemainingStockForProduct(cartItems, product);
+  const activeSwatch = selectedSwatch || displayProduct.swatches[0];
+  const isFavorite = favorites.includes(displayProduct.id);
+  const category = getPrimaryCategoryForProduct(displayProduct);
+
+  const reviews = reviewsPayload?.reviews ?? [];
+  const stats =
+    reviewsPayload?.stats ?? computeReviewStats(displayProduct.rating, []);
+  const helpfulIds = reviewsPayload?.viewerHelpfulReviewIds ?? [];
+  const hasViewerReviewed = reviewsPayload?.hasViewerReviewed ?? false;
+
+  const unitPrice = roundCurrency(displayProduct.price + selectedLens.priceAdd);
+  const availableStock = resolveProductStock(displayProduct);
+  const remainingStock = getRemainingStockForProduct(cartItems, displayProduct);
   const isOutOfStock = availableStock <= 0;
   const canStartPurchase = !isOutOfStock && remainingStock > 0;
 
   const handleQuickAdd = (qty = 1) => {
-    return addToCart(product, activeSwatch, selectedLens.label, qty, unitPrice);
+    return addToCart(displayProduct, activeSwatch, selectedLens.label, qty, unitPrice);
   };
 
   const handleStartCustomizer = (qty: number) => {
@@ -121,7 +177,7 @@ export function ProductDetailPageClient({
     qty: number
   ) => {
     addToCart(
-      product,
+      displayProduct,
       activeSwatch,
       `${customization.usageLabel} · ${customization.lensTypeLabel}`,
       qty,
@@ -129,6 +185,40 @@ export function ProductDetailPageClient({
       customization
     );
   };
+
+  const handleSubmitReview = async (input: CreateReviewInput) => {
+    const result = await createReviewMutation.mutateAsync(input);
+    syncProductRating(
+      displayProduct.id,
+      result.productRating,
+      result.productReviewCount
+    );
+    showToast('Review published! Thank you for sharing.');
+  };
+
+  const handleToggleHelpful = async (reviewId: string) => {
+    if (!currentUser) {
+      setAuthRedirectPath(`/products/${displayProduct.slug}`);
+      showToast('Please sign in to vote on reviews.');
+      return;
+    }
+    setPendingHelpfulReviewId(reviewId);
+    try {
+      await toggleHelpfulMutation.mutateAsync(reviewId);
+    } catch (error) {
+      const msg =
+        error instanceof ApiClientError
+          ? error.message
+          : 'Unable to update helpful vote right now.';
+      showToast(msg);
+    } finally {
+      setPendingHelpfulReviewId(null);
+    }
+  };
+
+  const defaultAuthorName = currentUser
+    ? `${currentUser.firstName} ${currentUser.lastName.charAt(0).toUpperCase()}.`.trim()
+    : '';
 
   return (
     <div className="bg-white pb-16 lg:pb-0">
@@ -162,7 +252,7 @@ export function ProductDetailPageClient({
                   : 'text-gray-950 font-semibold'
               }`}
             >
-              {product.name}
+              {displayProduct.name}
             </button>
             {customizerActive && (
               <>
@@ -197,7 +287,7 @@ export function ProductDetailPageClient({
 
       {customizerActive ? (
         <LensCustomizerFlow
-          product={product}
+          product={displayProduct}
           selectedSwatch={activeSwatch}
           onSelectSwatch={setSelectedSwatch}
           initialQuantity={customizerQuantity}
@@ -216,41 +306,65 @@ export function ProductDetailPageClient({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 xl:gap-12 items-start">
               <div className="lg:col-span-7">
                 <ProductGallery
-                  product={product}
+                  product={displayProduct}
                   selectedSwatch={activeSwatch}
                   selectedLensTint={selectedLens.tint}
                   isFavorite={isFavorite}
-                  onToggleFavorite={() => toggleFavorite(product.id)}
+                  onToggleFavorite={() => toggleFavorite(displayProduct.id)}
                 />
               </div>
 
               <div className="lg:col-span-5">
                 <ProductPurchasePanel
-                  product={product}
+                  product={displayProduct}
                   selectedSwatch={activeSwatch}
                   onSelectSwatch={setSelectedSwatch}
                   selectedLens={selectedLens}
                   onSelectLens={setSelectedLens}
                   isFavorite={isFavorite}
-                  onToggleFavorite={() => toggleFavorite(product.id)}
+                  onToggleFavorite={() => toggleFavorite(displayProduct.id)}
                   onAddToBag={(qty) => handleQuickAdd(qty)}
                   onStartCustomizer={handleStartCustomizer}
-                  totalReviewsCount={reviews.length}
+                  totalReviewsCount={stats.totalCount}
                   remainingStock={remainingStock}
                 />
               </div>
             </div>
           </section>
 
-          <ProductSpecsSection product={product} />
+          <ProductSpecsSection product={displayProduct} />
 
           <ProductReviewsSection
-            product={product}
+            product={displayProduct}
             reviews={reviews}
-            hasCustomReviews={hasCustomReviewsForProduct}
-            helpfulIds={helpfulReviewIds}
-            onToggleHelpful={toggleHelpfulReview}
-            onSubmitReview={submitReview}
+            stats={stats}
+            helpfulIds={helpfulIds}
+            sortBy={sortBy}
+            starFilter={starFilter}
+            verifiedOnly={verifiedOnly}
+            onSortChange={setSortBy}
+            onStarFilterChange={setStarFilter}
+            onVerifiedOnlyChange={setVerifiedOnly}
+            isLoading={reviewsQuery.isLoading && !reviewsPayload}
+            isFetching={reviewsQuery.isFetching}
+            errorMessage={
+              reviewsQuery.isError
+                ? reviewsQuery.error instanceof Error
+                  ? reviewsQuery.error.message
+                  : 'Unable to load customer reviews.'
+                : null
+            }
+            onRetry={() => void reviewsQuery.refetch()}
+            isAuthenticated={Boolean(currentUser)}
+            defaultAuthorName={defaultAuthorName}
+            hasViewerReviewed={hasViewerReviewed}
+            isSubmitting={createReviewMutation.isPending}
+            pendingHelpfulReviewId={pendingHelpfulReviewId}
+            onToggleHelpful={handleToggleHelpful}
+            onSubmitReview={handleSubmitReview}
+            onPrepareAuthRedirect={() =>
+              setAuthRedirectPath(`/products/${displayProduct.slug}`)
+            }
           />
 
           <RelatedProductsSection
@@ -268,7 +382,9 @@ export function ProductDetailPageClient({
 
           <div className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-gray-200 px-4 py-2.5 flex items-center justify-between gap-3 shadow-lg">
             <div className="min-w-0">
-              <p className="font-bold text-xs text-gray-950 truncate">{product.name}</p>
+              <p className="font-bold text-xs text-gray-950 truncate">
+                {displayProduct.name}
+              </p>
               <p className="text-xs font-bold text-[#054A50] tabular-nums">
                 From ${unitPrice.toFixed(2)} · {activeSwatch.name}
               </p>

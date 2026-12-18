@@ -68,7 +68,7 @@ export function AccountLayout({
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-5 border-b border-gray-200">
           <div>
             <p className="text-xs font-bold uppercase tracking-wider text-[#054A50]">
-              Customer Account · Frontend Demo
+              Customer Account
             </p>
             <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-gray-950 mt-0.5">
               {user.firstName} {user.lastName}

@@ -129,6 +129,7 @@ export function mapReviewToSeedPayload(
   const parsedDate = parseReviewDate(review.date);
 
   return {
+    seedKey: review.id.trim(),
     author: review.author.trim(),
     rating: review.rating,
     title: review.title.trim(),
@@ -274,16 +275,35 @@ export async function seedDatabase(): Promise<SeedDatabaseResult> {
       );
     }
 
-    const existing = await ReviewModel.findOne({
+    const existingBySeedKey = entry.payload.seedKey
+      ? await ReviewModel.findOne({ seedKey: entry.payload.seedKey })
+          .select('_id')
+          .lean()
+      : null;
+
+    if (existingBySeedKey?._id) {
+      reviewsUnchanged += 1;
+      continue;
+    }
+
+    const legacyExisting = await ReviewModel.findOne({
       productId: productObjectId,
       author: entry.payload.author,
       title: entry.payload.title,
+      userId: { $exists: false },
+      verifiedOrderId: { $exists: false },
+      seedKey: { $exists: false },
     })
       .select('_id')
       .lean();
 
-    if (existing?._id) {
-      reviewsUnchanged += 1;
+    if (legacyExisting?._id) {
+      // Backfill only seedKey on legacy seeded reviews; preserve admin edits and customer reviews.
+      await ReviewModel.updateOne(
+        { _id: legacyExisting._id, seedKey: { $exists: false } },
+        { $set: { seedKey: entry.payload.seedKey } }
+      );
+      reviewsUpdated += 1;
       continue;
     }
 

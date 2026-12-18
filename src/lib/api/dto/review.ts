@@ -3,9 +3,10 @@ import type { IReview } from '@/models/Review';
 import type { ProductReview } from '@/types/eyewear';
 import { formatReviewDate } from '@/lib/api/dto/format';
 
-export type ReviewRecord = IReview & {
+export type ReviewRecord = Omit<IReview, 'helpfulVoterIds'> & {
   _id: Types.ObjectId | string;
   productId: Types.ObjectId | string;
+  helpfulVoterIds: Array<Types.ObjectId | string>;
   createdAt: Date;
 };
 

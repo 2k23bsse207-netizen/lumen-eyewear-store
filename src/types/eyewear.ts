@@ -16,12 +16,33 @@ export type LensTintType =
   | 'transition-amber'
   | 'rose-tint';
 
+export type EyewearImageAngle =
+  | 'front'
+  | 'angled'
+  | 'side'
+  | 'model'
+  | 'case'
+  | 'detail';
+
+export interface ProductImageAsset {
+  id: string;
+  url: string;
+  alt?: string;
+  angle?: EyewearImageAngle;
+  sortOrder: number;
+  width?: number;
+  height?: number;
+}
+
 export interface FrameSwatch {
   id: string;
   name: string;
   hex: string;
   secondaryHex?: string;
   pattern?: 'solid' | 'tortoise' | 'crystal' | 'two-tone';
+  images?: ProductImageAsset[];
+  coverImageId?: string;
+  coverImageUrl?: string;
 }
 
 export interface FrameSpecifications {
@@ -61,6 +82,8 @@ export interface EyewearProduct {
   stock?: number;
   status?: 'active' | 'inactive';
   imageUrl?: string;
+  coverImageId?: string;
+  galleryImages?: ProductImageAsset[];
 }
 
 export interface EyeRxValues {
@@ -134,14 +157,22 @@ export interface LensCustomizationSummary {
   usageLabel: string;
   prescriptionSummary: string;
   prescriptionData?: PrescriptionData;
+  lensTypeId?: LensTypeId;
   lensTypeLabel: string;
+  lensIndexId?: LensIndexId;
   lensIndexLabel: string;
+  coatingId?: CoatingId;
   coatingLabel: string;
+  isPolarized?: boolean;
+  insideEngraving?: boolean;
+  outsideEngraving?: boolean;
+  extraAddOnIds?: string[];
   enhancementsSummary: string[];
   breakdown: { label: string; price: number }[];
 }
 
 export interface CartItem {
+  lineId?: string;
   product: EyewearProduct;
   swatch: FrameSwatch;
   quantity: number;
@@ -286,11 +317,21 @@ export type OrderStatusLabel =
   | 'Delivered (Demo)'
   | 'Cancelled (Demo)';
 
+export type OrderPaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded';
+
+export interface OrderStatusHistoryEntry {
+  status: OrderStatusLabel;
+  timestamp: string;
+  note?: string;
+}
+
 export interface CompletedOrder {
   orderNumber: string;
   userId?: string | null;
   placedAt: string;
   status?: OrderStatusLabel;
+  paymentStatus?: OrderPaymentStatus;
+  statusHistory?: OrderStatusHistoryEntry[];
   items: CartItem[];
   contact: CheckoutContactInfo;
   address: CheckoutShippingAddress;
@@ -349,7 +390,6 @@ export interface CustomerAccountSettings {
     currency: 'USD' | 'CAD' | 'EUR' | 'GBP';
     language: 'English (US)' | 'English (UK)' | 'French' | 'Spanish';
   };
-  demoPasswordUpdatedAt?: string;
 }
 
 export interface DemoAccountSession {

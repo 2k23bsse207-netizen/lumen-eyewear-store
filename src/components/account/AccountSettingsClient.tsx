@@ -3,22 +3,22 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
-  AlertTriangle,
   Bell,
   CheckCircle2,
   Eye,
   EyeOff,
   Globe,
-  Info,
   Lock,
   LogOut,
-  RotateCcw,
   Save,
   User as UserIcon,
 } from 'lucide-react';
+import { ApiClientError } from '@/lib/api/client';
 import { useAuth } from '@/context/AuthContext';
 import { useStore } from '@/context/StoreContext';
 import type { CustomerAccountSettings } from '@/types/eyewear';
+
+const MIN_PASSWORD_LENGTH = 10;
 
 const CURRENCIES: CustomerAccountSettings['preferences']['currency'][] = [
   'USD',
@@ -39,10 +39,11 @@ export function AccountSettingsClient() {
   const {
     currentUser,
     activeUserSettings: settings,
+    passwordUpdatedAt,
     updateProfile,
     updateSettings,
+    changePassword,
     signOutCustomer,
-    resetDemoAccount,
   } = useAuth();
   const { showToast } = useStore();
 
@@ -52,6 +53,7 @@ export function AccountSettingsClient() {
   const [phone, setPhone] = useState(currentUser?.phone || '');
   const [profileErrors, setProfileErrors] = useState<Record<string, string>>({});
   const [profileSaved, setProfileSaved] = useState(false);
+  const [savingProfile, setSavingProfile] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -59,12 +61,13 @@ export function AccountSettingsClient() {
   const [showPasswords, setShowPasswords] = useState(false);
   const [passwordErrors, setPasswordErrors] = useState<Record<string, string>>({});
   const [passwordSaved, setPasswordSaved] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
 
   const [communication, setCommunication] = useState(settings.communication);
   const [preferences, setPreferences] = useState(settings.preferences);
   const [prefsSaved, setPrefsSaved] = useState(false);
-
-  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [prefsError, setPrefsError] = useState<string | null>(null);
+  const [savingPrefs, setSavingPrefs] = useState(false);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -81,8 +84,10 @@ export function AccountSettingsClient() {
 
   if (!currentUser) return null;
 
-  const handleSavePersonalInfo = (e: React.FormEvent) => {
+  const handleSavePersonalInfo = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingProfile) return;
+
     const errs: Record<string, string> = {};
     if (!firstName.trim()) errs.firstName = 'First name is required.';
     if (!lastName.trim()) errs.lastName = 'Last name is required.';
@@ -96,24 +101,44 @@ export function AccountSettingsClient() {
       return;
     }
 
-    updateProfile({
-      ...currentUser,
-      firstName: firstName.trim(),
-      lastName: lastName.trim(),
-      email: email.trim(),
-      phone: phone.trim(),
-    });
-    setProfileSaved(true);
+    setSavingProfile(true);
+    setProfileErrors({});
+    setProfileSaved(false);
+    try {
+      await updateProfile({
+        ...currentUser,
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        email: email.trim(),
+        phone: phone.trim(),
+      });
+      setProfileSaved(true);
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 409) {
+        setProfileErrors({ email: err.message });
+      } else {
+        setProfileErrors({
+          form:
+            err instanceof ApiClientError
+              ? err.message
+              : 'Unable to update personal information right now.',
+        });
+      }
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
-  const handleDemoPasswordSubmit = (e: React.FormEvent) => {
+  const handlePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingPassword) return;
+
     const errs: Record<string, string> = {};
-    if (currentPassword.trim().length < 6) {
-      errs.currentPassword = 'Enter your current demo password (6+ characters).';
+    if (!currentPassword) {
+      errs.currentPassword = 'Enter your current password.';
     }
-    if (newPassword.trim().length < 6) {
-      errs.newPassword = 'New password must be at least 6 characters.';
+    if (newPassword.trim().length < MIN_PASSWORD_LENGTH) {
+      errs.newPassword = `New password must be at least ${MIN_PASSWORD_LENGTH} characters.`;
     } else if (newPassword === currentPassword) {
       errs.newPassword = 'New password must differ from current password.';
     }
@@ -127,57 +152,78 @@ export function AccountSettingsClient() {
       return;
     }
 
-    const updatedAt = new Date().toLocaleString('en-US', {
-      month: 'short',
-      day: 'numeric',
-      year: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    });
-
-    updateSettings({
-      ...settings,
-      communication,
-      preferences,
-      demoPasswordUpdatedAt: updatedAt,
-    });
-
-    setCurrentPassword('');
-    setNewPassword('');
-    setConfirmPassword('');
+    setSavingPassword(true);
     setPasswordErrors({});
-    setPasswordSaved(true);
+    setPasswordSaved(false);
+    try {
+      await changePassword({ currentPassword, newPassword });
+      setCurrentPassword('');
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordSaved(true);
+    } catch (err) {
+      const msg =
+        err instanceof ApiClientError
+          ? err.message
+          : 'Unable to update password right now. Please try again.';
+      setPasswordErrors({ form: msg });
+    } finally {
+      setSavingPassword(false);
+    }
   };
 
-  const handleToggleCommunication = (
+  const handleToggleCommunication = async (
     key: keyof CustomerAccountSettings['communication']
   ) => {
+    const previous = communication;
     const nextCommunication = {
       ...communication,
       [key]: !communication[key],
     };
     setCommunication(nextCommunication);
     setPrefsSaved(false);
-    updateSettings({
-      ...settings,
-      communication: nextCommunication,
-      preferences,
-    });
+    setPrefsError(null);
+    try {
+      await updateSettings({
+        communication: nextCommunication,
+        preferences,
+      });
+    } catch (err) {
+      setCommunication(previous);
+      setPrefsError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Unable to update notification preferences.'
+      );
+    }
   };
 
-  const handleSavePreferences = (e: React.FormEvent) => {
+  const handleSavePreferences = async (e: React.FormEvent) => {
     e.preventDefault();
-    updateSettings({
-      ...settings,
-      communication,
-      preferences,
-    });
-    setPrefsSaved(true);
+    if (savingPrefs) return;
+    setSavingPrefs(true);
+    setPrefsSaved(false);
+    setPrefsError(null);
+    try {
+      await updateSettings({
+        communication,
+        preferences,
+      });
+      setPrefsSaved(true);
+    } catch (err) {
+      setPrefsError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Unable to save preferences right now.'
+      );
+    } finally {
+      setSavingPrefs(false);
+    }
   };
 
-  const handleSignOut = () => {
-    signOutCustomer();
-    showToast('Signed out of demo account');
+  const handleSignOut = async () => {
+    await signOutCustomer();
+    showToast('Signed out of your account');
     router.push('/');
   };
 
@@ -196,7 +242,7 @@ export function AccountSettingsClient() {
           Account Settings
         </h2>
         <p className="text-xs sm:text-sm text-gray-600 mt-1">
-          Manage your personal details, demo security preferences, notifications, and regional settings. Changes persist locally per demo customer.
+          Manage your personal details, password security, notification toggles, and regional preferences.
         </p>
       </div>
 
@@ -220,7 +266,16 @@ export function AccountSettingsClient() {
             className="rounded-xl border border-emerald-200 bg-[#EBF7F4] px-4 py-3 flex items-center gap-2 text-xs font-semibold text-emerald-900"
           >
             <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-            <span>Personal information updated and saved locally.</span>
+            <span>Personal information updated and saved.</span>
+          </div>
+        )}
+
+        {profileErrors.form && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800"
+          >
+            {profileErrors.form}
           </div>
         )}
 
@@ -240,8 +295,8 @@ export function AccountSettingsClient() {
                 onChange={(e) => {
                   setFirstName(e.target.value);
                   setProfileSaved(false);
-                  if (profileErrors.firstName) {
-                    setProfileErrors((p) => ({ ...p, firstName: '' }));
+                  if (profileErrors.firstName || profileErrors.form) {
+                    setProfileErrors((p) => ({ ...p, firstName: '', form: '' }));
                   }
                 }}
                 className={inputClass(Boolean(profileErrors.firstName))}
@@ -265,8 +320,8 @@ export function AccountSettingsClient() {
                 onChange={(e) => {
                   setLastName(e.target.value);
                   setProfileSaved(false);
-                  if (profileErrors.lastName) {
-                    setProfileErrors((p) => ({ ...p, lastName: '' }));
+                  if (profileErrors.lastName || profileErrors.form) {
+                    setProfileErrors((p) => ({ ...p, lastName: '', form: '' }));
                   }
                 }}
                 className={inputClass(Boolean(profileErrors.lastName))}
@@ -292,8 +347,8 @@ export function AccountSettingsClient() {
                 onChange={(e) => {
                   setEmail(e.target.value);
                   setProfileSaved(false);
-                  if (profileErrors.email) {
-                    setProfileErrors((p) => ({ ...p, email: '' }));
+                  if (profileErrors.email || profileErrors.form) {
+                    setProfileErrors((p) => ({ ...p, email: '', form: '' }));
                   }
                 }}
                 className={inputClass(Boolean(profileErrors.email))}
@@ -327,16 +382,17 @@ export function AccountSettingsClient() {
           <div className="pt-1">
             <button
               type="submit"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors cursor-pointer"
+              disabled={savingProfile}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] disabled:opacity-60 transition-colors cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" />
-              <span>Save Personal Info</span>
+              <span>{savingProfile ? 'Saving...' : 'Save Personal Info'}</span>
             </button>
           </div>
         </form>
       </section>
 
-      {/* 2. Password & Security (Frontend Demo) */}
+      {/* 2. Password & Security */}
       <section className="rounded-2xl border border-gray-200 bg-white p-6 sm:p-7 space-y-5">
         <div className="flex items-center justify-between gap-2 border-b border-gray-100 pb-3.5">
           <div className="flex items-center gap-2">
@@ -346,25 +402,15 @@ export function AccountSettingsClient() {
                 Password &amp; Security
               </h3>
               <p className="text-xs text-gray-500">
-                Frontend demonstration password validation only
+                Verify your current password to set a new 10+ character password
               </p>
             </div>
           </div>
-          {settings.demoPasswordUpdatedAt && (
+          {passwordUpdatedAt && (
             <span className="text-[11px] text-gray-500">
-              Last updated (demo): {settings.demoPasswordUpdatedAt}
+              Last updated: {passwordUpdatedAt}
             </span>
           )}
-        </div>
-
-        <div className="rounded-xl border border-sky-200 bg-sky-50/90 px-4 py-3 flex items-start gap-2.5 text-xs text-slate-800">
-          <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-bold text-slate-950">Not Real Server-Side Authentication</p>
-            <p className="mt-0.5 text-slate-700 leading-relaxed">
-              This password form validates input rules locally for demonstration. Passwords are not hashed, transmitted, or stored on a backend server.
-            </p>
-          </div>
         </div>
 
         {passwordSaved && (
@@ -373,18 +419,27 @@ export function AccountSettingsClient() {
             className="rounded-xl border border-emerald-200 bg-[#EBF7F4] px-4 py-3 flex items-center gap-2 text-xs font-semibold text-emerald-900"
           >
             <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-            <span>Demo password check completed and update timestamp recorded.</span>
+            <span>Your password has been updated.</span>
           </div>
         )}
 
-        <form onSubmit={handleDemoPasswordSubmit} noValidate className="space-y-4 max-w-2xl">
+        {passwordErrors.form && (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800"
+          >
+            {passwordErrors.form}
+          </div>
+        )}
+
+        <form onSubmit={handlePasswordSubmit} noValidate className="space-y-4 max-w-2xl">
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label
                 htmlFor="settings-current-pw"
                 className="block text-xs font-semibold text-gray-800"
               >
-                Current Password (Demo) <span className="text-rose-600">*</span>
+                Current Password <span className="text-rose-600">*</span>
               </label>
               <button
                 type="button"
@@ -412,11 +467,15 @@ export function AccountSettingsClient() {
               onChange={(e) => {
                 setCurrentPassword(e.target.value);
                 setPasswordSaved(false);
-                if (passwordErrors.currentPassword) {
-                  setPasswordErrors((p) => ({ ...p, currentPassword: '' }));
+                if (passwordErrors.currentPassword || passwordErrors.form) {
+                  setPasswordErrors((p) => ({
+                    ...p,
+                    currentPassword: '',
+                    form: '',
+                  }));
                 }
               }}
-              placeholder="Enter any 6+ characters"
+              placeholder="Enter current password"
               className={inputClass(Boolean(passwordErrors.currentPassword))}
             />
             {passwordErrors.currentPassword && (
@@ -432,7 +491,7 @@ export function AccountSettingsClient() {
                 htmlFor="settings-new-pw"
                 className="block text-xs font-semibold text-gray-800 mb-1.5"
               >
-                New Password (Demo) <span className="text-rose-600">*</span>
+                New Password <span className="text-rose-600">*</span>
               </label>
               <input
                 id="settings-new-pw"
@@ -442,11 +501,11 @@ export function AccountSettingsClient() {
                 onChange={(e) => {
                   setNewPassword(e.target.value);
                   setPasswordSaved(false);
-                  if (passwordErrors.newPassword) {
-                    setPasswordErrors((p) => ({ ...p, newPassword: '' }));
+                  if (passwordErrors.newPassword || passwordErrors.form) {
+                    setPasswordErrors((p) => ({ ...p, newPassword: '', form: '' }));
                   }
                 }}
-                placeholder="At least 6 characters"
+                placeholder="At least 10 characters"
                 className={inputClass(Boolean(passwordErrors.newPassword))}
               />
               {passwordErrors.newPassword && (
@@ -471,8 +530,12 @@ export function AccountSettingsClient() {
                 onChange={(e) => {
                   setConfirmPassword(e.target.value);
                   setPasswordSaved(false);
-                  if (passwordErrors.confirmPassword) {
-                    setPasswordErrors((p) => ({ ...p, confirmPassword: '' }));
+                  if (passwordErrors.confirmPassword || passwordErrors.form) {
+                    setPasswordErrors((p) => ({
+                      ...p,
+                      confirmPassword: '',
+                      form: '',
+                    }));
                   }
                 }}
                 placeholder="Re-enter new password"
@@ -489,10 +552,11 @@ export function AccountSettingsClient() {
           <div className="pt-1">
             <button
               type="submit"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-gray-300 bg-white text-xs font-bold text-gray-900 hover:border-[#054A50] hover:text-[#054A50] transition-colors cursor-pointer"
+              disabled={savingPassword}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-gray-300 bg-white text-xs font-bold text-gray-900 hover:border-[#054A50] hover:text-[#054A50] disabled:opacity-60 transition-colors cursor-pointer"
             >
               <Lock className="w-3.5 h-3.5" />
-              <span>Update Demo Password</span>
+              <span>{savingPassword ? 'Updating...' : 'Update Password'}</span>
             </button>
           </div>
         </form>
@@ -577,7 +641,7 @@ export function AccountSettingsClient() {
                   Account Preferences
                 </h3>
                 <p className="text-xs text-gray-500">
-                  Saved locally for your account
+                  Saved to your customer account
                 </p>
               </div>
             </div>
@@ -588,7 +652,16 @@ export function AccountSettingsClient() {
                 className="rounded-xl border border-emerald-200 bg-[#EBF7F4] px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-emerald-900"
               >
                 <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-                <span>Preferences saved to localStorage.</span>
+                <span>Preferences saved to your account.</span>
+              </div>
+            )}
+
+            {prefsError && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800"
+              >
+                {prefsError}
               </div>
             )}
 
@@ -652,10 +725,11 @@ export function AccountSettingsClient() {
           <div className="pt-2">
             <button
               type="submit"
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors cursor-pointer"
+              disabled={savingPrefs}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] disabled:opacity-60 transition-colors cursor-pointer"
             >
               <Save className="w-3.5 h-3.5" />
-              <span>Save Preferences</span>
+              <span>{savingPrefs ? 'Saving...' : 'Save Preferences'}</span>
             </button>
           </div>
         </section>
@@ -665,10 +739,10 @@ export function AccountSettingsClient() {
       <section className="rounded-2xl border border-gray-200 bg-white p-6 sm:p-7 space-y-4">
         <div className="border-b border-gray-100 pb-3.5">
           <h3 className="font-display font-extrabold text-base text-gray-950">
-            Account Management
+            Account Session
           </h3>
           <p className="text-xs text-gray-500 mt-0.5">
-            Sign out of your session or reset this demo customer&apos;s saved data.
+            Sign out and end your active session on this browser.
           </p>
         </div>
 
@@ -681,51 +755,7 @@ export function AccountSettingsClient() {
             <LogOut className="w-3.5 h-3.5" />
             <span>Sign Out</span>
           </button>
-
-          {!confirmResetOpen && (
-            <button
-              type="button"
-              onClick={() => setConfirmResetOpen(true)}
-              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full border border-rose-200 bg-rose-50/70 text-xs font-bold text-rose-700 hover:bg-rose-100 transition-colors cursor-pointer"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Demo Account</span>
-            </button>
-          )}
         </div>
-
-        {confirmResetOpen && (
-          <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start gap-2.5 text-xs text-rose-950">
-              <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-bold">Confirm Demo Account Reset</p>
-                <p className="text-rose-800 mt-0.5">
-                  This restores default settings and addresses for {currentUser.firstName} {currentUser.lastName}. Order history will remain intact.
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setConfirmResetOpen(false)}
-                className="px-4 py-2 rounded-full border border-gray-300 bg-white text-xs font-semibold text-gray-800 hover:bg-gray-50 cursor-pointer"
-              >
-                Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  resetDemoAccount();
-                  setConfirmResetOpen(false);
-                }}
-                className="px-4 py-2 rounded-full bg-rose-600 text-white text-xs font-bold hover:bg-rose-700 cursor-pointer"
-              >
-                Confirm Reset
-              </button>
-            </div>
-          </div>
-        )}
       </section>
     </div>
   );

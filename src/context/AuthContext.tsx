@@ -10,87 +10,138 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
-  createInitialDemoAccountSession,
-  DEFAULT_ACCOUNT_SETTINGS,
-  demoCreateAccount,
-  demoResetCustomerAccount,
-  demoSignIn,
-  demoSignInWithPreset,
-  demoSignOut,
-  getUserAddresses,
-  getUserSettings,
-} from '@/lib/demoAuth';
+  apiAddAddress,
+  apiChangePassword,
+  apiDeleteAddress,
+  apiLogin,
+  apiLogout,
+  apiRegister,
+  apiSelectDefaultAddress,
+  apiUpdateAddress,
+  apiUpdateProfile,
+  apiUpdateSettings,
+  fetchAccountSummary,
+  fetchSession,
+} from '@/lib/api/client';
+import { cartKeys } from '@/hooks/useCart';
+import { favoritesKeys } from '@/hooks/useFavorites';
+import { orderKeys } from '@/hooks/useOrders';
 import {
-  loadDemoAccountFromStorage,
-  saveDemoAccountToStorage,
+  clearExplicitGuestFavorites,
+  peekExplicitGuestFavoriteIdsForAuth,
 } from '@/lib/storage';
 import { useShowToast } from '@/context/ToastContext';
 import type {
   CustomerAccountSettings,
-  DemoAccountSession,
   DemoUser,
   SavedAddress,
 } from '@/types/eyewear';
 import type { DemoSessionPlaceholder, ProviderHydrationState } from '@/types';
 
+const DEFAULT_SETTINGS: CustomerAccountSettings = {
+  communication: {
+    marketingEmails: true,
+    orderUpdates: true,
+    promotionalNotifications: false,
+  },
+  preferences: {
+    currency: 'USD',
+    language: 'English (US)',
+  },
+};
+
 export interface AuthContextValue extends ProviderHydrationState {
-  accountSession: DemoAccountSession;
   currentUser: DemoUser | null;
   customerSession: DemoSessionPlaceholder;
   activeUserAddresses: SavedAddress[];
   activeUserSettings: CustomerAccountSettings;
+  passwordUpdatedAt: string | null;
   defaultAddress: SavedAddress | null;
   authRedirectPath: string | null;
   setAuthRedirectPath: (path: string | null) => void;
   consumeAuthRedirectSuppression: () => boolean;
-  signIn: (email: string, password: string) => DemoUser | null;
-  quickDemoSignIn: () => DemoUser | null;
+  signIn: (email: string, password: string) => Promise<DemoUser>;
   createAccount: (input: {
     firstName: string;
     lastName: string;
     email: string;
     phone?: string;
-  }) => DemoUser | null;
-  signOutCustomer: () => void;
-  updateProfile: (updated: DemoUser) => void;
-  addAddress: (addrData: Omit<SavedAddress, 'id'>) => void;
-  updateAddress: (updated: SavedAddress) => void;
-  deleteAddress: (addressId: string) => void;
-  selectDefaultAddress: (addressId: string) => void;
-  updateSettings: (updated: CustomerAccountSettings) => void;
-  resetDemoAccount: () => void;
+    password: string;
+  }) => Promise<DemoUser>;
+  signOutCustomer: () => Promise<void>;
+  updateProfile: (updated: DemoUser) => Promise<DemoUser>;
+  addAddress: (addrData: Omit<SavedAddress, 'id'>) => Promise<SavedAddress[]>;
+  updateAddress: (updated: SavedAddress) => Promise<SavedAddress[]>;
+  deleteAddress: (addressId: string) => Promise<SavedAddress[]>;
+  selectDefaultAddress: (addressId: string) => Promise<SavedAddress[]>;
+  updateSettings: (
+    updated: CustomerAccountSettings
+  ) => Promise<CustomerAccountSettings>;
+  changePassword: (input: {
+    currentPassword: string;
+    newPassword: string;
+  }) => Promise<string>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const showToast = useShowToast();
+  const queryClient = useQueryClient();
   const [hasHydrated, setHasHydrated] = useState(false);
-  const [accountSession, setAccountSession] = useState<DemoAccountSession>(() =>
-    createInitialDemoAccountSession()
-  );
-  const accountSessionRef = useRef(accountSession);
-  accountSessionRef.current = accountSession;
+  const [currentUser, setCurrentUser] = useState<DemoUser | null>(null);
+  const [activeUserAddresses, setActiveUserAddresses] = useState<SavedAddress[]>([]);
+  const [activeUserSettings, setActiveUserSettings] =
+    useState<CustomerAccountSettings>(DEFAULT_SETTINGS);
+  const [passwordUpdatedAt, setPasswordUpdatedAt] = useState<string | null>(null);
   const [authRedirectPath, setAuthRedirectPath] = useState<string | null>(null);
   const suppressAuthRedirectRef = useRef(false);
 
-  useEffect(() => {
-    const stored = loadDemoAccountFromStorage();
-    if (stored) {
-      accountSessionRef.current = stored;
-      setAccountSession(stored);
-    }
-    setHasHydrated(true);
+  const clearClientSession = useCallback(() => {
+    setCurrentUser(null);
+    setActiveUserAddresses([]);
+    setActiveUserSettings(DEFAULT_SETTINGS);
+    setPasswordUpdatedAt(null);
   }, []);
 
   useEffect(() => {
-    if (!hasHydrated) return;
-    saveDemoAccountToStorage(accountSession);
-  }, [accountSession, hasHydrated]);
+    let cancelled = false;
+    (async () => {
+      try {
+        const sessionPayload = await fetchSession();
+        if (cancelled) return;
+        if (!sessionPayload.user) {
+          clearClientSession();
+          return;
+        }
+        try {
+          const summary = await fetchAccountSummary();
+          if (cancelled) return;
+          setCurrentUser(summary.user);
+          setActiveUserAddresses(summary.addresses);
+          setActiveUserSettings(summary.settings);
+          setPasswordUpdatedAt(summary.passwordUpdatedAt ?? null);
+        } catch {
+          if (cancelled) return;
+          setCurrentUser(sessionPayload.user);
+        }
+      } catch {
+        if (!cancelled) {
+          clearClientSession();
+        }
+      } finally {
+        if (!cancelled) {
+          setHasHydrated(true);
+        }
+      }
+    })();
 
-  const currentUser =
-    accountSession.isAuthenticated && accountSession.user ? accountSession.user : null;
+    return () => {
+      cancelled = true;
+    };
+  }, [clearClientSession]);
 
   const customerSession: DemoSessionPlaceholder = useMemo(
     () => ({
@@ -100,57 +151,62 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [currentUser]
   );
 
-  const activeUserAddresses = useMemo(
-    () => (currentUser ? getUserAddresses(accountSession, currentUser.id) : []),
-    [accountSession, currentUser]
-  );
-
-  const activeUserSettings = useMemo(
-    () =>
-      currentUser
-        ? getUserSettings(accountSession, currentUser.id)
-        : DEFAULT_ACCOUNT_SETTINGS,
-    [accountSession, currentUser]
-  );
-
   const defaultAddress = useMemo(
     () => activeUserAddresses.find((a) => a.isDefault) || activeUserAddresses[0] || null,
     [activeUserAddresses]
   );
 
+  const invalidateScopeQueries = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: cartKeys.all });
+    void queryClient.invalidateQueries({ queryKey: cartKeys.draftAll });
+    void queryClient.invalidateQueries({ queryKey: favoritesKeys.all });
+    void queryClient.invalidateQueries({ queryKey: orderKeys.all });
+    void queryClient.invalidateQueries({ queryKey: ['product-reviews'] });
+  }, [queryClient]);
+
   const signIn = useCallback(
-    (email: string, password: string): DemoUser | null => {
-      const nextSession = demoSignIn(accountSessionRef.current, email, password);
-      accountSessionRef.current = nextSession;
-      setAccountSession(nextSession);
-      showToast(`Welcome back, ${nextSession.user?.firstName || 'Customer'}`);
-      return nextSession.user;
+    async (email: string, password: string): Promise<DemoUser> => {
+      const guestFavoriteIds = peekExplicitGuestFavoriteIdsForAuth();
+      const payload = await apiLogin({
+        email,
+        password,
+        ...(guestFavoriteIds.length > 0 ? { guestFavoriteIds } : {}),
+      });
+      clearExplicitGuestFavorites();
+      setCurrentUser(payload.user);
+      setActiveUserAddresses(payload.addresses);
+      setActiveUserSettings(payload.settings);
+      setPasswordUpdatedAt(payload.passwordUpdatedAt ?? null);
+      invalidateScopeQueries();
+      showToast(`Welcome back, ${payload.user.firstName}`);
+      return payload.user;
     },
-    [showToast]
+    [invalidateScopeQueries, showToast]
   );
 
-  const quickDemoSignIn = useCallback((): DemoUser | null => {
-    const nextSession = demoSignInWithPreset(accountSessionRef.current);
-    accountSessionRef.current = nextSession;
-    setAccountSession(nextSession);
-    showToast(`Signed in as ${nextSession.user?.firstName}`);
-    return nextSession.user;
-  }, [showToast]);
-
   const createAccount = useCallback(
-    (input: {
+    async (input: {
       firstName: string;
       lastName: string;
       email: string;
       phone?: string;
-    }): DemoUser | null => {
-      const nextSession = demoCreateAccount(accountSessionRef.current, input);
-      accountSessionRef.current = nextSession;
-      setAccountSession(nextSession);
-      showToast(`Account created for ${nextSession.user?.firstName}`);
-      return nextSession.user;
+      password: string;
+    }): Promise<DemoUser> => {
+      const guestFavoriteIds = peekExplicitGuestFavoriteIdsForAuth();
+      const payload = await apiRegister({
+        ...input,
+        ...(guestFavoriteIds.length > 0 ? { guestFavoriteIds } : {}),
+      });
+      clearExplicitGuestFavorites();
+      setCurrentUser(payload.user);
+      setActiveUserAddresses(payload.addresses);
+      setActiveUserSettings(payload.settings);
+      setPasswordUpdatedAt(payload.passwordUpdatedAt ?? null);
+      invalidateScopeQueries();
+      showToast(`Account created for ${payload.user.firstName}`);
+      return payload.user;
     },
-    [showToast]
+    [invalidateScopeQueries, showToast]
   );
 
   const consumeAuthRedirectSuppression = useCallback(() => {
@@ -159,171 +215,120 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return true;
   }, []);
 
-  const signOutCustomer = useCallback(() => {
+  const signOutCustomer = useCallback(async (): Promise<void> => {
     suppressAuthRedirectRef.current = true;
     setAuthRedirectPath(null);
-    const nextSession = demoSignOut(accountSessionRef.current);
-    accountSessionRef.current = nextSession;
-    setAccountSession(nextSession);
-  }, []);
+    try {
+      await apiLogout();
+    } catch {
+      // Clear local auth state even if network call fails
+    } finally {
+      clearClientSession();
+      queryClient.removeQueries({ queryKey: cartKeys.all });
+      queryClient.removeQueries({ queryKey: cartKeys.draftAll });
+      queryClient.removeQueries({ queryKey: favoritesKeys.all });
+      queryClient.removeQueries({ queryKey: orderKeys.all });
+      invalidateScopeQueries();
+    }
+  }, [clearClientSession, invalidateScopeQueries, queryClient]);
 
   const updateProfile = useCallback(
-    (updated: DemoUser) => {
-      setAccountSession((prev) => {
-        const existsInRegistered = prev.registeredProfiles.some((p) => p.id === updated.id);
-        const nextProfiles = existsInRegistered
-          ? prev.registeredProfiles.map((p) => (p.id === updated.id ? updated : p))
-          : [updated, ...prev.registeredProfiles];
-        return {
-          ...prev,
-          user: updated,
-          registeredProfiles: nextProfiles,
-        };
+    async (updated: DemoUser): Promise<DemoUser> => {
+      const { user } = await apiUpdateProfile({
+        firstName: updated.firstName,
+        lastName: updated.lastName,
+        email: updated.email,
+        phone: updated.phone,
+        preferredPd: updated.preferredPd ?? '',
       });
+      setCurrentUser(user);
       showToast('Profile saved');
+      return user;
     },
     [showToast]
   );
 
   const addAddress = useCallback(
-    (addrData: Omit<SavedAddress, 'id'>) => {
-      setAccountSession((prev) => {
-        const userId = prev.user?.id;
-        if (!userId) return prev;
-        const existing = prev.addressesByUserId?.[userId] || [];
-        const newAddr: SavedAddress = {
-          ...addrData,
-          id: `addr-${Date.now()}`,
-          isDefault: addrData.isDefault || existing.length === 0,
-        };
-        const base = newAddr.isDefault
-          ? existing.map((a) => ({ ...a, isDefault: false }))
-          : existing;
-        return {
-          ...prev,
-          addressesByUserId: {
-            ...prev.addressesByUserId,
-            [userId]: [newAddr, ...base],
-          },
-        };
-      });
+    async (addrData: Omit<SavedAddress, 'id'>): Promise<SavedAddress[]> => {
+      const { addresses } = await apiAddAddress(addrData);
+      setActiveUserAddresses(addresses);
       showToast('Address added');
+      return addresses;
     },
     [showToast]
   );
 
   const updateAddress = useCallback(
-    (updated: SavedAddress) => {
-      setAccountSession((prev) => {
-        const userId = prev.user?.id;
-        if (!userId) return prev;
-        const existing = prev.addressesByUserId?.[userId] || [];
-        const nextAddresses = existing.map((a) => {
-          if (a.id === updated.id) return updated;
-          return updated.isDefault ? { ...a, isDefault: false } : a;
-        });
-        if (!nextAddresses.some((a) => a.isDefault) && nextAddresses.length > 0) {
-          nextAddresses[0] = { ...nextAddresses[0], isDefault: true };
-        }
-        return {
-          ...prev,
-          addressesByUserId: {
-            ...prev.addressesByUserId,
-            [userId]: nextAddresses,
-          },
-        };
-      });
+    async (updated: SavedAddress): Promise<SavedAddress[]> => {
+      const { addresses } = await apiUpdateAddress(updated);
+      setActiveUserAddresses(addresses);
       showToast('Address updated');
+      return addresses;
     },
     [showToast]
   );
 
   const deleteAddress = useCallback(
-    (addressId: string) => {
-      setAccountSession((prev) => {
-        const userId = prev.user?.id;
-        if (!userId) return prev;
-        const existing = prev.addressesByUserId?.[userId] || [];
-        const remaining = existing.filter((a) => a.id !== addressId);
-        if (remaining.length > 0 && !remaining.some((a) => a.isDefault)) {
-          remaining[0] = { ...remaining[0], isDefault: true };
-        }
-        return {
-          ...prev,
-          addressesByUserId: {
-            ...prev.addressesByUserId,
-            [userId]: remaining,
-          },
-        };
-      });
+    async (addressId: string): Promise<SavedAddress[]> => {
+      const { addresses } = await apiDeleteAddress(addressId);
+      setActiveUserAddresses(addresses);
       showToast('Address deleted');
+      return addresses;
     },
     [showToast]
   );
 
   const selectDefaultAddress = useCallback(
-    (addressId: string) => {
-      setAccountSession((prev) => {
-        const userId = prev.user?.id;
-        if (!userId) return prev;
-        const existing = prev.addressesByUserId?.[userId] || [];
-        return {
-          ...prev,
-          addressesByUserId: {
-            ...prev.addressesByUserId,
-            [userId]: existing.map((a) => ({
-              ...a,
-              isDefault: a.id === addressId,
-            })),
-          },
-        };
-      });
+    async (addressId: string): Promise<SavedAddress[]> => {
+      const { addresses } = await apiSelectDefaultAddress(addressId);
+      setActiveUserAddresses(addresses);
       showToast('Default address updated');
+      return addresses;
     },
     [showToast]
   );
 
   const updateSettings = useCallback(
-    (updated: CustomerAccountSettings) => {
-      setAccountSession((prev) => {
-        const userId = prev.user?.id;
-        if (!userId) return prev;
-        return {
-          ...prev,
-          settingsByUserId: {
-            ...prev.settingsByUserId,
-            [userId]: updated,
-          },
-        };
-      });
+    async (
+      updated: CustomerAccountSettings
+    ): Promise<CustomerAccountSettings> => {
+      const res = await apiUpdateSettings(updated);
+      setActiveUserSettings(res.settings);
+      if (res.passwordUpdatedAt) {
+        setPasswordUpdatedAt(res.passwordUpdatedAt);
+      }
       showToast('Account settings saved');
+      return res.settings;
     },
     [showToast]
   );
 
-  const resetDemoAccount = useCallback(() => {
-    setAccountSession((prev) => {
-      const userId = prev.user?.id;
-      if (!userId) return prev;
-      return demoResetCustomerAccount(prev, userId);
-    });
-    showToast('Demo account reset to defaults');
-  }, [showToast]);
+  const changePassword = useCallback(
+    async (input: {
+      currentPassword: string;
+      newPassword: string;
+    }): Promise<string> => {
+      const res = await apiChangePassword(input);
+      setPasswordUpdatedAt(res.passwordUpdatedAt);
+      showToast('Password updated');
+      return res.passwordUpdatedAt;
+    },
+    [showToast]
+  );
 
   const value = useMemo<AuthContextValue>(
     () => ({
       hasHydrated,
-      accountSession,
       currentUser,
       customerSession,
       activeUserAddresses,
       activeUserSettings,
+      passwordUpdatedAt,
       defaultAddress,
       authRedirectPath,
       setAuthRedirectPath,
       consumeAuthRedirectSuppression,
       signIn,
-      quickDemoSignIn,
       createAccount,
       signOutCustomer,
       updateProfile,
@@ -332,20 +337,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       deleteAddress,
       selectDefaultAddress,
       updateSettings,
-      resetDemoAccount,
+      changePassword,
     }),
     [
       hasHydrated,
-      accountSession,
       currentUser,
       customerSession,
       activeUserAddresses,
       activeUserSettings,
+      passwordUpdatedAt,
       defaultAddress,
       authRedirectPath,
       consumeAuthRedirectSuppression,
       signIn,
-      quickDemoSignIn,
       createAccount,
       signOutCustomer,
       updateProfile,
@@ -354,7 +358,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       deleteAddress,
       selectDefaultAddress,
       updateSettings,
-      resetDemoAccount,
+      changePassword,
     ]
   );
 

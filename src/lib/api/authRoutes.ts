@@ -1,0 +1,197 @@
+import { parseJsonBody, attachGuestScopeCookie, withSession, type AccountDeps, type SessionDeps } from '@/lib/api/guards';
+import { loginSchema, registerSchema } from '@/lib/api/authSchema';
+import { hashPassword, verifyPassword } from '@/lib/api/password';
+import {
+  getClientIp,
+  LOGIN_ACCOUNT_RULE,
+  LOGIN_IP_RULE,
+  REGISTER_IP_RULE,
+} from '@/lib/api/rateLimit';
+import { ApiError, apiOk } from '@/lib/api/response';
+import {
+  createSession,
+  ensureGuestScopeId,
+  GUEST_SCOPE_COOKIE_NAME,
+  GUEST_SCOPE_TTL_MS,
+  readCookie,
+  revokeSession,
+  SESSION_COOKIE_NAME,
+  sessionCookieAttributes,
+  SESSION_TTL_MS,
+} from '@/lib/api/session';
+import { parseBody } from '@/lib/api/validation';
+
+const GENERIC_LOGIN_ERROR = 'Invalid email or password.';
+
+// Static well-formed dummy hash used on unknown-email logins so timing stays uniform.
+let cachedDummyHash: string | null = null;
+async function getDummyHash(): Promise<string> {
+  if (!cachedDummyHash) {
+    cachedDummyHash = await hashPassword('dummy-timing-guard-password-0000');
+  }
+  return cachedDummyHash;
+}
+
+export function makeRegisterHandler(deps: AccountDeps) {
+  return withSession(async (ctx, request) => {
+    const now = deps.now?.() ?? new Date();
+    const ipKey = `register:ip:${getClientIp(request)}`;
+    deps.rateLimiter.assertAllowed(ipKey, REGISTER_IP_RULE, now);
+
+    const rawBody = await parseJsonBody(request);
+    const input = parseBody(registerSchema, rawBody);
+
+    deps.rateLimiter.consumeAttempt(ipKey, REGISTER_IP_RULE, now);
+
+    const passwordHash = await hashPassword(input.password);
+    const account = await deps.userStore.createUser({
+      firstName: input.firstName,
+      lastName: input.lastName,
+      email: input.email,
+      phone: input.phone,
+      passwordHash,
+    });
+
+    if (ctx.session) {
+      await revokeSession(deps.sessionStore, ctx.session.sessionId, now);
+    }
+
+    const session = await createSession(deps.sessionStore, {
+      userId: account.user.id,
+      now,
+    });
+
+    if (deps.mergeGuestCart && ctx.guestScope.id) {
+      await deps.mergeGuestCart(ctx.guestScope.id, account.user.id);
+    }
+    if (deps.mergeGuestFavorites && input.guestFavoriteIds && input.guestFavoriteIds.length > 0) {
+      await deps.mergeGuestFavorites(account.user.id, input.guestFavoriteIds);
+    }
+
+    const response = apiOk({
+      user: account.user,
+      addresses: account.addresses,
+      settings: account.settings,
+      ...(account.passwordUpdatedAt
+        ? { passwordUpdatedAt: account.passwordUpdatedAt }
+        : {}),
+    });
+
+    response.cookies.set(
+      SESSION_COOKIE_NAME,
+      session.sessionId,
+      sessionCookieAttributes(SESSION_TTL_MS)
+    );
+    attachGuestScopeCookie(response, ctx);
+    return response;
+  }, deps);
+}
+
+export function makeLoginHandler(deps: AccountDeps) {
+  return withSession(async (ctx, request) => {
+    const now = deps.now?.() ?? new Date();
+    const ipKey = `login:ip:${getClientIp(request)}`;
+    deps.rateLimiter.assertAllowed(ipKey, LOGIN_IP_RULE, now);
+
+    const rawBody = await parseJsonBody(request);
+    const input = parseBody(loginSchema, rawBody);
+
+    const acctKey = `login:acct:${input.email}`;
+    deps.rateLimiter.assertAllowed(acctKey, LOGIN_ACCOUNT_RULE, now);
+
+    const authUser = await deps.userStore.findByEmailForAuth(input.email);
+    const hashToCheck = authUser ? authUser.passwordHash : await getDummyHash();
+    const passwordMatches = await verifyPassword(input.password, hashToCheck);
+
+    if (!authUser || !passwordMatches || authUser.status !== 'active') {
+      deps.rateLimiter.recordFailure(ipKey, LOGIN_IP_RULE, now);
+      deps.rateLimiter.recordFailure(acctKey, LOGIN_ACCOUNT_RULE, now);
+      throw new ApiError(GENERIC_LOGIN_ERROR, 401);
+    }
+
+    deps.rateLimiter.reset(acctKey);
+
+    if (ctx.session) {
+      await revokeSession(deps.sessionStore, ctx.session.sessionId, now);
+    }
+
+    const session = await createSession(deps.sessionStore, {
+      userId: authUser.user.id,
+      now,
+    });
+
+    if (deps.mergeGuestCart && ctx.guestScope.id) {
+      await deps.mergeGuestCart(ctx.guestScope.id, authUser.user.id);
+    }
+    if (deps.mergeGuestFavorites && input.guestFavoriteIds && input.guestFavoriteIds.length > 0) {
+      await deps.mergeGuestFavorites(authUser.user.id, input.guestFavoriteIds);
+    }
+
+    const response = apiOk({
+      user: authUser.user,
+      addresses: authUser.addresses,
+      settings: authUser.settings,
+      ...(authUser.passwordUpdatedAt
+        ? { passwordUpdatedAt: authUser.passwordUpdatedAt }
+        : {}),
+    });
+
+    response.cookies.set(
+      SESSION_COOKIE_NAME,
+      session.sessionId,
+      sessionCookieAttributes(SESSION_TTL_MS)
+    );
+    attachGuestScopeCookie(response, ctx);
+    return response;
+  }, deps);
+}
+
+export function makeLogoutHandler(deps: SessionDeps) {
+  return withSession(async (ctx, request) => {
+    const now = deps.now?.() ?? new Date();
+    const cookieSessionId = ctx.session?.sessionId ?? readCookie(request, SESSION_COOKIE_NAME);
+    if (cookieSessionId) {
+      await revokeSession(deps.sessionStore, cookieSessionId, now);
+    }
+
+    const response = apiOk({ loggedOut: true, user: null });
+    response.cookies.set(SESSION_COOKIE_NAME, '', {
+      ...sessionCookieAttributes(0),
+      maxAge: 0,
+    });
+    const nextGuestScope = ensureGuestScopeId(undefined);
+    response.cookies.set(
+      GUEST_SCOPE_COOKIE_NAME,
+      nextGuestScope.id,
+      sessionCookieAttributes(GUEST_SCOPE_TTL_MS)
+    );
+    return response;
+  }, deps);
+}
+
+export function makeGetSessionHandler(
+  deps: Pick<AccountDeps, 'sessionStore' | 'userStore' | 'now'>
+) {
+  return withSession(async (ctx) => {
+    if (!ctx.session) {
+      const response = apiOk({ user: null });
+      attachGuestScopeCookie(response, ctx);
+      return response;
+    }
+
+    const account = await deps.userStore.findById(ctx.session.userId);
+    if (!account || account.status !== 'active') {
+      const response = apiOk({ user: null });
+      response.cookies.set(SESSION_COOKIE_NAME, '', {
+        ...sessionCookieAttributes(0),
+        maxAge: 0,
+      });
+      attachGuestScopeCookie(response, ctx);
+      return response;
+    }
+
+    const response = apiOk({ user: account.user });
+    attachGuestScopeCookie(response, ctx);
+    return response;
+  }, deps);
+}

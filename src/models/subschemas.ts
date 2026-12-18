@@ -18,6 +18,7 @@ import type {
   CheckoutShippingAddress,
   CoatingId,
   EngravingConfig,
+  EyewearImageAngle,
   EyeRxValues,
   FrameShape,
   FrameSpecifications,
@@ -29,6 +30,7 @@ import type {
   PaymentMethodType,
   PrescriptionData,
   PrescriptionMethod,
+  ProductImageAsset,
   ShippingMethodId,
 } from '@/types/eyewear';
 
@@ -90,12 +92,82 @@ export type ItemEntrySource = (typeof ENTRY_SOURCE_ENUM)[number];
 export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 export const HEX_COLOR_REGEX = /^#[0-9A-Fa-f]{6}$/;
 
+export const EYEWEAR_IMAGE_ANGLE_ENUM: EyewearImageAngle[] = [
+  'front',
+  'angled',
+  'side',
+  'model',
+  'case',
+  'detail',
+];
+
 export function isValidSafeImageUrl(value?: string): boolean {
   if (!value || value.trim().length === 0) return true;
   return Boolean(sanitizeImageUrl(value));
 }
 
-export const FrameSwatchSchema = new Schema<FrameSwatch>(
+export function isValidRequiredSafeImageUrl(value?: string): boolean {
+  if (!value || value.trim().length === 0) return false;
+  return Boolean(sanitizeImageUrl(value));
+}
+
+export interface StoredProductImageAsset extends ProductImageAsset {
+  storageKey?: string;
+}
+
+export const ProductImageAssetSchema = new Schema<StoredProductImageAsset>(
+  {
+    id: { type: String, required: true, trim: true },
+    url: {
+      type: String,
+      required: true,
+      trim: true,
+      validate: {
+        validator: isValidRequiredSafeImageUrl,
+        message: 'Image asset url must be a valid http(s) URL or root-relative / path.',
+      },
+    },
+    storageKey: { type: String, trim: true },
+    alt: { type: String, trim: true, maxlength: 240 },
+    angle: {
+      type: String,
+      enum: EYEWEAR_IMAGE_ANGLE_ENUM,
+    },
+    sortOrder: {
+      type: Number,
+      required: true,
+      default: 0,
+      min: [0, 'Image sortOrder cannot be negative.'],
+      validate: {
+        validator: Number.isInteger,
+        message: 'Image sortOrder must be a whole integer.',
+      },
+    },
+    width: {
+      type: Number,
+      min: [1, 'Image width must be greater than zero.'],
+      validate: {
+        validator: (value?: number) => value === undefined || Number.isInteger(value),
+        message: 'Image width must be a whole integer.',
+      },
+    },
+    height: {
+      type: Number,
+      min: [1, 'Image height must be greater than zero.'],
+      validate: {
+        validator: (value?: number) => value === undefined || Number.isInteger(value),
+        message: 'Image height must be a whole integer.',
+      },
+    },
+  },
+  { _id: false }
+);
+
+export interface StoredFrameSwatch extends Omit<FrameSwatch, 'images'> {
+  images?: StoredProductImageAsset[];
+}
+
+export const FrameSwatchSchema = new Schema<StoredFrameSwatch>(
   {
     id: { type: String, required: true, trim: true },
     name: { type: String, required: true, trim: true },
@@ -115,9 +187,48 @@ export const FrameSwatchSchema = new Schema<FrameSwatch>(
       enum: SWATCH_PATTERN_ENUM,
       default: 'solid',
     },
+    images: {
+      type: [ProductImageAssetSchema],
+      default: undefined,
+    },
+    coverImageId: { type: String, trim: true },
+    coverImageUrl: {
+      type: String,
+      trim: true,
+      validate: {
+        validator: isValidSafeImageUrl,
+        message: 'Swatch coverImageUrl must be a valid http(s) URL or root-relative / path.',
+      },
+    },
   },
   { _id: false }
 );
+
+FrameSwatchSchema.pre('validate', function () {
+  const images = Array.isArray(this.images) ? this.images : [];
+  const seenIds = new Set<string>();
+  for (const img of images) {
+    if (seenIds.has(img.id)) {
+      throw new Error(`Duplicate image asset id "${img.id}" in swatch "${this.id}".`);
+    }
+    seenIds.add(img.id);
+  }
+
+  if (this.coverImageId) {
+    const matched = images.find((img) => img.id === this.coverImageId);
+    if (!matched) {
+      throw new Error(
+        `Swatch coverImageId "${this.coverImageId}" must reference an image in swatch.images.`
+      );
+    }
+    this.coverImageUrl = matched.url;
+  } else if (!this.coverImageUrl && images.length > 0) {
+    const sorted = [...images].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+    if (sorted[0]?.url) {
+      this.coverImageUrl = sorted[0].url;
+    }
+  }
+});
 
 export const FrameSpecificationsSchema = new Schema<FrameSpecifications>(
   {

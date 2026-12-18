@@ -2,9 +2,12 @@ import { afterEach, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ApiClientError,
+  apiDelete,
   apiFetch,
   apiGet,
+  apiPatch,
   apiPost,
+  apiPut,
   fetchSession,
 } from '@/lib/api/client';
 import { GET as getSession } from '@/app/api/auth/session/route';
@@ -110,5 +113,32 @@ describe('Typed API client', () => {
     assert.ok(captured.response);
     assert.equal(captured.response!.status, 200);
     assert.match(captured.response!.headers.get('set-cookie') ?? '', /lumen_guest_scope=/);
+  });
+
+  it('apiPut, apiPatch, and apiDelete send matching HTTP methods and same-origin credentials', async () => {
+    const calls: Array<{ method?: string; body?: BodyInit | null; credentials?: RequestCredentials }> =
+      [];
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      calls.push({
+        method: init?.method,
+        body: init?.body,
+        credentials: init?.credentials,
+      });
+      return jsonResponse({ ok: true, status: 200, message: 'OK', data: { ok: true } });
+    }) as typeof fetch;
+
+    await apiPut('/api/addresses/1', { label: 'Studio' });
+    await apiPatch('/api/account/profile', { firstName: 'Alex' });
+    await apiDelete('/api/addresses/1');
+
+    assert.equal(calls[0]?.method, 'PUT');
+    assert.equal(calls[0]?.body, JSON.stringify({ label: 'Studio' }));
+    assert.equal(calls[1]?.method, 'PATCH');
+    assert.equal(calls[1]?.body, JSON.stringify({ firstName: 'Alex' }));
+    assert.equal(calls[2]?.method, 'DELETE');
+    assert.equal(calls[2]?.body, undefined);
+    for (const c of calls) {
+      assert.equal(c.credentials, 'same-origin');
+    }
   });
 });

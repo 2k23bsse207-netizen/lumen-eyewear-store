@@ -66,9 +66,9 @@ export function AccountGuardLayout({ children }: { children: ReactNode }) {
       ordersCount={orderHistory.length}
       wishlistCount={favorites.length}
       addressesCount={activeUserAddresses.length}
-      onSignOut={() => {
-        signOutCustomer();
-        showToast('Signed out of demo account');
+      onSignOut={async () => {
+        await signOutCustomer();
+        showToast('Signed out of your account');
         router.push('/');
       }}
     >

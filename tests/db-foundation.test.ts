@@ -65,4 +65,45 @@ describe('Backend foundation: /api/health/db route', () => {
       }
     }
   });
+
+  it('returns the actual connected database name instead of a hardcoded string', async () => {
+    const cache = globalThis.__lumenMongooseCache;
+    assert.ok(cache, 'Expected global Mongoose cache to be initialized');
+
+    const previousConn = cache.conn;
+    const previousPromise = cache.promise;
+    let pingCalled = false;
+
+    cache.conn = {
+      connection: {
+        readyState: 1,
+        name: 'fallback_name',
+        db: {
+          databaseName: 'lumen_eyewear',
+          admin: () => ({
+            ping: async () => {
+              pingCalled = true;
+              return { ok: 1 };
+            },
+          }),
+        },
+      },
+    } as unknown as typeof cache.conn;
+    cache.promise = null;
+
+    try {
+      const response = await getDbHealth();
+      assert.equal(response.status, 200);
+      assert.equal(pingCalled, true);
+
+      const body = (await response.json()) as Record<string, unknown>;
+      assert.equal(body.ok, true);
+      assert.equal(body.status, 'connected');
+      assert.equal(body.database, 'lumen_eyewear');
+      assert.equal(body.readyState, 1);
+    } finally {
+      cache.conn = previousConn;
+      cache.promise = previousPromise;
+    }
+  });
 });

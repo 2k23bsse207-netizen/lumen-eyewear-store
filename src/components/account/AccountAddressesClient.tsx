@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { Check, Edit3, MapPin, Plus, Trash2 } from 'lucide-react';
+import { ApiClientError } from '@/lib/api/client';
 import { SHIPPING_COUNTRIES } from '@/lib/checkout';
 import { useAuth } from '@/context/AuthContext';
 import type { SavedAddress } from '@/types/eyewear';
@@ -32,6 +33,9 @@ export function AccountAddressesClient() {
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [busyAddressId, setBusyAddressId] = useState<string | null>(null);
 
   const defaultRecipientName = currentUser
     ? `${currentUser.firstName} ${currentUser.lastName}`.trim()
@@ -59,6 +63,7 @@ export function AccountAddressesClient() {
     setEditingId(null);
     setForm(emptyForm());
     setErrors({});
+    setActionError(null);
     setFormOpen(true);
   };
 
@@ -77,11 +82,14 @@ export function AccountAddressesClient() {
       isDefault: addr.isDefault,
     });
     setErrors({});
+    setActionError(null);
     setFormOpen(true);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+
     const nextErrors: Record<string, string> = {};
     if (!form.label.trim()) nextErrors.label = 'Address label is required.';
     if (!form.recipientName.trim()) nextErrors.recipientName = 'Recipient name is required.';
@@ -108,14 +116,61 @@ export function AccountAddressesClient() {
       isDefault: form.isDefault,
     };
 
-    if (editingId) {
-      updateAddress({ id: editingId, ...cleanData });
-    } else {
-      addAddress(cleanData);
+    setSubmitting(true);
+    setErrors({});
+    setActionError(null);
+    try {
+      if (editingId) {
+        await updateAddress({ id: editingId, ...cleanData });
+      } else {
+        await addAddress(cleanData);
+      }
+      setFormOpen(false);
+      setEditingId(null);
+    } catch (err) {
+      setErrors({
+        form:
+          err instanceof ApiClientError
+            ? err.message
+            : 'Unable to save address right now. Please try again.',
+      });
+    } finally {
+      setSubmitting(false);
     }
+  };
 
-    setFormOpen(false);
-    setEditingId(null);
+  const handleDelete = async (addressId: string) => {
+    if (busyAddressId) return;
+    setBusyAddressId(addressId);
+    setActionError(null);
+    try {
+      await deleteAddress(addressId);
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Unable to delete address right now.'
+      );
+    } finally {
+      setBusyAddressId(null);
+    }
+  };
+
+  const handleSelectDefault = async (addressId: string) => {
+    if (busyAddressId) return;
+    setBusyAddressId(addressId);
+    setActionError(null);
+    try {
+      await selectDefaultAddress(addressId);
+    } catch (err) {
+      setActionError(
+        err instanceof ApiClientError
+          ? err.message
+          : 'Unable to update default address right now.'
+      );
+    } finally {
+      setBusyAddressId(null);
+    }
   };
 
   const inputClass = (errKey: string) =>
@@ -149,6 +204,15 @@ export function AccountAddressesClient() {
         )}
       </div>
 
+      {actionError && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800"
+        >
+          {actionError}
+        </div>
+      )}
+
       {/* Add / Edit Address Form */}
       {formOpen && (
         <form
@@ -168,6 +232,15 @@ export function AccountAddressesClient() {
               Cancel
             </button>
           </div>
+
+          {errors.form && (
+            <div
+              role="alert"
+              className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800"
+            >
+              {errors.form}
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-6 gap-4">
             <div className="sm:col-span-2">
@@ -359,9 +432,10 @@ export function AccountAddressesClient() {
           <div className="flex items-center gap-3 pt-2">
             <button
               type="submit"
-              className="px-6 py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors cursor-pointer"
+              disabled={submitting}
+              className="px-6 py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] disabled:opacity-60 transition-colors cursor-pointer"
             >
-              {editingId ? 'Save Changes' : 'Save Address'}
+              {submitting ? 'Saving...' : editingId ? 'Save Changes' : 'Save Address'}
             </button>
             <button
               type="button"
@@ -398,67 +472,73 @@ export function AccountAddressesClient() {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {addresses.map((addr) => (
-            <article
-              key={addr.id}
-              className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 bg-white ${
-                addr.isDefault ? 'border-[#054A50]' : 'border-gray-200'
-              }`}
-            >
-              <div className="space-y-1.5 text-xs text-gray-700">
-                <div className="flex items-center justify-between gap-2 pb-2 border-b border-gray-100">
-                  <span className="font-display font-extrabold text-sm text-gray-950">
-                    {addr.label}
-                  </span>
-                  {addr.isDefault && (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#054A50]">
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Default Address</span>
+          {addresses.map((addr) => {
+            const busy = busyAddressId === addr.id;
+            return (
+              <article
+                key={addr.id}
+                className={`rounded-2xl border p-5 flex flex-col justify-between gap-4 bg-white ${
+                  addr.isDefault ? 'border-[#054A50]' : 'border-gray-200'
+                }`}
+              >
+                <div className="space-y-1.5 text-xs text-gray-700">
+                  <div className="flex items-center justify-between gap-2 pb-2 border-b border-gray-100">
+                    <span className="font-display font-extrabold text-sm text-gray-950">
+                      {addr.label}
                     </span>
+                    {addr.isDefault && (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-[#054A50]">
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Default Address</span>
+                      </span>
+                    )}
+                  </div>
+                  <p className="font-bold text-gray-950 pt-1">{addr.recipientName}</p>
+                  <p>{addr.street}</p>
+                  {addr.apartment && <p>{addr.apartment}</p>}
+                  <p>
+                    {addr.city}, {addr.state} {addr.zipCode}
+                  </p>
+                  <p>{addr.country}</p>
+                  {addr.phone && <p className="text-gray-500 pt-1">{addr.phone}</p>}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-gray-100 text-xs">
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => openEditForm(addr)}
+                      className="inline-flex items-center gap-1 font-semibold text-gray-700 hover:text-[#054A50] disabled:opacity-50 cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span>Edit</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleDelete(addr.id)}
+                      className="inline-flex items-center gap-1 font-semibold text-gray-500 hover:text-rose-600 disabled:opacity-50 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Delete</span>
+                    </button>
+                  </div>
+
+                  {!addr.isDefault && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => handleSelectDefault(addr.id)}
+                      className="font-bold text-[#054A50] hover:underline disabled:opacity-50 cursor-pointer"
+                    >
+                      Set as Default
+                    </button>
                   )}
                 </div>
-                <p className="font-bold text-gray-950 pt-1">{addr.recipientName}</p>
-                <p>{addr.street}</p>
-                {addr.apartment && <p>{addr.apartment}</p>}
-                <p>
-                  {addr.city}, {addr.state} {addr.zipCode}
-                </p>
-                <p>{addr.country}</p>
-                {addr.phone && <p className="text-gray-500 pt-1">{addr.phone}</p>}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-gray-100 text-xs">
-                <div className="flex items-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => openEditForm(addr)}
-                    className="inline-flex items-center gap-1 font-semibold text-gray-700 hover:text-[#054A50] cursor-pointer"
-                  >
-                    <Edit3 className="w-3.5 h-3.5" />
-                    <span>Edit</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => deleteAddress(addr.id)}
-                    className="inline-flex items-center gap-1 font-semibold text-gray-500 hover:text-rose-600 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    <span>Delete</span>
-                  </button>
-                </div>
-
-                {!addr.isDefault && (
-                  <button
-                    type="button"
-                    onClick={() => selectDefaultAddress(addr.id)}
-                    className="font-bold text-[#054A50] hover:underline cursor-pointer"
-                  >
-                    Set as Default
-                  </button>
-                )}
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       )}
     </div>

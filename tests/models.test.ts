@@ -109,6 +109,17 @@ describe('Model hot-reload safety & index definitions', () => {
       hasIndex(ReviewModel.schema.indexes(), { productId: 1, userId: 1 }, true),
       true
     );
+    assert.equal(
+      hasIndex(ReviewModel.schema.indexes(), { seedKey: 1 }, true),
+      true
+    );
+    const seedKeyIdx = ReviewModel.schema
+      .indexes()
+      .find(([keys]) => 'seedKey' in keys);
+    assert.ok(seedKeyIdx);
+    assert.deepEqual(seedKeyIdx[1].partialFilterExpression, {
+      seedKey: { $type: 'string' },
+    });
     assert.equal(hasIndex(PromotionModel.schema.indexes(), { code: 1 }, true), true);
   });
 });
@@ -488,6 +499,7 @@ describe('Review & Promotion model validation', () => {
     });
     await validVerified.validate();
     assert.equal(validVerified.verifiedPurchase, true);
+    assert.equal(validVerified.seedKey, undefined);
   });
 
   it('normalizes Promotion code and enforces discount bounds, dates, and maxRedemptions', async () => {

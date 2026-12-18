@@ -79,9 +79,19 @@ export interface IOrderItemSnapshot {
   customization?: StoredCustomizationData;
 }
 
+export interface IOrderStatusHistoryEntry {
+  status: OrderStatus;
+  timestamp: Date;
+  note?: string;
+}
+
 export interface IOrder {
   orderNumber: string;
   userId?: Types.ObjectId | null;
+  guestSessionId?: string;
+  ownerScopeKey?: string;
+  idempotencyKey?: string;
+  requestFingerprint?: string;
   contact: CheckoutContactInfo;
   shippingAddress: StoredShippingAddress;
   billingAddress: IOrderBillingAddressSnapshot;
@@ -100,6 +110,7 @@ export interface IOrder {
     transactionRef?: string;
   };
   status: OrderStatus;
+  statusHistory?: IOrderStatusHistoryEntry[];
   pricing: {
     subtotal: number;
     promoCode: string | null;
@@ -212,6 +223,22 @@ const orderSchema = new Schema<IOrder>(
       ref: 'User',
       default: null,
     },
+    guestSessionId: {
+      type: String,
+      trim: true,
+    },
+    ownerScopeKey: {
+      type: String,
+      trim: true,
+    },
+    idempotencyKey: {
+      type: String,
+      trim: true,
+    },
+    requestFingerprint: {
+      type: String,
+      trim: true,
+    },
     contact: {
       type: ContactInfoSchema,
       required: true,
@@ -266,6 +293,19 @@ const orderSchema = new Schema<IOrder>(
       enum: ORDER_STATUS_ENUM,
       default: 'Confirmed',
     },
+    statusHistory: {
+      type: [
+        new Schema<IOrderStatusHistoryEntry>(
+          {
+            status: { type: String, required: true, enum: ORDER_STATUS_ENUM },
+            timestamp: { type: Date, required: true, default: Date.now },
+            note: { type: String, trim: true, maxlength: 240 },
+          },
+          { _id: false }
+        ),
+      ],
+      default: undefined,
+    },
     pricing: {
       type: new Schema(
         {
@@ -301,6 +341,17 @@ const orderSchema = new Schema<IOrder>(
 
 orderSchema.index({ orderNumber: 1 }, { unique: true });
 orderSchema.index({ userId: 1, placedAt: -1 });
+orderSchema.index({ guestSessionId: 1, placedAt: -1 });
+orderSchema.index(
+  { ownerScopeKey: 1, idempotencyKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      ownerScopeKey: { $type: 'string' },
+      idempotencyKey: { $type: 'string' },
+    },
+  }
+);
 orderSchema.index({ status: 1, placedAt: -1 });
 orderSchema.index({ 'contact.email': 1, placedAt: -1 });
 

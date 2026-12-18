@@ -13,11 +13,13 @@ and verified — do **not** create a separate tracker per phase.
 
 ## 1. Overall Progress Summary
 
-- **Overall progress:** 2 / 9 phases complete
-- **Current phase:** Phase 2 — Products and Collections ✅ DONE (awaiting review; Phases 3–9 not started)
-- **Next phase:** Phase 5 — Authentication and Customer Accounts
-- **Last updated:** 2026-12-17 (Phase 2 verification audit complete + approved `sourceId`
-  backfill applied and verified; no commit made)
+- **Overall progress:** 7 / 9 phases complete
+- **Current phase:** Phase 7 — Checkout and Orders ✅ DONE (awaiting review;
+  Phases 8–9 not started)
+- **Next phase:** Phase 8 — Payments and Order Lifecycle
+- **Last updated:** 2026-12-18 (Phase 7 Checkout and Orders implemented and verified
+  with atomic stock deduction, idempotency protection, React Query integration, and
+  live MongoDB Atlas E2E concurrency/ownership verification; no commit made)
 
 ### Status table
 
@@ -25,11 +27,11 @@ and verified — do **not** create a separate tracker per phase.
 | --- | --- | --- | --- |
 | 1 | Phase 1 | Backend Foundation | ✅ DONE |
 | 2 | Phase 2 | Products and Collections | ✅ DONE |
-| 3 | Phase 5 | Authentication and Customer Accounts | ⬜ NOT STARTED |
-| 4 | Phase 4 | Promotions and Pricing | ⬜ NOT STARTED |
-| 5 | Phase 3 | Reviews and Helpful Votes | ⬜ NOT STARTED |
-| 6 | Phase 6 | Cart and Wishlist | ⬜ NOT STARTED |
-| 7 | Phase 7 | Checkout and Orders | ⬜ NOT STARTED |
+| 3 | Phase 5 | Authentication and Customer Accounts | ✅ DONE |
+| 4 | Phase 4 | Promotions and Pricing | ✅ DONE |
+| 5 | Phase 3 | Reviews and Helpful Votes | ✅ DONE |
+| 6 | Phase 6 | Cart and Wishlist | ✅ DONE |
+| 7 | Phase 7 | Checkout and Orders | ✅ DONE |
 | 8 | Phase 8 | Payments and Order Lifecycle | ⬜ NOT STARTED |
 | 9 | Phase 9 | Admin Dashboard | ⬜ NOT STARTED |
 
@@ -406,7 +408,7 @@ changes, or DB writes):**
 
 ---
 
-### Implementation Order 3 — Phase 5: Authentication and Customer Accounts ⬜ NOT STARTED
+### Implementation Order 3 — Phase 5: Authentication and Customer Accounts ✅ DONE
 
 **Objective**
 Replace `demoAuth` and `localStorage` sessions with real server-side authentication, sessions, and
@@ -436,9 +438,9 @@ customer account management (profile, addresses, settings).
 - Replaces demo auth/localStorage in: `SignInPageClient.tsx`, `CreateAccountPageClient.tsx`,
   `ForgotPasswordPageClient.tsx` (until D8 lands: show a clearly labeled "not yet available"
   behavior rather than fake success), `src/context/AuthContext.tsx` (hydration + all actions),
-  `AccountGuardLayout.tsx`, `AccountDashboardClient.tsx`, `AccountProfileClient.tsx`,
-  `AccountAddressesClient.tsx`, `AccountSettingsClient.tsx`, `AccountOrders*` counts,
-  `StorefrontShell.tsx` header session, `src/lib/demoAuth.ts` retired,
+  `AccountGuardLayout.tsx`, `AccountLayout.tsx`, `AccountProfileClient.tsx`,
+  `AccountAddressesClient.tsx`, `AccountSettingsClient.tsx`, `StorefrontShell.tsx`, `Header.tsx`,
+  `AdminDashboardClient.tsx`, `src/lib/demoAuth.ts` retired,
   `src/lib/storage.ts` `load/saveDemoAccountToStorage` retired.
 
 **Dependencies**
@@ -446,18 +448,18 @@ customer account management (profile, addresses, settings).
   must complete before Phases 6–9.
 
 **Acceptance criteria**
-- [ ] Register creates a real `User` with hashed `passwordHash`; duplicate email → 409.
-- [ ] Login verifies the password and sets an httpOnly session cookie; wrong password → 401 with
+- [x] Register creates a real `User` with hashed `passwordHash`; duplicate email → 409.
+- [x] Login verifies the password and sets an httpOnly session cookie; wrong password → 401 with
       generic message.
-- [ ] `GET /api/auth/session` hydrates `AuthContext`; `localStorage` demo-account key no longer
+- [x] `GET /api/auth/session` hydrates `AuthContext`; `localStorage` demo-account key no longer
       written for authenticated users.
-- [ ] Logout invalidates the server session.
-- [ ] Address CRUD enforces at most one default, including delete-reassign.
-- [ ] Settings and profile updates validate and persist to `User`.
-- [ ] Password change verifies the current password (length per D9).
-- [ ] Cross-user access to any account route returns 403/404 without revealing existence.
-- [ ] Rate limiting/lockout active on login and register.
-- [ ] `bun run typecheck` clean; all tests green.
+- [x] Logout invalidates the server session.
+- [x] Address CRUD enforces at most one default, including delete-reassign.
+- [x] Settings and profile updates validate and persist to `User`.
+- [x] Password change verifies the current password (length per D9).
+- [x] Cross-user access to any account route returns 403/404 without revealing existence.
+- [x] Rate limiting/lockout active on login and register.
+- [x] `bun run typecheck` clean; all tests green.
 
 **Testing requirements**
 - Unit: password hashing/verification, session expiry, address single-default invariants.
@@ -466,14 +468,68 @@ customer account management (profile, addresses, settings).
 - Security: table-driven cross-user 403/404 on every account route; no credential/URI leakage in
   error bodies; lockout after repeated failures.
 
-**Status:** ⬜ NOT STARTED
+**Status:** ✅ DONE
 
 **Completion notes**
-- Not started. Blocked by Phase 1. LocalStorage demo accounts are discarded, not migrated (D6).
+
+Implemented and verified 2026-12-17 (no commit; awaiting user review before starting Phase 4).
+
+- **Backend services & stores:**
+  - Created `src/lib/api/password.ts` (`hashPassword`, `verifyPassword` using `node:crypto` `scrypt`
+    N=16384/r=8/p=1, keylen=64, 16-byte random salt, NFKC normalization, `timingSafeEqual`, D9
+    bounds `10–128` chars).
+  - Created `src/lib/api/rateLimit.ts` (sliding-window + temporary lockout: 5/15m per login
+    account+IP, 20/15m per login IP, 10/15m per register IP, 5/15m per password-change user+IP;
+    returns `429` with `Retry-After`).
+  - Created `src/lib/api/authSchema.ts` (Zod schemas stripping client-supplied `role`/`status`/
+    `userId`/`passwordHash` and validating all auth, profile, address, settings, and password
+    inputs).
+  - Created `src/lib/db/userStore.ts` (`AccountUserStore` + `mongoUserStore` with
+    `connectToDatabase()`, `Types.ObjectId.isValid` guards, Mongo `11000` duplicate-key → `409`,
+    and pure `applyAddAddress`/`applyUpdateAddress`/`applyDeleteAddress`/`applySetDefaultAddress`
+    single-default invariant helpers).
+  - Updated `src/lib/api/response.ts` (optional `headers` on `ApiError`/`apiFail` for
+    `Retry-After`) and `src/lib/api/guards.ts` (added `requireActiveUser`, `attachGuestScopeCookie`,
+    `parseJsonBody`, `AccountDeps`, `defaultAccountDeps`, generic `RouteContext` support on
+    `withSession`).
+- **Route handlers:** Created `src/lib/api/authRoutes.ts` & `src/lib/api/accountRoutes.ts` plus
+  10 new route files and updated `src/app/api/auth/session/route.ts`: `POST /api/auth/register`,
+  `POST /api/auth/login` (dummy-hash timing mitigation on unknown email), `POST /api/auth/logout`,
+  `GET /api/auth/session` (zero DB reads when anonymous; clears stale cookie if inactive/missing),
+  `GET /api/account/summary`, `GET/PATCH /api/account/profile`, `GET/POST /api/addresses`,
+  `PUT/DELETE /api/addresses/[id]`, `POST /api/addresses/[id]/default`,
+  `GET/PATCH /api/account/settings`, `POST /api/account/password` (verifies current password,
+  rejects reuse, revokes current session, issues fresh rotated cookie).
+- **Frontend integration:** Extended `src/lib/api/client.ts` with `apiPut`/`apiPatch`/`apiDelete`
+  and typed auth/account helpers; removed `demoPasswordUpdatedAt` from `CustomerAccountSettings`;
+  rewrote `src/context/AuthContext.tsx` to hydrate from `GET /api/auth/session` +
+  `GET /api/account/summary` and await backend APIs with zero `localStorage` auth writes; updated
+  `SignInPageClient.tsx`, `CreateAccountPageClient.tsx` (10-char password per D9),
+  `ForgotPasswordPageClient.tsx` (honest deferred status per D8 — no fake reset success),
+  `AccountGuardLayout.tsx`, `AccountLayout.tsx`, `AccountProfileClient.tsx`,
+  `AccountAddressesClient.tsx`, `AccountSettingsClient.tsx`, `StorefrontShell.tsx`, `Header.tsx`,
+  and `AdminDashboardClient.tsx` (minimal compatibility edit for removed demo profile directory);
+  retired `load/saveDemoAccountFromStorage` from `src/lib/storage.ts` and deleted
+  `src/lib/demoAuth.ts` (plus updated `tests/customer-isolation.test.ts`).
+- **Tests:** Created `tests/auth-password.test.ts`, `tests/auth-routes.test.ts`, and
+  `tests/account-routes.test.ts` (plus `apiPut`/`apiPatch`/`apiDelete` tests in
+  `tests/api-client.test.ts`). Verified: `bun test` → **158 pass / 0 fail across 16 files**;
+  `bun run typecheck` (`tsc --noEmit`) clean; `NODE_ENV=production bun run build` clean with all
+  11 Phase 5 API routes registered as dynamic handlers; live Atlas HTTP smoke check verified full
+  register → profile → address → password-rotation → logout → login flow with cleanup leaving 0 test
+  users/sessions in `lumen_eyewear`.
+- **Remaining limitations / deferred items (by design):**
+  - Password reset email-token flow remains deferred (D8).
+  - Admin authentication (`src/lib/adminAuth.ts` & `/api/admin/*`) and per-browser admin catalog
+    remain untouched until Phase 9.
+  - Order history counts in `/account` remain local until Phase 7 persists orders server-side;
+    persisted wishlist merge stays in Phase 6.
+  - Rate limiter state is in-process (`Memory` store); sufficient for single-instance deployment,
+    upgrade to shared Redis store if scaled horizontally.
 
 ---
 
-### Implementation Order 4 — Phase 4: Promotions and Pricing ⬜ NOT STARTED
+### Implementation Order 4 — Phase 4: Promotions and Pricing ✅ DONE
 
 **Objective**
 Make pricing, discounts, and shipping server-authoritative so cart and checkout consume one trusted
@@ -482,54 +538,86 @@ calculation path.
 **Scope**
 - Promo code validation backed by the `Promotion` collection (replacing hardcoded `FF20`).
 - Order preview: server-computed totals + stock validation result.
-- Shipping methods exposure (or keep static per decision at implementation time).
+- Shipping methods exposure (`GET /api/shipping-methods`).
 
 **Backend work**
-- Models: reuse `Promotion` as-is (windows, `isActive`, `minSubtotal`, `firstOrderOnly`,
-  `maxRedemptions` already enforced).
-- New API routes: `POST /api/promo/validate` (`{ code, subtotal }` →
-  `{ valid, normalizedCode, discountRate, message }`), `POST /api/orders/preview`
-  (`{ items, promoCode, shippingMethodId }` → totals + `validateOrderStock` results),
-  optionally `GET /api/shipping-methods`.
-- Services: server port/invocation of `calculateCheckoutTotals`, `getShippingPrice`,
-  `validateOrderStock`, and `resolveProductStock` from the existing pure libraries (reuse, do not
-  rewrite).
-- Validation/security: case-insensitive code normalization; window/active/min-subtotal/first-order/
-  redemption-cap checks server-side; **server recomputes totals — client `unitPrice` never trusted
-  for the final total**; generic message for invalid vs expired codes.
+- Models: reused `Promotion`, `Product`, and `Order` (read-only first-order check) without schema
+  changes.
+- New API routes: `POST /api/promo/validate`, `POST /api/orders/preview`, and
+  `GET /api/shipping-methods` via injectable handlers in `src/lib/api/promoRoutes.ts`.
+- Services: `src/lib/api/promoPricing.ts` + `src/lib/db/promoStore.ts` + shared client-safe
+  serializer/types in `src/lib/promoShared.ts`, reusing `getShippingPrice`, `FREE_SHIPPING_THRESHOLD`,
+  `resolveProductStock`, `calculateQuickViewUnitPrice`, and `src/lib/lensConfig.ts` tables.
+- Validation/security: Zod body validation (`promoValidateSchema`, `orderPreviewSchema`),
+  same-origin CSRF checks + opaque session resolution via `withSession`, case-insensitive promo code
+  normalization, active/date-window/`minSubtotal`/`maxRedemptions`/`firstOrderOnly` checks against
+  server session `userId`, generic error for invalid/inactive/expired promos, and strict server
+  recomputation of unit/line/cart totals (ignoring any client `unitPrice`, `discountAmount`, or
+  `total`).
 
 **Frontend integration**
-- `CheckoutPageClient.tsx`, `CheckoutOrderSummary.tsx`, cart-drawer promo form (via
-  `StorefrontShell.tsx`), `src/lib/checkout.ts` `validatePromoCode` (hardcoded `FF20` → DB lookup),
-  `src/context/StoreContext.tsx` `setPromoCode`/`promoCode` persistence.
+- `src/lib/api/client.ts` (`apiValidatePromo`, `apiPreviewOrder`, `fetchShippingMethods`),
+  `src/lib/checkout.ts` (`AppliedPromoRule` + `formatPromoDiscountTag`), `src/types/eyewear.ts` +
+  `src/components/customizer/LensCustomizerFlow.tsx` (optional structured option IDs for exact
+  server customizer pricing), `src/context/StoreContext.tsx` (`appliedPromo`),
+  `src/components/layout/StorefrontShell.tsx`, `src/components/ui/CartDrawer.tsx`,
+  `src/components/checkout/CheckoutOrderSummary.tsx`, and
+  `src/components/checkout/CheckoutPageClient.tsx`.
 
 **Dependencies**
-- Phase 2 (products + stock). Consumed by Phases 6, 7, 8.
+- Phase 2 (products + stock), Phase 5 (session userId for `firstOrderOnly`). Consumed by Phases 6,
+  7, 8.
 
 **Acceptance criteria**
-- [ ] `FF20` resolves from the `promotions` collection and produces the same 20 % result as the
+- [x] `FF20` resolves from the `promotions` collection and produces the same 20 % result as the
       old hardcoded rule.
-- [ ] Expired, inactive, below-minimum, first-order-only, and cap-exhausted promos are rejected
+- [x] Expired, inactive, below-minimum, first-order-only, and cap-exhausted promos are rejected
       with the documented message.
-- [ ] Preview totals equal totals later produced by order placement (no drift).
-- [ ] Free-shipping threshold behavior matches `FREE_SHIPPING_THRESHOLD = 65`.
-- [ ] Stock validation results in the preview reflect live DB stock, not localStorage.
-- [ ] `bun run typecheck` clean; all tests green.
+- [x] Preview totals follow one server-authoritative calculation function (order placement endpoint
+      in Phase 7 will reuse `previewOrderWithStore` directly — deferred until Phase 7).
+- [x] Free-shipping threshold behavior matches `FREE_SHIPPING_THRESHOLD = 65`.
+- [x] Stock validation results in the preview reflect live DB stock, not localStorage.
+- [x] `bun run typecheck` clean; all tests green.
 
 **Testing requirements**
-- Unit: promo lookup parity with old `validatePromoCode`; boundary tests ($64.99 / $65.00);
-  discount rounding; each rejection reason.
-- Integration: preview endpoint happy path + rejected promo; preview-vs-place-order equality test
-  (with Phase 7 present, otherwise deferred note).
+- Unit: `tests/promo-pricing.test.ts` (FF20 parity, fixed-amount + subtotal cap, $64.99/$65.00
+  free-shipping boundary, rounding, expired/inactive/missing/startsAt/endsAt/`minSubtotal`/
+  `firstOrderOnly`/`maxRedemptions`, direct/quick-view/customizer server pricing, compatibility guard).
+- Integration: `tests/promo-routes.test.ts` (`POST /api/promo/validate`, `POST /api/orders/preview`
+  ignoring spoofed client prices + reporting live stock/inactive errors, `GET /api/shipping-methods`,
+  CSRF 403, Zod 400, typed client helpers) + live read-only Atlas HTTP smoke check against
+  `localhost:3000`. Preview-vs-place-order DB equality test deferred to Phase 7 when `POST /api/orders`
+  is implemented.
 
-**Status:** ⬜ NOT STARTED
+**Status:** ✅ DONE (2026-12-17)
 
 **Completion notes**
-- Not started. Blocked by Phase 2.
+- **Files created:** `src/lib/promoShared.ts`, `src/lib/api/promoPricing.ts`,
+  `src/lib/db/promoStore.ts`, `src/lib/api/promoRoutes.ts`,
+  `src/app/api/promo/validate/route.ts`, `src/app/api/orders/preview/route.ts`,
+  `src/app/api/shipping-methods/route.ts`, `tests/promo-pricing.test.ts`,
+  `tests/promo-routes.test.ts`.
+- **Files modified:** `src/lib/checkout.ts`, `src/lib/api/client.ts`, `src/types/eyewear.ts`,
+  `src/components/customizer/LensCustomizerFlow.tsx`, `src/context/StoreContext.tsx`,
+  `src/components/layout/StorefrontShell.tsx`, `src/components/ui/CartDrawer.tsx`,
+  `src/components/checkout/CheckoutOrderSummary.tsx`, `src/components/checkout/CheckoutPageClient.tsx`.
+- **Tests & build verified:** `bun test` → **171 pass / 0 fail across 18 files** (including 13 new
+  Phase 4 unit + route integration tests); `bun run typecheck` (`tsc --noEmit`) clean;
+  `NODE_ENV=production bun run build` clean with `/api/promo/validate`, `/api/orders/preview`, and
+  `/api/shipping-methods` registered as dynamic routes; live Atlas smoke check verified `FF20`,
+  rejected `FIRST20`, recomputed spoofed-price preview totals (`$85.80` -> `FF20` `$17.16` ->
+  `$68.64` free shipping), `/api/shipping-methods`, and cross-origin CSRF `403`.
+- **Remaining limitations / deferred items (by design):**
+  - Cart persistence remains scoped `localStorage` until Phase 6; `Promotion.usageCount` atomic
+    increment & real DB order creation stay in Phase 7 (where `POST /api/orders` will invoke
+    `previewOrderWithStore` for zero preview-vs-order drift).
+  - Read-only `calculateCheckoutTotals` 3-arg compatibility remains intact in `src/lib/checkout.ts`
+    for existing unit tests (`tests/pricing-and-stock.test.ts`, `tests/customer-isolation.test.ts`,
+    `tests/prescription.test.ts`).
 
 ---
 
-### Implementation Order 5 — Phase 3: Reviews and Helpful Votes ⬜ NOT STARTED
+### Implementation Order 5 — Phase 3: Reviews and Helpful Votes ✅ DONE
 
 **Objective**
 Serve reviews from MongoDB and implement helpful votes server-side, replacing
@@ -565,30 +653,72 @@ Serve reviews from MongoDB and implement helpful votes server-side, replacing
   Phase 7.
 
 **Acceptance criteria**
-- [ ] Seeded reviews (21) served from DB with stats matching `computeReviewStats`.
-- [ ] Customer review creation persists to `Review` and appears in listings.
-- [ ] Duplicate review by same user → 409 (D7).
-- [ ] Helpful vote requires login, toggles idempotently, count derived from `helpfulVoterIds`
+- [x] Seeded reviews (21) served from DB with stats matching `computeReviewStats`.
+- [x] Customer review creation persists to `Review` and appears in listings.
+- [x] Duplicate review by same user → 409 (D7).
+- [x] Helpful vote requires login, toggles idempotently, count derived from `helpfulVoterIds`
       (no client-side offset math).
-- [ ] `verifiedPurchase` remains `false` for all seeded and customer reviews until Phase 7; spoofing
+- [x] `verifiedPurchase` remains `false` for all seeded and customer reviews until Phase 7; spoofing
       attempts rejected.
-- [ ] `bun run typecheck` clean; all tests green.
+- [x] `bun run typecheck` clean; all tests green.
 
 **Testing requirements**
-- Unit: stats parity with `computeReviewStats`; vote toggle idempotency and one-vote-per-user;
-  rating/title/comment bounds.
-- Integration: duplicate-review 409; unauthenticated vote → 401; spoofed `verifiedPurchase`
-  rejected; filter/sort behavior.
-- Security: XSS-safe review inputs; no other user's vote state exposed.
+- Unit: `tests/review-service.test.ts` (stats parity with `computeReviewStats`, rating/title/comment/author bounds, XSS/control-char rejection, `.strict()` spoofing rejection, sort/filter/viewer-vote isolation, duplicate 409, metric sync, toggle idempotency, connection guard).
+- Integration: `tests/review-routes.test.ts` (`GET /api/products/[slug]/reviews`, `POST /api/products/[slug]/reviews` auth `401` / CSRF `403` / spoof `400` / duplicate `409` / rate limit `429` / metric sync, `POST /api/reviews/[id]/helpful` auth `401` / CSRF `403` / `400` / `404` / multi-user idempotent toggles, typed client + TanStack React Query config tests).
 
-**Status:** ⬜ NOT STARTED
+**Status:** ✅ DONE (2026-12-18)
 
 **Completion notes**
-- Not started. Blocked by Phase 2 (and Phase 5 for vote/login behavior).
+- **Files created:** `src/lib/reviewsShared.ts`, `src/lib/api/reviewService.ts`,
+  `src/lib/db/reviewStore.ts`, `src/lib/api/reviewRoutes.ts`,
+  `src/app/api/products/[slug]/reviews/route.ts`,
+  `src/app/api/reviews/[id]/helpful/route.ts`, `src/lib/queryClient.ts`,
+  `src/hooks/useProductReviews.ts`, `tests/review-service.test.ts`,
+  `tests/review-routes.test.ts`.
+- **Files modified:** `package.json`, `src/lib/api/response.ts` (optional HTTP status on `apiOk`),
+  `src/lib/api/rateLimit.ts` (`REVIEW_CREATE_RULE`, `HELPFUL_VOTE_RULE`, `reviewRateLimiter`),
+  `src/lib/api/dto/review.ts` (compatible `helpfulVoterIds` typing),
+  `src/lib/api/client.ts` (`apiGetProductReviews`, `apiCreateProductReview`,
+  `apiToggleReviewHelpful`), `src/context/AppProviders.tsx` (`QueryClientProvider`),
+  `src/context/AuthContext.tsx` (React Query review cache invalidation on auth transitions),
+  `src/context/StoreContext.tsx` (retired `customReviews`/`helpfulReviewIds`/`submitReview`/
+  `toggleHelpfulReview`, added `syncProductRating`), `src/lib/storage.ts` (retired scoped
+  review/helpful localStorage helpers), `src/lib/data.ts` (retired static
+  `getReviewsForProduct`/`computeReviewStats` while preserving `PRODUCT_REVIEWS` for seeding),
+  `src/app/(storefront)/products/[slug]/page.tsx` (D11 SSR review + session viewer preload),
+  `src/components/pdp/ProductDetailPageClient.tsx`,
+  `src/components/pdp/ProductReviewsSection.tsx`.
+- **Security & architecture highlights:**
+  - Both `POST /api/products/[slug]/reviews` and `POST /api/reviews/[id]/helpful` enforce
+    `withSession` (same-origin CSRF `403`) + `requireActiveUser` (`401`) and sliding-window
+    rate limits (`429` + `Retry-After`).
+  - Strict Zod validation rejects XSS/HTML payloads and any client-supplied `verifiedPurchase`,
+    `verifiedOrderId`, `userId`, `helpfulCount`, `helpfulVoterIds`, or `seedKey` (`400`);
+    `verifiedPurchase` stays `false` until Phase 7 real `Order` verification.
+  - One review per user per product enforced via pre-check + Mongo unique partial index (`409`);
+    `Product.rating` and `Product.reviewCount` stay synced atomically on review creation; helpful
+    votes toggle atomically via `helpfulVoterIds` with server-authoritative counts and viewer-only
+    state (`viewerHelpfulReviewIds`, `hasViewerReviewed`).
+- **TanStack React Query integration:** Installed `@tanstack/react-query` (`^5.108.8`), mounted
+  singleton-per-browser / per-request-on-SSR `QueryClientProvider` in `AppProviders`, hydrated
+  PDP queries from D11 Server Component `initialReviews` for default unfiltered views, and keyed
+  review caches by `[slug, { sort, stars, verifiedOnly, viewerId }]` with cache invalidation on
+  auth transitions and review/helpful mutations.
+- **Verification:** `bun test` → **190 pass / 0 fail across 20 files**; `bun run typecheck`
+  (`tsc --noEmit`) clean; `NODE_ENV=production bun run build` clean with
+  `/api/products/[slug]/reviews`, `/api/reviews/[id]/helpful`, and `/products/[slug]`
+  dynamic; live Atlas + production HTTP smoke check verified SSR PDP rendering, 401 anon guards,
+  400 spoofing rejection, 201 creation, 409 duplicate, helpful toggle on/off, and full cleanup.
+- **Remaining limitations / deferred items (by design):**
+  - `verifiedPurchase` remains `false` for seeded and customer reviews until Phase 7 verifies
+    completed `Order` ownership.
+  - Product creation ratings preserve marketing `rating` when only seeded reviews exist and
+    recompute 1-decimal averages across `Review` docs once customer reviews exist (matching
+    `computeReviewStats`).
 
 ---
 
-### Implementation Order 6 — Phase 6: Cart and Wishlist ⬜ NOT STARTED
+### Implementation Order 6 — Phase 6: Cart and Wishlist ✅ DONE
 
 **Objective**
 Move cart and favorites off `localStorage` to server persistence, with guest scope (anonymous
@@ -601,42 +731,50 @@ cookie) and guest→user migration on login.
 - Guest→user cart and wishlist merge on login (approved strategy).
 
 **Backend work**
-- Models: reuse `Cart` (XOR ownership, TTL, partial unique indexes already enforced);
-  `User.wishlistProductIds` reuse for favorites.
-- New API routes: `GET /api/cart`, `POST /api/cart/items`, `PATCH /api/cart/items/:lineId`,
-  `DELETE /api/cart/items/:lineId`, `DELETE /api/cart`, `GET/PUT /api/checkout/draft`,
-  `GET /api/favorites`, `POST /api/favorites/:productId` (toggle).
-- Services: server-side use of `applyAddToCartState`, `applyUpdateCartQtyState`,
-  `resolveProductStock`, `getCartProductQuantity` (reuse existing pure functions); guest→user
-  merge service (D6: guest cart + wishlist import once, versioned migration flag; everything else
-  discarded).
-- Validation/security: quantity integer 1–10; stock checks against live DB (inactive → 0);
-  `configKey` merge preserved; customizer/quick-view required metadata (existing
-  `pre('validate')` rules); **cart and draft readable only by the owning scope**; draft is PII →
-  owner-only, never logged; guest TTL honored; prescription-bearing customization round-trips.
+- Models: reused `Cart` (XOR ownership `userId` vs `guestSessionId`, TTL `expiresAt` on guest
+  carts only, partial unique indexes already enforced) and `User.wishlistProductIds` for
+  favorites mapped to D1 `sourceId` IDs.
+- New API routes: `GET/DELETE /api/cart`, `POST /api/cart/items`,
+  `PATCH/DELETE /api/cart/items/[lineId]`, `PUT /api/cart/promo`, `POST /api/cart/merge`,
+  `GET/PUT /api/checkout/draft`, `GET /api/favorites`, `POST /api/favorites/[productId]`,
+  `POST /api/favorites/merge`.
+- Services & stores: `src/lib/cartShared.ts`, `src/lib/api/cartService.ts`,
+  `src/lib/db/cartStore.ts`, `src/lib/db/wishlistStore.ts`, `src/lib/api/cartRoutes.ts`,
+  `src/lib/api/wishlistRoutes.ts`. Server-side cart mutations match `applyAddToCartState` /
+  `applyUpdateCartQtyState` rules, validate stock and active products/swatches against MongoDB,
+  recompute `unitPrice` via `computeServerItemUnitPrice` (ignoring spoofed prices/breakdowns),
+  preserve full lens customization & prescription metadata, merge guest carts + drafts + promos
+  automatically during `/api/auth/register` and `/api/auth/login`, merge explicit guest
+  wishlist IDs on register/login, and rotate `lumen_guest_scope` on `/api/auth/logout`.
+- Validation/security: `.strict()` Zod schemas, quantity 1–10 per configuration, cumulative stock
+  enforcement, cross-session scope-hint guards (`403`), ownership isolation (`401`/`403`/`404`),
+  CSRF checks, `cartRateLimiter` (`120/min`), zero logging of `checkoutDraft` PII or
+  `prescriptionData`.
 
 **Frontend integration**
-- `src/context/StoreContext.tsx` (largest change: `addToCart`, `updateCartQty`, `removeCartItem`,
-  `toggleFavorite`, hydration effects), `StorefrontShell.tsx`, `CartDrawer.tsx`,
-  `QuickViewModal.tsx`, `ProductPurchasePanel.tsx`, `HomePageClient.tsx`,
-  `CollectionPageClient.tsx`, `ProductDetailPageClient.tsx`, `AccountWishlistClient.tsx`,
-  `Header.tsx` (favorites count), `CheckoutPageClient.tsx` (draft),
-  `src/lib/storage.ts` scoped cart/favorites/draft/promo readers retired.
+- Integrated TanStack React Query hooks (`src/hooks/useCart.ts`, `src/hooks/useFavorites.ts`) and
+  typed client helpers (`src/lib/api/client.ts`).
+- Replaced `localStorage` as the authoritative source across `src/context/StoreContext.tsx`,
+  `src/context/AuthContext.tsx`, and `src/components/checkout/CheckoutPageClient.tsx` (debounced
+  draft persistence), retired scoped cart/favorites/promo/draft readers/writers in
+  `src/lib/storage.ts`, and implemented one-time D6 legacy `localStorage` guest import under
+  `zenni_eyewear_cart_wishlist_v3_migrated` while preserving guest default favorite (`prod-1124125`)
+  and all existing UI component contracts.
 
 **Dependencies**
 - Phase 2 (products), Phase 4 (pricing), Phase 5 (auth + anonymous scope from Phase 1).
 
 **Acceptance criteria**
-- [ ] Add/merge/update/remove behavior matches `applyAddToCartState` and
+- [x] Add/merge/update/remove behavior matches `applyAddToCartState` and
       `applyUpdateCartQtyState` exactly (parity tests).
-- [ ] Server rejects out-of-stock/inactive/over-quantity mutations with the documented reasons.
-- [ ] Guest cart persists under anonymous scope; on login it merges into the user cart without
+- [x] Server rejects out-of-stock/inactive/over-quantity mutations with the documented reasons.
+- [x] Guest cart persists under anonymous scope; on login it merges into the user cart without
       duplicating lines or losing customization.
-- [ ] Cross-session cart/favorites/draft access → 403/404.
-- [ ] Checkout draft round-trips and is never logged.
-- [ ] Favorites persisted per user; guest default favorite behavior preserved via `sourceId`.
-- [ ] Cart TTL expiry only applies to guest carts.
-- [ ] `bun run typecheck` clean; all tests green.
+- [x] Cross-session cart/favorites/draft access → 403/404.
+- [x] Checkout draft round-trips and is never logged.
+- [x] Favorites persisted per user; guest default favorite behavior preserved via `sourceId`.
+- [x] Cart TTL expiry only applies to guest carts.
+- [x] `bun run typecheck` clean; all tests green.
 
 **Testing requirements**
 - Unit: cart add/merge/update/remove parity; stock boundaries; `configKey` identity; guest TTL.
@@ -644,74 +782,101 @@ cookie) and guest→user migration on login.
 - Security: table-driven cross-session 403/404; PII draft not present in logs/errors; prescription
   data integrity.
 
-**Status:** ⬜ NOT STARTED
+**Status:** ✅ DONE
 
 **Completion notes**
-- Not started. Blocked by Phases 2, 4, 5.
+- **Implemented files:**
+  - `src/types/eyewear.ts`, `src/lib/api/dto/cart.ts`, `src/lib/cartShared.ts`
+  - `src/lib/api/cartService.ts`, `src/lib/db/cartStore.ts`, `src/lib/db/wishlistStore.ts`
+  - `src/lib/api/rateLimit.ts`, `src/lib/api/cartRoutes.ts`, `src/lib/api/wishlistRoutes.ts`
+  - `src/lib/api/guards.ts`, `src/lib/api/authSchema.ts`, `src/lib/api/authRoutes.ts`, `src/lib/api/client.ts`
+  - `src/app/api/cart/route.ts`, `src/app/api/cart/items/route.ts`, `src/app/api/cart/items/[lineId]/route.ts`,
+    `src/app/api/cart/promo/route.ts`, `src/app/api/cart/merge/route.ts`, `src/app/api/checkout/draft/route.ts`,
+    `src/app/api/favorites/route.ts`, `src/app/api/favorites/[productId]/route.ts`, `src/app/api/favorites/merge/route.ts`
+  - `src/hooks/useCart.ts`, `src/hooks/useFavorites.ts`, `src/lib/storage.ts`
+  - `src/context/AuthContext.tsx`, `src/context/StoreContext.tsx`, `src/components/checkout/CheckoutPageClient.tsx`
+- **Tests:** `tests/cart-service.test.ts` and `tests/cart-wishlist-routes.test.ts` — full suite
+  **201 pass / 0 fail across 22 files** (`bun test`), `bun run typecheck` clean, and
+  `NODE_ENV=production bun run build` succeeded cleanly across all 49 routes.
+- **Live MongoDB Atlas & production server check:** Verified guest cart + customizer RX + promo +
+  checkout draft persistence under `lumen_guest_scope` with guest-only TTL, register/login merge
+  removing TTL and merging matching lines without duplicates, server unit-price enforcement,
+  cross-device wishlist & cart sync, `401`/`403`/`404` customer isolation, and logout scope rotation,
+  followed by complete cleanup back to seeded baseline (`14 products`, `0 users`, `0 carts`, `0 sessions`, `0 orders`).
 
 ---
 
-### Implementation Order 7 — Phase 7: Checkout and Orders ⬜ NOT STARTED
+### Implementation Order 7 — Phase 7: Checkout and Orders ✅ DONE
 
 **Objective**
 Make order placement atomic and server-owned: server-generated order numbers, server-recomputed
 pricing, atomic stock deduction, ownership-scoped order reads.
 
 **Scope**
-- Order placement endpoint with transactional stock deduction.
+- Order placement endpoint with transactional/atomic stock deduction and idempotency replay guard.
 - Customer order history, order detail, and last-order/confirmation reads.
-- Guest orders supported (`userId: null` + session scope).
+- Guest orders supported (`userId: null` + `guestSessionId` scope).
 
 **Backend work**
-- Models: reuse `Order`; DTO mapper for `address`/`items`/`placedAt`/status (D2) — mapper, not
-  schema change.
-- New API routes: `POST /api/orders`, `GET /api/orders`, `GET /api/orders/:orderNumber`,
-  `GET /api/orders/last` (or `?orderNumber=` on the confirmation route).
-- Services: server-side `applyPlaceOrderState` reuse — validate stock → recompute pricing (Phase 4)
-  → **atomic stock decrement** (conditional `findOneAndUpdate`/transaction) → generate unique
-  `orderNumber` → persist product/swatch/pricing snapshots → clear cart → clear promo. Idempotency
-  key on create (carries into Phase 8).
-- Validation/security: server-generated unique `orderNumber` (index exists); pricing never trusted;
-  ownership checks ported from `findOwnedOrderByNumber`/`isLastOrderVisibleForUser`; card fields
-  never persisted (only `cardLast4`/`cardBrand`); prescription snapshots are health data →
-  owner-only; concurrent over-stock → 409; zod on body; rate-limited.
+- Models & DTOs: `OrderModel` (`guestSessionId`, `ownerScopeKey`, partial unique `idempotencyKey`,
+  `requestFingerprint`, `statusHistory`), `toOrderDto` (`paymentStatus`, `statusHistory`).
+- New API routes: `POST /api/orders`, `GET /api/orders`, `GET /api/orders/[orderNumber]`,
+  `GET /api/orders/last`.
+- Services: `placeOrderSchema` (`.strict()` rejecting client pricing/discount/PAN/CVV),
+  `computeOrderSnapshot`, `mongoOrderStore` (sorted conditional `ProductModel.findOneAndUpdate`
+  stock deduction + capped promo `usageCount` increment + full compensating rollback on failure
+  or concurrent idempotency collision + post-commit `CartModel` clear).
+- Validation/security: server-generated unique `orderNumber` (`ZN-XXXXXX`), D10 `'pending'`
+  payment status default, owner-only prescription & order reads (`401`/`403`/`404`), CSRF
+  origin guard, rate limiting (`ORDER_CREATE_RULE`).
 
 **Frontend integration**
-- `CheckoutPageClient.tsx` (`handleSubmit` — remove client `generateDemoOrderNumber` and local
-  `placeOrder`), `OrderConfirmationPageClient.tsx` (fetch + linkable order number),
-  `AccountOrdersClient.tsx`, `AccountOrderDetailClient.tsx`, `AccountDashboardClient.tsx`,
-  `src/context/StoreContext.tsx` (`placeOrder`, `allOrders`, `lastOrder`, `orderHistory`),
-  `src/lib/storage.ts` `order_history_v1` + `last_order_by_scope_v2` retired.
-- Note: the existing `placeOrder` performs explicit saves plus effect-driven double writes — the
-  conversion must use a single mutation path (roadmap R9).
+- `src/lib/orderShared.ts`, `src/lib/api/client.ts`, `src/hooks/useOrders.ts`,
+  `src/context/AuthContext.tsx`, `src/context/StoreContext.tsx`.
+- `src/components/checkout/CheckoutPageClient.tsx`,
+  `src/app/(storefront)/order-confirmation/page.tsx`,
+  `src/components/checkout/OrderConfirmationPageClient.tsx`,
+  `src/components/account/AccountOrdersClient.tsx`,
+  `src/components/account/AccountOrderDetailClient.tsx`,
+  `src/components/account/AccountDashboardClient.tsx`.
+- `src/lib/storage.ts` (`retireLegacyOrderStorageOnce` discards legacy demo browser order keys
+  per D6 without importing them).
 
 **Dependencies**
 - Phases 2, 4, 5, 6.
 
 **Acceptance criteria**
-- [ ] Order creation is atomic: stock decremented exactly once per order, even under concurrent
+- [x] Order creation is atomic: stock decremented exactly once per order, even under concurrent
       requests.
-- [ ] Order number generated server-side, unique, collision-free.
-- [ ] Stored totals equal preview totals; promo applied then cleared; cart cleared atomically.
-- [ ] `placedAt` stored as ISO, returned/displayed in the existing format.
-- [ ] Status stored per canonical enum (D2) with correct display labels.
-- [ ] Guest and user orders each readable only by their owner; cross-user access → 403/404.
-- [ ] No PAN/CVV anywhere in stored documents or responses.
-- [ ] Local order history (`zenni_eyewear_order_history_v1`) no longer written; local demo orders
+- [x] Order number generated server-side, unique, collision-free.
+- [x] Stored totals equal preview totals; promo applied then cleared; cart cleared atomically.
+- [x] `placedAt` stored as ISO, returned/displayed in the existing format.
+- [x] Status stored per canonical enum (D2) with correct display labels and `statusHistory`.
+- [x] Guest and user orders each readable only by their owner; cross-user access → 403/404.
+- [x] No PAN/CVV anywhere in stored documents or responses; D10 `'pending'` payment state shown honestly.
+- [x] Local order history (`zenni_eyewear_order_history_v1`) no longer written; local demo orders
       discarded per D6 (not imported).
-- [ ] `bun run typecheck` clean; all tests green.
+- [x] `bun run typecheck` clean; all tests green.
 
 **Testing requirements**
-- Unit: DTO parity with `CompletedOrder`; stock aggregation; status defaulting.
+- Unit: DTO parity with `CompletedOrder`; stock aggregation; strict PAN/CVV & price rejection;
+  status defaulting; D6 legacy key retirement (`tests/order-service.test.ts`).
 - Integration: happy path; over-stock rejection; concurrent order race (two buyers, one unit);
-  promo apply/clear; cart clear; guest vs user ownership.
-- Security: cross-user 403/404 table; no PAN/CVV in stored doc (extend existing model test to the
-  API); PII/prescription read restriction.
+  idempotency replay on sequential & concurrent duplicate submissions; promo apply/clear; cart clear;
+  guest vs user ownership (`tests/order-routes.test.ts`).
+- Security: cross-user `401`/`403`/`404` table; no PAN/CVV in stored doc; PII/prescription read restriction.
 
-**Status:** ⬜ NOT STARTED
+**Status:** ✅ DONE
 
 **Completion notes**
-- Not started. Blocked by Phases 2, 4, 5, 6.
+- **Tests:** `tests/order-service.test.ts` and `tests/order-routes.test.ts` — full suite
+  **215 pass / 0 fail across 24 files** (`bun test`), `bun run typecheck` clean, and
+  `NODE_ENV=production bun run build` succeeded cleanly across all 52 routes.
+- **Live MongoDB Atlas & production server check:** Verified concurrent idempotent same-key
+  replay (`[201, 200]`, stock decremented once), cross-customer order access blocked (`403`),
+  live `stock = 1` concurrent race between two accounts (`[201, 409]`, final stock `0`), and
+  price-spoofing rejection (`400`), followed by full database cleanup back to seeded baseline
+  (`14 products` with restored stock, `0 users`, `0 carts`, `0 sessions`, `0 orders`).
 
 ---
 
@@ -874,3 +1039,5 @@ role checks, back admin CRUD with APIs, and serve truthful analytics.
 | 2026-12-17 | Phase 2 implemented and verified: catalog query rules (schemas + filter/sort/related-scoring builders ported from client logic), shared `mongoCatalog` data layer (D11), four read-only API routes (`/api/products`, `/api/products/[slug]`, `/api/products/[slug]/related`, `/api/collections/[slug]/products`), extracted client filters for parity testing, storefront hydration from the API with loading/error states (no static fallback), server-rendered PDP/collection pages, storefront error boundary, 31 new tests (137 total pass, typecheck + build clean). Phase 2 → DONE; no commit; no DB writes, no seeds/migrations/index changes. | Phase 2 |
 | 2026-12-17 | Phase 2 verification audit (read-only): `mongoSessionStore` now `await connectToDatabase()` in `create`/`find`/`revoke` with a connection-initialization test (138 total pass, typecheck + build clean); four catalog GET routes verified against live Atlas; browser audit of homepage/listings/collections/PDP/search/filters/pagination (only console error: missing `favicon.ico`); 100-product hydration limit, regex search, and in-memory stock reviewed and documented (no code change); live-DB gap recorded — 0 of 14 products carry `sourceId`; the approved Phase 1 migration was pending approval at audit time (applied and verified the same day — next row). No commit; no seeds/migrations/index changes/DB writes. | Phase 1, Phase 2 |
 | 2026-12-17 | `sourceId` backfill applied after explicit approval: dry-run reviewed first (14 entries, all `set`, 0 unmatched/conflicts/duplicates), then `bun run src/lib/db/migrateProductSourceIds.ts --apply` wrote 14 records. Verified: 14/14 docs carry the approved legacy ids (14 unique, 0 null), 8 indexes unchanged, non-`sourceId` fields byte-identical, no seed/other migration run. `bun test` 138 pass / 0 fail, typecheck clean, build clean; live API smoke check returns all legacy ids and `favoritesOnly=true&ids=prod-1124125` → 1 item. Phase 1 deviation 6 and Phase 2 acceptance "`id` via `sourceId`" now hold against live data. No commit; no push. | Phase 1, Phase 2 |
+| 2026-12-17 | Phase 5 implemented and verified: scrypt password hashing (D9 10-char min), sliding-window + lockout rate limiting, strict Zod schemas, `mongoUserStore` + single-default address invariants, 11 auth & account route handlers (`/api/auth/register`, `/login`, `/logout`, `/session`, `/api/account/summary`, `/profile`, `/settings`, `/password`, `/api/addresses`, `/addresses/[id]`, `/addresses/[id]/default`), real `AuthContext` hydration and async frontend flows (`SignIn`, `CreateAccount`, honest D8 deferred `ForgotPassword`, `Account*`, `StorefrontShell`), retired `src/lib/demoAuth.ts` and `localStorage` demo account helpers. 20 new tests added (`bun test` → 158 pass / 0 fail across 16 files), typecheck clean, `NODE_ENV=production bun run build` clean, live Atlas smoke check verified and cleaned up. Phase 5 → DONE; stopped before Phase 4/6 awaiting user review; no commit; no push. | Phase 5 |
+| 2026-12-17 | Phase 4 implemented and verified: `src/lib/api/promoPricing.ts` + `src/lib/db/promoStore.ts` + `src/lib/promoShared.ts` + `src/lib/api/promoRoutes.ts`, 3 routes (`POST /api/promo/validate`, `POST /api/orders/preview`, `GET /api/shipping-methods`) enforcing DB promo windows/status/`minSubtotal`/`maxRedemptions`/`firstOrderOnly` via session `userId`, strict server-authoritative pricing (direct/quick-view/customizer) ignoring client unit prices/totals, and live DB stock validation; integrated `CartDrawer`, `CheckoutOrderSummary`, `CheckoutPageClient`, `StoreContext`, `LensCustomizerFlow`, and `src/lib/api/client.ts`. 13 new tests added (`bun test` → 171 pass / 0 fail across 18 files), typecheck clean, `NODE_ENV=production bun run build` clean, live Atlas read-only smoke check verified. Phase 4 → DONE; stopped before Phase 3/6 awaiting review; no commit; no push. | Phase 4 |

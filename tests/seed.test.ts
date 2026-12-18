@@ -69,7 +69,11 @@ describe('Database seed payload mapping & validation', () => {
     );
     assert.equal(compositeKeys.size, 21);
 
+    const seedKeys = new Set(reviews.map((r) => r.payload.seedKey));
+    assert.equal(seedKeys.size, 21);
+
     for (const entry of reviews) {
+      assert.equal(entry.payload.seedKey, entry.sourceReviewId);
       assert.equal(entry.payload.verifiedPurchase, false);
       assert.equal('userId' in entry.payload, false);
       assert.equal('verifiedOrderId' in entry.payload, false);

@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import {
   ArrowLeft,
+  Clock,
   CreditCard,
   Info,
   MapPin,
@@ -11,16 +12,29 @@ import {
   Truck,
 } from 'lucide-react';
 import { getItemPreviewTint } from '@/lib/checkout';
-import { findOwnedOrderByNumber } from '@/lib/customerIsolation';
 import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
+import { isOrderPaymentPending } from '@/lib/orderShared';
+import { useOrderDetailQuery } from '@/hooks/useOrders';
 import { useAuth } from '@/context/AuthContext';
-import { useStore } from '@/context/StoreContext';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 export function AccountOrderDetailClient({ orderId }: { orderId: string }) {
-  const { currentUser } = useAuth();
-  const { orderHistory } = useStore();
-  const order = findOwnedOrderByNumber(orderHistory, orderId, currentUser?.id);
+  const { hasHydrated, currentUser } = useAuth();
+  const detailQuery = useOrderDetailQuery(
+    currentUser?.id ?? null,
+    orderId,
+    hasHydrated
+  );
+
+  if (!hasHydrated || detailQuery.isPending) {
+    return (
+      <div className="rounded-2xl border border-gray-200 bg-white p-10 text-center text-sm text-gray-500">
+        Loading order details...
+      </div>
+    );
+  }
+
+  const order = detailQuery.data?.order ?? null;
 
   if (!order) {
     return (
@@ -31,7 +45,7 @@ export function AccountOrderDetailClient({ orderId }: { orderId: string }) {
             Order #{orderId} not found
           </h2>
           <p className="text-xs sm:text-sm text-gray-600 mt-1">
-            This order could not be found in your saved browser order history.
+            This order could not be found in your account order history.
           </p>
         </div>
         <Link
@@ -46,6 +60,7 @@ export function AccountOrderDetailClient({ orderId }: { orderId: string }) {
   }
 
   const totalCount = order.items.reduce((sum, item) => sum + item.quantity, 0);
+  const isPaymentPending = isOrderPaymentPending(order.paymentStatus);
 
   return (
     <div className="space-y-6">
@@ -74,21 +89,51 @@ export function AccountOrderDetailClient({ orderId }: { orderId: string }) {
             className="self-start sm:self-auto inline-flex items-center gap-1.5 px-4 py-2 rounded-full border border-gray-300 bg-white text-xs font-bold text-gray-800 hover:bg-gray-50 transition-colors cursor-pointer print:hidden"
           >
             <Printer className="w-3.5 h-3.5" />
-            <span>Print Demo Receipt</span>
+            <span>Print Order Summary</span>
           </button>
         </div>
 
         <div className="rounded-xl border border-sky-200 bg-sky-50/90 px-4 py-3 flex items-start gap-2.5 text-xs text-slate-800">
-          <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+          {isPaymentPending ? (
+            <Clock className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+          ) : (
+            <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+          )}
           <div>
             <p className="font-bold text-slate-950">
-              Payment Demonstration Status: {order.paymentSummary.label}
+              {isPaymentPending
+                ? `Payment Status: Pending Verification (${order.paymentSummary.label})`
+                : `Payment Status: ${order.paymentSummary.label}`}
             </p>
             <p className="mt-0.5 text-slate-700">
-              This order was placed using the frontend demonstration checkout. No real charge occurred.
+              {isPaymentPending
+                ? 'This order record is persisted with payment authorization pending in this demo workflow. No real charge occurred and no card credentials are stored.'
+                : 'This order was placed using the demonstration checkout. No real financial charge occurred.'}
             </p>
           </div>
         </div>
+
+        {order.statusHistory && order.statusHistory.length > 0 && (
+          <div className="border-t border-gray-100 pt-3">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-gray-500 mb-2">
+              Order Activity
+            </h3>
+            <ul className="space-y-1.5 text-xs text-gray-700">
+              {order.statusHistory.map((entry, idx) => (
+                <li
+                  key={`${entry.status}-${entry.timestamp}-${idx}`}
+                  className="flex flex-wrap items-center justify-between gap-2"
+                >
+                  <span className="font-semibold text-gray-900">
+                    {entry.status}
+                    {entry.note ? ` — ${entry.note}` : ''}
+                  </span>
+                  <span className="text-gray-500">{entry.timestamp}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </section>
 
       {/* Eyewear Line Items */}
@@ -270,7 +315,7 @@ export function AccountOrderDetailClient({ orderId }: { orderId: string }) {
             </div>
             <div className="pt-3 border-t border-gray-200 flex items-baseline justify-between">
               <span className="font-display font-extrabold text-base text-gray-950">
-                Total Paid (Demo)
+                {isPaymentPending ? 'Order Total (Pending Payment)' : 'Total Paid (Demo)'}
               </span>
               <span className="font-display font-extrabold text-2xl text-gray-950 tabular-nums">
                 ${order.pricing.total.toFixed(2)}

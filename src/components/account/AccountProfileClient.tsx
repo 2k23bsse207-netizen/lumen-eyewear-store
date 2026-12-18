@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { CheckCircle2, Save } from 'lucide-react';
+import { ApiClientError } from '@/lib/api/client';
 import { useAuth } from '@/context/AuthContext';
 
 export function AccountProfileClient() {
@@ -13,6 +14,7 @@ export function AccountProfileClient() {
   const [preferredPd, setPreferredPd] = useState(currentUser?.preferredPd || '');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [savedNotice, setSavedNotice] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -25,8 +27,10 @@ export function AccountProfileClient() {
 
   if (!currentUser) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submitting) return;
+
     const nextErrors: Record<string, string> = {};
     if (!firstName.trim()) nextErrors.firstName = 'First name is required.';
     if (!lastName.trim()) nextErrors.lastName = 'Last name is required.';
@@ -40,15 +44,33 @@ export function AccountProfileClient() {
       return;
     }
 
-    updateProfile({
-      ...currentUser,
-      firstName: firstName.trim(),
-      lastName: lastName.trim(),
-      email: email.trim(),
-      phone: phone.trim(),
-      preferredPd: preferredPd.trim(),
-    });
-    setSavedNotice(true);
+    setSubmitting(true);
+    setErrors({});
+    setSavedNotice(false);
+    try {
+      await updateProfile({
+        ...currentUser,
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        email: email.trim(),
+        phone: phone.trim(),
+        preferredPd: preferredPd.trim(),
+      });
+      setSavedNotice(true);
+    } catch (err) {
+      if (err instanceof ApiClientError && err.status === 409) {
+        setErrors({ email: err.message });
+      } else {
+        setErrors({
+          form:
+            err instanceof ApiClientError
+              ? err.message
+              : 'Unable to save profile right now. Please try again.',
+        });
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const inputClass = (errKey: string) =>
@@ -65,7 +87,7 @@ export function AccountProfileClient() {
           Profile Details
         </h2>
         <p className="text-xs sm:text-sm text-gray-600 mt-1">
-          Update your contact details and optional pupillary distance preference stored locally for this demo account.
+          Update your contact details and optional pupillary distance preference saved to your account.
         </p>
       </div>
 
@@ -75,7 +97,16 @@ export function AccountProfileClient() {
           className="rounded-xl border border-emerald-200 bg-[#EBF7F4] px-4 py-3 flex items-center gap-2 text-xs font-semibold text-emerald-900"
         >
           <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
-          <span>Profile changes saved to your demo account.</span>
+          <span>Profile changes saved to your account.</span>
+        </div>
+      )}
+
+      {errors.form && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-semibold text-rose-800"
+        >
+          {errors.form}
         </div>
       )}
 
@@ -95,7 +126,9 @@ export function AccountProfileClient() {
               onChange={(e) => {
                 setFirstName(e.target.value);
                 setSavedNotice(false);
-                if (errors.firstName) setErrors((p) => ({ ...p, firstName: '' }));
+                if (errors.firstName || errors.form) {
+                  setErrors((p) => ({ ...p, firstName: '', form: '' }));
+                }
               }}
               className={inputClass('firstName')}
             />
@@ -118,7 +151,9 @@ export function AccountProfileClient() {
               onChange={(e) => {
                 setLastName(e.target.value);
                 setSavedNotice(false);
-                if (errors.lastName) setErrors((p) => ({ ...p, lastName: '' }));
+                if (errors.lastName || errors.form) {
+                  setErrors((p) => ({ ...p, lastName: '', form: '' }));
+                }
               }}
               className={inputClass('lastName')}
             />
@@ -142,7 +177,9 @@ export function AccountProfileClient() {
             onChange={(e) => {
               setEmail(e.target.value);
               setSavedNotice(false);
-              if (errors.email) setErrors((p) => ({ ...p, email: '' }));
+              if (errors.email || errors.form) {
+                setErrors((p) => ({ ...p, email: '', form: '' }));
+              }
             }}
             className={inputClass('email')}
           />
@@ -196,10 +233,11 @@ export function AccountProfileClient() {
         <div className="pt-2">
           <button
             type="submit"
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] transition-colors cursor-pointer"
+            disabled={submitting}
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] disabled:opacity-60 transition-colors cursor-pointer"
           >
             <Save className="w-4 h-4" />
-            <span>Save Profile</span>
+            <span>{submitting ? 'Saving...' : 'Save Profile'}</span>
           </button>
         </div>
       </form>

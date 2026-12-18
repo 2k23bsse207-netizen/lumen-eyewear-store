@@ -974,59 +974,6 @@ export const PRODUCT_REVIEWS: ProductReview[] = [
   },
 ];
 
-export function getReviewsForProduct(
-  productId: string,
-  customReviews: ProductReview[] = []
-): ProductReview[] {
-  const custom = customReviews.filter((r) => r.productId === productId);
-  const seeded = PRODUCT_REVIEWS.filter((r) => r.productId === productId);
-  return [...custom, ...seeded];
-}
-
-export function computeReviewStats(
-  product: EyewearProduct,
-  reviews: ProductReview[],
-  hasCustomReviews: boolean
-) {
-  const totalCount = reviews.length;
-  const counts: Record<1 | 2 | 3 | 4 | 5, number> = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
-  let sum = 0;
-
-  for (const r of reviews) {
-    counts[r.rating] += 1;
-    sum += r.rating;
-  }
-
-  const averageRating =
-    totalCount > 0 && hasCustomReviews
-      ? Number((sum / totalCount).toFixed(1))
-      : product.rating;
-
-  const fitScores = reviews
-    .filter((r) => r.fit)
-    .map((r) => (r.fit === 'Tight' ? 15 : r.fit === 'Loose' ? 85 : 50));
-  const fitPosition =
-    fitScores.length > 0
-      ? Math.round(fitScores.reduce((a, b) => a + b, 0) / fitScores.length)
-      : 50;
-
-  const qualityScores = reviews
-    .filter((r) => r.quality)
-    .map((r) => (r.quality === 'Low' ? 20 : r.quality === 'Average' ? 58 : 92));
-  const qualityPosition =
-    qualityScores.length > 0
-      ? Math.round(qualityScores.reduce((a, b) => a + b, 0) / qualityScores.length)
-      : 88;
-
-  return {
-    averageRating,
-    totalCount,
-    counts,
-    fitPosition,
-    qualityPosition,
-  };
-}
-
 export const COLLECTIONS: CollectionDefinition[] = [
   {
     slug: 'friends-and-family-sale',

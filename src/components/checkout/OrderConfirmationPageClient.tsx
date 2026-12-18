@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import {
   CheckCircle2,
+  Clock,
   CreditCard,
   Info,
   MapPin,
@@ -13,15 +14,35 @@ import {
 import { getItemPreviewTint } from '@/lib/checkout';
 import { isLastOrderVisibleForUser } from '@/lib/customerIsolation';
 import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
+import { isOrderPaymentPending } from '@/lib/orderShared';
+import { useLastOrderQuery, useOrderDetailQuery } from '@/hooks/useOrders';
 import { useAuth } from '@/context/AuthContext';
-import { useStore } from '@/context/StoreContext';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
-export function OrderConfirmationPageClient() {
-  const { hasHydrated, lastOrder } = useStore();
-  const { currentUser, setAuthRedirectPath } = useAuth();
+export function OrderConfirmationPageClient({
+  orderNumber,
+}: {
+  orderNumber?: string;
+}) {
+  const { hasHydrated: authHydrated, currentUser, setAuthRedirectPath } = useAuth();
+  const viewerId = currentUser?.id ?? null;
 
-  if (!hasHydrated) {
+  const trimmedOrderNumber = orderNumber?.trim() || '';
+  const detailQuery = useOrderDetailQuery(
+    viewerId,
+    trimmedOrderNumber,
+    authHydrated && trimmedOrderNumber.length > 0
+  );
+  const lastOrderQuery = useLastOrderQuery(
+    viewerId,
+    authHydrated && trimmedOrderNumber.length === 0
+  );
+
+  const isLoading =
+    !authHydrated ||
+    (trimmedOrderNumber ? detailQuery.isPending : lastOrderQuery.isPending);
+
+  if (isLoading) {
     return (
       <section className="max-w-[820px] mx-auto px-4 lg:px-8 py-14 sm:py-20">
         <div className="rounded-2xl border border-gray-200 bg-[#F8FAFB] p-8 sm:p-12 text-center text-sm text-gray-500">
@@ -31,9 +52,14 @@ export function OrderConfirmationPageClient() {
     );
   }
 
-  const visibleOrder = isLastOrderVisibleForUser(lastOrder, currentUser?.id)
-    ? lastOrder
-    : null;
+  const resolvedOrder = trimmedOrderNumber
+    ? detailQuery.data?.order ?? null
+    : lastOrderQuery.data?.order ?? null;
+
+  const visibleOrder =
+    resolvedOrder && isLastOrderVisibleForUser(resolvedOrder, currentUser?.id)
+      ? resolvedOrder
+      : null;
 
   if (!visibleOrder) {
     return (
@@ -43,12 +69,29 @@ export function OrderConfirmationPageClient() {
             <ShoppingBag className="w-6 h-6" />
           </div>
           <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-gray-950">
-            No recent order found
+            {trimmedOrderNumber
+              ? `Order #${trimmedOrderNumber.replace(/^#/, '').toUpperCase()} not found`
+              : 'No recent order found'}
           </h1>
           <p className="text-sm text-gray-600 max-w-md mx-auto">
-            Your order confirmation details will appear here after placing a demonstration order from checkout.
+            {trimmedOrderNumber && !currentUser
+              ? 'Sign in if this order belongs to your registered customer account, or place a new order from checkout.'
+              : 'Your order confirmation details will appear here after placing a demonstration order from checkout.'}
           </p>
-          <div className="pt-2">
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
+            {trimmedOrderNumber && !currentUser && (
+              <Link
+                href="/login"
+                onClick={() =>
+                  setAuthRedirectPath(
+                    `/order-confirmation?orderNumber=${encodeURIComponent(trimmedOrderNumber)}`
+                  )
+                }
+                className="inline-block px-6 py-3 rounded-full border border-[#054A50] text-[#054A50] bg-white text-sm font-bold hover:bg-[#F2F9FA] transition-colors"
+              >
+                Sign In to View Order
+              </Link>
+            )}
             <Link
               href="/"
               className="inline-block px-7 py-3 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] transition-colors"
@@ -62,6 +105,7 @@ export function OrderConfirmationPageClient() {
   }
 
   const order = visibleOrder;
+  const isPaymentPending = isOrderPaymentPending(order.paymentStatus);
 
   return (
     <div className="bg-[#F8FAFB] border-t border-gray-200/80">
@@ -75,7 +119,9 @@ export function OrderConfirmationPageClient() {
               </div>
               <div>
                 <p className="text-xs font-bold uppercase tracking-wider text-[#054A50]">
-                  Demo Order Confirmed
+                  {isPaymentPending
+                    ? 'Order Created — Payment Pending (Demo)'
+                    : 'Demo Order Confirmed'}
                 </p>
                 <h1 className="font-display font-extrabold text-2xl sm:text-3xl text-gray-950 mt-0.5">
                   Thank you, {order.contact.firstName}!
@@ -110,7 +156,7 @@ export function OrderConfirmationPageClient() {
                 className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-full border border-gray-300 bg-white text-xs font-bold text-gray-800 hover:bg-gray-50 transition-colors cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
-                <span>Print Receipt</span>
+                <span>Print Summary</span>
               </button>
               <Link
                 href="/"
@@ -121,15 +167,23 @@ export function OrderConfirmationPageClient() {
             </div>
           </div>
 
-          {/* Explicit Payment Demo Banner */}
+          {/* Explicit Payment Demo / Pending Verification Banner */}
           <div className="rounded-xl border border-sky-200 bg-sky-50/90 px-4 py-3.5 flex items-start gap-3 text-xs text-slate-800">
-            <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+            {isPaymentPending ? (
+              <Clock className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+            ) : (
+              <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
+            )}
             <div>
               <p className="font-bold text-slate-950">
-                Payment Status: Demonstration Complete (No Real Charge)
+                {isPaymentPending
+                  ? 'Payment Status: Pending Verification (Demo — No Real Charge)'
+                  : 'Payment Status: Verified (Demo)'}
               </p>
               <p className="mt-0.5 text-slate-700 leading-relaxed">
-                This confirmation is a frontend demonstration only. No real payment was processed, no card details were stored, and no physical shipment was scheduled.
+                {isPaymentPending
+                  ? 'Your order and custom eyewear specifications are saved on the server. Payment authorization remains pending in this demo phase—no real payment was processed and card numbers or CVV are never stored.'
+                  : 'This demonstration order has been recorded. No real financial charge occurred and no card credentials were stored.'}
               </p>
             </div>
           </div>
@@ -173,7 +227,9 @@ export function OrderConfirmationPageClient() {
             </h2>
 
             <div className="rounded-xl bg-[#F8FAFB] border border-gray-200/80 px-3.5 py-2.5 text-xs">
-              <span className="text-gray-500 block">Payment Method (Demo)</span>
+              <span className="text-gray-500 block">
+                {isPaymentPending ? 'Payment Method (Pending Demo)' : 'Payment Method (Demo)'}
+              </span>
               <span className="font-bold text-gray-950 mt-0.5 block">
                 {order.paymentSummary.label}
               </span>
@@ -204,7 +260,7 @@ export function OrderConfirmationPageClient() {
               </div>
               <div className="pt-3 border-t border-gray-200 flex items-baseline justify-between">
                 <span className="font-display font-extrabold text-base text-gray-950">
-                  Final Total
+                  {isPaymentPending ? 'Order Total (Pending Payment)' : 'Final Total'}
                 </span>
                 <span className="font-display font-extrabold text-2xl text-gray-950 tabular-nums">
                   ${order.pricing.total.toFixed(2)}
@@ -214,10 +270,10 @@ export function OrderConfirmationPageClient() {
           </section>
         </div>
 
-        {/* Purchased Items */}
+        {/* Ordered Items */}
         <section className="rounded-2xl border border-gray-200 bg-white p-6 space-y-4">
           <h2 className="font-display font-extrabold text-base text-gray-950 border-b border-gray-100 pb-3">
-            Purchased Eyewear ({order.items.reduce((s, i) => s + i.quantity, 0)})
+            Ordered Eyewear ({order.items.reduce((s, i) => s + i.quantity, 0)})
           </h2>
 
           <div className="divide-y divide-gray-100">

@@ -3,14 +3,25 @@ import { assertSameOrigin } from '@/lib/api/security';
 import {
   ensureGuestScopeId,
   GUEST_SCOPE_COOKIE_NAME,
+  GUEST_SCOPE_TTL_MS,
   readCookie,
   resolveSession,
   SESSION_COOKIE_NAME,
+  sessionCookieAttributes,
   type SessionRecord,
   type SessionStore,
 } from '@/lib/api/session';
 import { mongoSessionStore } from '@/lib/db/sessionStore';
+import {
+  mongoUserStore,
+  type AccountRecord,
+  type AccountUserStore,
+} from '@/lib/db/userStore';
+import { mongoCartStore } from '@/lib/db/cartStore';
+import { mongoWishlistStore } from '@/lib/db/wishlistStore';
+import { authRateLimiter, type RateLimiter } from '@/lib/api/rateLimit';
 import { UserModel, type UserRole, type UserAccountStatus } from '@/models/User';
+import type { NextResponse } from 'next/server';
 
 export interface SessionContext {
   session: SessionRecord | null;
@@ -27,6 +38,13 @@ export interface AuthDeps extends SessionDeps {
   findUser(userId: string): Promise<{ role: UserRole; status: UserAccountStatus } | null>;
 }
 
+export interface AccountDeps extends SessionDeps {
+  userStore: AccountUserStore;
+  rateLimiter: RateLimiter;
+  mergeGuestCart?: (guestSessionId: string, userId: string) => Promise<void>;
+  mergeGuestFavorites?: (userId: string, productIds: string[]) => Promise<string[]>;
+}
+
 export async function resolveSessionContext(
   request: Request,
   deps: SessionDeps
@@ -38,28 +56,47 @@ export async function resolveSessionContext(
   return { session, guestScope };
 }
 
-export type SessionHandler = (
+export type SessionHandler<RouteContext = unknown> = (
   ctx: SessionContext,
-  request: Request
+  request: Request,
+  routeContext?: RouteContext
 ) => Promise<Response>;
 
 /**
  * Route wrapper: CSRF check on mutations, session + guest-scope resolution,
  * and shared error-envelope mapping for anything the handler throws.
  */
-export function withSession(
-  handler: SessionHandler,
+export function withSession<RouteContext = unknown>(
+  handler: SessionHandler<RouteContext>,
   deps: SessionDeps
-): (request: Request) => Promise<Response> {
-  return async (request: Request): Promise<Response> => {
+): (request: Request, routeContext?: RouteContext) => Promise<Response> {
+  return async (request: Request, routeContext?: RouteContext): Promise<Response> => {
     try {
       assertSameOrigin(request);
       const ctx = await resolveSessionContext(request, deps);
-      return await handler(ctx, request);
+      return await handler(ctx, request, routeContext);
     } catch (error) {
       return errorToResponse(error);
     }
   };
+}
+
+/**
+ * Server-side customer check: requires an active DB session mapped to an active
+ * User document. Rejects anonymous, missing, inactive, or suspended users with 401.
+ */
+export async function requireActiveUser(
+  ctx: SessionContext,
+  deps: Pick<AccountDeps, 'userStore'>
+): Promise<AccountRecord> {
+  if (!ctx.session) {
+    throw new ApiError('Authentication required.', 401);
+  }
+  const account = await deps.userStore.findById(ctx.session.userId);
+  if (!account || account.status !== 'active') {
+    throw new ApiError('Authentication required.', 401);
+  }
+  return account;
 }
 
 /**
@@ -76,6 +113,27 @@ export async function requireAdmin(
   const user = await deps.findUser(ctx.session.userId);
   if (!user || user.role !== 'admin' || user.status !== 'active') {
     throw new ApiError('Administrator access required.', 403);
+  }
+}
+
+export function attachGuestScopeCookie(
+  response: NextResponse,
+  ctx: SessionContext
+): void {
+  if (ctx.guestScope.changed) {
+    response.cookies.set(
+      GUEST_SCOPE_COOKIE_NAME,
+      ctx.guestScope.id,
+      sessionCookieAttributes(GUEST_SCOPE_TTL_MS)
+    );
+  }
+}
+
+export async function parseJsonBody(request: Request): Promise<unknown> {
+  try {
+    return await request.json();
+  } catch {
+    throw new ApiError('Invalid JSON request body.', 400);
   }
 }
 
@@ -96,4 +154,14 @@ export const defaultSessionDeps: SessionDeps = { sessionStore: mongoSessionStore
 export const defaultAuthDeps: AuthDeps = {
   ...defaultSessionDeps,
   findUser: mongoFindUser,
+};
+
+export const defaultAccountDeps: AccountDeps = {
+  ...defaultSessionDeps,
+  userStore: mongoUserStore,
+  rateLimiter: authRateLimiter,
+  mergeGuestCart: (guestSessionId, userId) =>
+    mongoCartStore.mergeGuestToUserCart(guestSessionId, userId),
+  mergeGuestFavorites: (userId, productIds) =>
+    mongoWishlistStore.mergeFavorites(userId, productIds),
 };

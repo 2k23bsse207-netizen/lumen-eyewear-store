@@ -294,7 +294,7 @@ export const Header = memo(function Header({
                       <div className="px-4 py-2.5 border-b border-gray-100">
                         <p className="text-xs font-bold text-gray-950">Customer Account</p>
                         <p className="text-[11px] text-gray-500">
-                          Demo authentication · Saved locally
+                          Sign in or manage your account
                         </p>
                       </div>
                       <Link

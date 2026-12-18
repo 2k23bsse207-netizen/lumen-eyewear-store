@@ -6,11 +6,13 @@ import {
   FrameSwatchSchema,
   isValidSafeImageUrl,
   LENS_TINT_ENUM,
+  ProductImageAssetSchema,
+  type StoredFrameSwatch,
+  type StoredProductImageAsset,
 } from '@/models/subschemas';
 import type {
   FrameShape,
   FrameSpecifications,
-  FrameSwatch,
   LensTintType,
 } from '@/types/eyewear';
 
@@ -37,10 +39,12 @@ export interface IProduct {
   badge?: string;
   deliveryNote: string;
   imageUrl?: string;
+  coverImageId?: string;
+  galleryImages?: StoredProductImageAsset[];
   images: string[];
   features: string[];
   specifications: FrameSpecifications;
-  swatches: FrameSwatch[];
+  swatches: StoredFrameSwatch[];
   rating: number;
   reviewCount: number;
   createdAt?: Date;
@@ -128,6 +132,14 @@ const productSchema = new Schema<IProduct>(
         message: 'imageUrl must be a valid http(s) URL or root-relative / path.',
       },
     },
+    coverImageId: {
+      type: String,
+      trim: true,
+    },
+    galleryImages: {
+      type: [ProductImageAssetSchema],
+      default: [],
+    },
     images: {
       type: [{ type: String, trim: true }],
       default: [],
@@ -148,7 +160,7 @@ const productSchema = new Schema<IProduct>(
       type: [FrameSwatchSchema],
       required: true,
       validate: {
-        validator: (swatches: FrameSwatch[]) =>
+        validator: (swatches: StoredFrameSwatch[]) =>
           Array.isArray(swatches) && swatches.length > 0,
         message: 'Product must include at least one frame color swatch.',
       },
@@ -182,6 +194,37 @@ productSchema.pre('validate', function () {
     this.originalPrice <= this.price
   ) {
     throw new Error('originalPrice must be greater than active price.');
+  }
+
+  const gallery = Array.isArray(this.galleryImages) ? this.galleryImages : [];
+  const seenIds = new Set<string>();
+  for (const img of gallery) {
+    if (seenIds.has(img.id)) {
+      throw new Error(`Duplicate gallery image asset id "${img.id}".`);
+    }
+    seenIds.add(img.id);
+  }
+
+  if (this.coverImageId) {
+    const matched = gallery.find((img) => img.id === this.coverImageId);
+    if (!matched) {
+      throw new Error(
+        `Product coverImageId "${this.coverImageId}" must reference an image in galleryImages.`
+      );
+    }
+    this.imageUrl = matched.url;
+  } else if (!this.imageUrl) {
+    if (gallery.length > 0) {
+      const sorted = [...gallery].sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+      if (sorted[0]?.url) {
+        this.imageUrl = sorted[0].url;
+      }
+    } else if (Array.isArray(this.images) && this.images.length > 0) {
+      const firstLegacy = this.images.find((u) => typeof u === 'string' && u.trim().length > 0);
+      if (firstLegacy) {
+        this.imageUrl = firstLegacy.trim();
+      }
+    }
   }
 });
 

@@ -3,9 +3,12 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Eye, EyeOff, Info, UserPlus } from 'lucide-react';
+import { ArrowLeft, Eye, EyeOff, UserPlus } from 'lucide-react';
+import { ApiClientError } from '@/lib/api/client';
 import { useAuth } from '@/context/AuthContext';
 import { AuthLayout } from '@/components/auth/AuthLayout';
+
+const MIN_PASSWORD_LENGTH = 10;
 
 export function CreateAccountPageClient() {
   const router = useRouter();
@@ -22,14 +25,15 @@ export function CreateAccountPageClient() {
 
   const clearError = (key: string) => {
     setErrors((prev) => {
-      if (!prev[key]) return prev;
+      if (!prev[key] && !prev.form) return prev;
       const next = { ...prev };
       delete next[key];
+      delete next.form;
       return next;
     });
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
 
@@ -39,8 +43,8 @@ export function CreateAccountPageClient() {
     if (!email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
       nextErrors.email = 'Enter a valid email address.';
     }
-    if (password.trim().length < 6) {
-      nextErrors.password = 'Password must be at least 6 characters.';
+    if (password.trim().length < MIN_PASSWORD_LENGTH) {
+      nextErrors.password = `Password must be at least ${MIN_PASSWORD_LENGTH} characters.`;
     }
     if (confirmPassword !== password) {
       nextErrors.confirmPassword = 'Passwords do not match.';
@@ -52,15 +56,31 @@ export function CreateAccountPageClient() {
     }
 
     setSubmitting(true);
-    createAccount({
-      firstName,
-      lastName,
-      email,
-      phone,
-    });
-    const dest = authRedirectPath || '/account';
-    setAuthRedirectPath(null);
-    router.push(dest);
+    setErrors({});
+    try {
+      await createAccount({
+        firstName: firstName.trim(),
+        lastName: lastName.trim(),
+        email: email.trim(),
+        phone: phone.trim(),
+        password,
+      });
+      const dest = authRedirectPath || '/account';
+      setAuthRedirectPath(null);
+      router.push(dest);
+    } catch (err) {
+      if (err instanceof ApiClientError) {
+        if (err.status === 409) {
+          setErrors({ email: err.message });
+        } else {
+          setErrors({ form: err.message });
+        }
+      } else {
+        setErrors({ form: 'Unable to create your account right now. Please try again.' });
+      }
+    } finally {
+      setSubmitting(false);
+    }
   };
 
   const inputClass = (errKey: string) =>
@@ -72,19 +92,18 @@ export function CreateAccountPageClient() {
 
   return (
     <AuthLayout
-      kicker="Create Demo Account"
+      kicker="Customer Account"
       title="Join Lumen Eyewear"
-      subtitle="Save shipping addresses, manage preferences, and track your demo eyewear orders."
+      subtitle="Save shipping addresses, manage preferences, and track your eyewear orders."
     >
-      <div className="rounded-xl border border-sky-200 bg-sky-50/90 px-3.5 py-3 flex items-start gap-2.5 text-xs text-slate-800">
-        <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
-        <div>
-          <p className="font-bold text-slate-950">Frontend Demo Account Setup</p>
-          <p className="mt-0.5 text-slate-700 leading-relaxed">
-            Profile data is saved locally in your browser. Passwords are validated in-memory for demo purposes only.
-          </p>
+      {errors.form && (
+        <div
+          role="alert"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-800"
+        >
+          {errors.form}
         </div>
-      </div>
+      )}
 
       <form onSubmit={handleSubmit} noValidate className="space-y-4">
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -197,7 +216,7 @@ export function CreateAccountPageClient() {
                   setPassword(e.target.value);
                   clearError('password');
                 }}
-                placeholder="6+ characters"
+                placeholder="10+ characters"
                 className={`${inputClass('password')} pr-10`}
               />
               <button

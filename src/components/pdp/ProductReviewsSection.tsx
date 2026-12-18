@@ -1,8 +1,20 @@
 'use client';
 
-import { useMemo, useState } from 'react';
-import { CheckCircle2, MessageSquarePlus, Star, ThumbsUp, X } from 'lucide-react';
-import { computeReviewStats } from '@/lib/data';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import {
+  CheckCircle2,
+  Lock,
+  MessageSquarePlus,
+  Star,
+  ThumbsUp,
+  X,
+} from 'lucide-react';
+import type {
+  CreateReviewInput,
+  ReviewSortOption,
+  ReviewStats,
+} from '@/lib/reviewsShared';
 import {
   EyewearProduct,
   ProductReview,
@@ -13,28 +25,55 @@ import {
 interface ProductReviewsSectionProps {
   product: EyewearProduct;
   reviews: ProductReview[];
-  hasCustomReviews: boolean;
+  stats: ReviewStats;
   helpfulIds: string[];
-  onToggleHelpful: (reviewId: string) => void;
-  onSubmitReview: (newReview: Omit<ProductReview, 'id' | 'date' | 'helpfulCount'>) => void;
+  sortBy: ReviewSortOption;
+  starFilter: number | null;
+  verifiedOnly: boolean;
+  onSortChange: (sort: ReviewSortOption) => void;
+  onStarFilterChange: (stars: number | null) => void;
+  onVerifiedOnlyChange: (verifiedOnly: boolean) => void;
+  isLoading?: boolean;
+  isFetching?: boolean;
+  errorMessage?: string | null;
+  onRetry?: () => void;
+  isAuthenticated: boolean;
+  defaultAuthorName?: string;
+  hasViewerReviewed: boolean;
+  isSubmitting: boolean;
+  pendingHelpfulReviewId: string | null;
+  onToggleHelpful: (reviewId: string) => Promise<void> | void;
+  onSubmitReview: (input: CreateReviewInput) => Promise<void>;
+  onPrepareAuthRedirect: () => void;
 }
-
-type ReviewSortOption = 'newest' | 'highest' | 'lowest';
 
 export function ProductReviewsSection({
   product,
   reviews,
-  hasCustomReviews,
+  stats,
   helpfulIds,
+  sortBy,
+  starFilter,
+  verifiedOnly,
+  onSortChange,
+  onStarFilterChange,
+  onVerifiedOnlyChange,
+  isLoading = false,
+  isFetching = false,
+  errorMessage = null,
+  onRetry,
+  isAuthenticated,
+  defaultAuthorName = '',
+  hasViewerReviewed,
+  isSubmitting,
+  pendingHelpfulReviewId,
   onToggleHelpful,
   onSubmitReview,
+  onPrepareAuthRedirect,
 }: ProductReviewsSectionProps) {
-  const [sortBy, setSortBy] = useState<ReviewSortOption>('newest');
-  const [starFilter, setStarFilter] = useState<number | null>(null);
-  const [verifiedOnly, setVerifiedOnly] = useState(false);
-
   const [formOpen, setFormOpen] = useState(false);
-  const [author, setAuthor] = useState('');
+  const [authNoticeVisible, setAuthNoticeVisible] = useState(false);
+  const [author, setAuthor] = useState(defaultAuthorName);
   const [rating, setRating] = useState<1 | 2 | 3 | 4 | 5>(5);
   const [title, setTitle] = useState('');
   const [comment, setComment] = useState('');
@@ -43,55 +82,76 @@ export function ProductReviewsSection({
   const [formError, setFormError] = useState<string | null>(null);
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
 
-  const stats = useMemo(
-    () => computeReviewStats(product, reviews, hasCustomReviews),
-    [product, reviews, hasCustomReviews]
-  );
-
-  const visibleReviews = useMemo(() => {
-    const filtered = reviews.filter((r) => {
-      if (starFilter !== null && r.rating !== starFilter) return false;
-      if (verifiedOnly && !r.verifiedPurchase) return false;
-      return true;
-    });
-
-    const sorted = [...filtered];
-    if (sortBy === 'highest') {
-      sorted.sort((a, b) => b.rating - a.rating);
-    } else if (sortBy === 'lowest') {
-      sorted.sort((a, b) => a.rating - b.rating);
+  useEffect(() => {
+    if (defaultAuthorName && !author) {
+      setAuthor(defaultAuthorName);
     }
-    return sorted;
-  }, [reviews, starFilter, verifiedOnly, sortBy]);
+  }, [defaultAuthorName, author]);
 
-  const handleFormSubmit = (e: React.FormEvent) => {
+  useEffect(() => {
+    if (isAuthenticated) {
+      setAuthNoticeVisible(false);
+    }
+  }, [isAuthenticated]);
+
+  const handleOpenWriteForm = () => {
+    setFormError(null);
+    if (!isAuthenticated) {
+      onPrepareAuthRedirect();
+      setAuthNoticeVisible((prev) => !prev);
+      setFormOpen(false);
+      return;
+    }
+    setFormOpen((prev) => !prev);
+  };
+
+  const handleHelpfulClick = (reviewId: string) => {
+    if (!isAuthenticated) {
+      onPrepareAuthRedirect();
+      setAuthNoticeVisible(true);
+    }
+    void onToggleHelpful(reviewId);
+  };
+
+  const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!author.trim() || !title.trim() || !comment.trim()) {
-      setFormError('Please enter your name, review headline, and feedback.');
+    if (!isAuthenticated) {
+      onPrepareAuthRedirect();
+      setAuthNoticeVisible(true);
+      return;
+    }
+    if (!title.trim() || !comment.trim()) {
+      setFormError('Please enter a review headline and your feedback.');
       return;
     }
 
-    onSubmitReview({
-      productId: product.id,
-      author: author.trim(),
-      rating,
-      title: title.trim(),
-      comment: comment.trim(),
-      verifiedPurchase: true,
-      fit,
-      quality,
-    });
-
-    setAuthor('');
-    setTitle('');
-    setComment('');
-    setRating(5);
-    setFit('True to Size');
-    setQuality('High');
     setFormError(null);
-    setFormOpen(false);
-    setSubmittedSuccess(true);
-    setTimeout(() => setSubmittedSuccess(false), 3200);
+    try {
+      await onSubmitReview({
+        rating,
+        title: title.trim(),
+        comment: comment.trim(),
+        ...(author.trim() ? { author: author.trim() } : {}),
+        fit,
+        quality,
+      });
+
+      setTitle('');
+      setComment('');
+      setRating(5);
+      setFit('True to Size');
+      setQuality('High');
+      setFormError(null);
+      setFormOpen(false);
+      setSubmittedSuccess(true);
+      setTimeout(() => setSubmittedSuccess(false), 3200);
+    } catch (error) {
+      const msg =
+        error instanceof Error && error.message
+          ? error.message
+          : 'Unable to publish your review. Please check your entries and try again.';
+      setFormError(msg);
+    }
   };
 
   return (
@@ -107,18 +167,49 @@ export function ProductReviewsSection({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setFormOpen((prev) => !prev);
-              setFormError(null);
-            }}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors cursor-pointer"
-          >
-            <MessageSquarePlus className="w-4 h-4" />
-            <span>{formOpen ? 'Close Review Form' : 'Write a Review'}</span>
-          </button>
+          {hasViewerReviewed && isAuthenticated ? (
+            <span className="inline-flex items-center gap-2 px-4 py-2 rounded-full border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs font-semibold">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+              <span>You&apos;ve reviewed this frame</span>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={handleOpenWriteForm}
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors cursor-pointer"
+            >
+              <MessageSquarePlus className="w-4 h-4" />
+              <span>{formOpen ? 'Close Review Form' : 'Write a Review'}</span>
+            </button>
+          )}
         </div>
+
+        {authNoticeVisible && !isAuthenticated && (
+          <div className="mt-5 rounded-xl border border-[#054A50]/20 bg-[#F4F9FA] px-4 py-3.5 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 text-xs sm:text-sm text-gray-800">
+              <Lock className="w-4 h-4 text-[#054A50] shrink-0" />
+              <span>
+                Please sign in to write a review or vote reviews helpful.
+              </span>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <Link
+                href="/login"
+                onClick={onPrepareAuthRedirect}
+                className="px-4 py-1.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C]"
+              >
+                Sign In
+              </Link>
+              <Link
+                href="/register"
+                onClick={onPrepareAuthRedirect}
+                className="px-4 py-1.5 rounded-full border border-gray-300 bg-white text-gray-800 text-xs font-semibold hover:bg-gray-50"
+              >
+                Create Account
+              </Link>
+            </div>
+          </div>
+        )}
 
         {submittedSuccess && (
           <div className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs sm:text-sm text-emerald-900 flex items-center gap-2">
@@ -127,7 +218,7 @@ export function ProductReviewsSection({
           </div>
         )}
 
-        {formOpen && (
+        {formOpen && isAuthenticated && (
           <form
             onSubmit={handleFormSubmit}
             className="mt-6 rounded-2xl border border-gray-200 bg-[#F7FAFB] p-5 sm:p-6 space-y-5"
@@ -147,7 +238,10 @@ export function ProductReviewsSection({
             </div>
 
             {formError && (
-              <p className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2">
+              <p
+                role="alert"
+                className="text-xs font-semibold text-rose-700 bg-rose-50 border border-rose-200 rounded-lg px-3 py-2"
+              >
                 {formError}
               </p>
             )}
@@ -186,20 +280,22 @@ export function ProductReviewsSection({
                   How did it fit?
                 </label>
                 <div className="flex gap-2">
-                  {(['Tight', 'True to Size', 'Loose'] as ReviewFitRating[]).map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
-                      onClick={() => setFit(opt)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
-                        fit === opt
-                          ? 'bg-[#054A50] text-white border-[#054A50]'
-                          : 'bg-white text-gray-700 border-gray-300 hover:border-gray-500'
-                      }`}
-                    >
-                      {opt}
-                    </button>
-                  ))}
+                  {(['Tight', 'True to Size', 'Loose'] as ReviewFitRating[]).map(
+                    (opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setFit(opt)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
+                          fit === opt
+                            ? 'bg-[#054A50] text-white border-[#054A50]'
+                            : 'bg-white text-gray-700 border-gray-300 hover:border-gray-500'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    )
+                  )}
                 </div>
               </div>
 
@@ -208,20 +304,22 @@ export function ProductReviewsSection({
                   Frame Quality
                 </label>
                 <div className="flex gap-2">
-                  {(['Low', 'Average', 'High'] as ReviewQualityRating[]).map((opt) => (
-                    <button
-                      key={opt}
-                      type="button"
-                      onClick={() => setQuality(opt)}
-                      className={`px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
-                        quality === opt
-                          ? 'bg-[#054A50] text-white border-[#054A50]'
-                          : 'bg-white text-gray-700 border-gray-300 hover:border-gray-500'
-                      }`}
-                    >
-                      {opt}
-                    </button>
-                  ))}
+                  {(['Low', 'Average', 'High'] as ReviewQualityRating[]).map(
+                    (opt) => (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => setQuality(opt)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-semibold border cursor-pointer transition-colors ${
+                          quality === opt
+                            ? 'bg-[#054A50] text-white border-[#054A50]'
+                            : 'bg-white text-gray-700 border-gray-300 hover:border-gray-500'
+                        }`}
+                      >
+                        {opt}
+                      </button>
+                    )
+                  )}
                 </div>
               </div>
             </div>
@@ -232,14 +330,15 @@ export function ProductReviewsSection({
                   htmlFor="review-author"
                   className="block text-xs font-bold text-gray-800 mb-1.5"
                 >
-                  Your Name
+                  Display Name (optional)
                 </label>
                 <input
                   id="review-author"
                   type="text"
+                  maxLength={80}
                   value={author}
                   onChange={(e) => setAuthor(e.target.value)}
-                  placeholder="e.g. Alex D."
+                  placeholder={defaultAuthorName || 'e.g. Alex D.'}
                   className="w-full h-10 px-3.5 rounded-lg border border-gray-300 bg-white text-sm focus:outline-none focus:border-[#054A50]"
                 />
               </div>
@@ -253,6 +352,7 @@ export function ProductReviewsSection({
                 <input
                   id="review-title"
                   type="text"
+                  maxLength={160}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                   placeholder="Summarize your impression"
@@ -271,6 +371,7 @@ export function ProductReviewsSection({
               <textarea
                 id="review-comment"
                 rows={3}
+                maxLength={3000}
                 value={comment}
                 onChange={(e) => setComment(e.target.value)}
                 placeholder="How do these frames feel, look, and perform with your lenses?"
@@ -281,16 +382,18 @@ export function ProductReviewsSection({
             <div className="flex items-center justify-end gap-3">
               <button
                 type="button"
+                disabled={isSubmitting}
                 onClick={() => setFormOpen(false)}
-                className="px-4 py-2 rounded-full border border-gray-300 bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer"
+                className="px-4 py-2 rounded-full border border-gray-300 bg-white text-xs font-semibold text-gray-700 hover:bg-gray-50 cursor-pointer disabled:opacity-50"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-6 py-2 rounded-full bg-gray-950 text-white text-xs font-bold hover:bg-gray-800 cursor-pointer"
+                disabled={isSubmitting}
+                className="px-6 py-2 rounded-full bg-gray-950 text-white text-xs font-bold hover:bg-gray-800 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
               >
-                Submit Review
+                {isSubmitting ? 'Publishing...' : 'Submit Review'}
               </button>
             </div>
           </form>
@@ -319,7 +422,8 @@ export function ProductReviewsSection({
                   ))}
                 </div>
                 <p className="text-xs text-gray-600 mt-1 tabular-nums">
-                  {product.reviewCount} total ratings · {stats.totalCount} featured reviews
+                  {product.reviewCount} total ratings · {stats.totalCount} featured
+                  reviews
                 </p>
               </div>
             </div>
@@ -333,16 +437,20 @@ export function ProductReviewsSection({
               {([5, 4, 3, 2, 1] as const).map((starLevel) => {
                 const count = stats.counts[starLevel];
                 const pct =
-                  stats.totalCount > 0 ? Math.round((count / stats.totalCount) * 100) : 0;
+                  stats.totalCount > 0
+                    ? Math.round((count / stats.totalCount) * 100)
+                    : 0;
                 const active = starFilter === starLevel;
 
                 return (
                   <button
                     key={starLevel}
                     type="button"
-                    onClick={() => setStarFilter(active ? null : starLevel)}
+                    onClick={() => onStarFilterChange(active ? null : starLevel)}
                     className={`w-full flex items-center gap-2.5 text-xs py-0.5 rounded transition-colors cursor-pointer ${
-                      active ? 'bg-[#E3F2F6] px-1.5 -mx-1.5 font-bold' : 'hover:bg-gray-50'
+                      active
+                        ? 'bg-[#E3F2F6] px-1.5 -mx-1.5 font-bold'
+                        : 'hover:bg-gray-50'
                     }`}
                   >
                     <span className="w-12 text-left text-gray-700 font-medium tabular-nums shrink-0">
@@ -413,7 +521,7 @@ export function ProductReviewsSection({
             <select
               id="reviews-sort"
               value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as ReviewSortOption)}
+              onChange={(e) => onSortChange(e.target.value as ReviewSortOption)}
               className="h-8 px-2.5 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-gray-900 focus:outline-none focus:border-[#054A50] cursor-pointer"
             >
               <option value="newest">Newest</option>
@@ -423,7 +531,7 @@ export function ProductReviewsSection({
 
             <button
               type="button"
-              onClick={() => setVerifiedOnly((v) => !v)}
+              onClick={() => onVerifiedOnlyChange(!verifiedOnly)}
               className={`px-3 py-1 rounded-full border text-xs font-medium transition-colors cursor-pointer ${
                 verifiedOnly
                   ? 'bg-[#054A50] text-white border-[#054A50]'
@@ -436,7 +544,7 @@ export function ProductReviewsSection({
             {starFilter !== null && (
               <button
                 type="button"
-                onClick={() => setStarFilter(null)}
+                onClick={() => onStarFilterChange(null)}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#E3F2F6] text-[#054A50] text-xs font-semibold cursor-pointer"
               >
                 <span>{starFilter} Stars</span>
@@ -446,29 +554,59 @@ export function ProductReviewsSection({
           </div>
 
           <p className="text-xs text-gray-500 tabular-nums">
-            Showing {visibleReviews.length} of {reviews.length} reviews
+            Showing {reviews.length} of {stats.totalCount} reviews
+            {isFetching ? ' · Updating…' : ''}
           </p>
         </div>
 
-        {visibleReviews.length === 0 ? (
+        {errorMessage ? (
+          <div className="py-10 text-center text-sm text-rose-700 space-y-2">
+            <p>{errorMessage}</p>
+            {onRetry && (
+              <button
+                type="button"
+                onClick={onRetry}
+                className="text-xs font-bold text-[#054A50] underline cursor-pointer"
+              >
+                Try again
+              </button>
+            )}
+          </div>
+        ) : isLoading ? (
+          <div className="divide-y divide-gray-200">
+            {[0, 1].map((skeleton) => (
+              <div key={skeleton} className="py-6 space-y-3 animate-pulse">
+                <div className="h-4 w-28 bg-gray-200 rounded" />
+                <div className="h-4 w-48 bg-gray-200 rounded" />
+                <div className="h-12 w-full max-w-2xl bg-gray-100 rounded" />
+              </div>
+            ))}
+          </div>
+        ) : reviews.length === 0 ? (
           <div className="py-10 text-center text-sm text-gray-600">
-            <p>No reviews match the selected filter.</p>
-            <button
-              type="button"
-              onClick={() => {
-                setStarFilter(null);
-                setVerifiedOnly(false);
-              }}
-              className="mt-2 text-xs font-bold text-[#054A50] underline cursor-pointer"
-            >
-              Reset review filters
-            </button>
+            <p>
+              {stats.totalCount === 0
+                ? 'No reviews yet. Be the first to review this frame.'
+                : 'No reviews match the selected filter.'}
+            </p>
+            {(starFilter !== null || verifiedOnly) && (
+              <button
+                type="button"
+                onClick={() => {
+                  onStarFilterChange(null);
+                  onVerifiedOnlyChange(false);
+                }}
+                className="mt-2 text-xs font-bold text-[#054A50] underline cursor-pointer"
+              >
+                Reset review filters
+              </button>
+            )}
           </div>
         ) : (
           <div className="divide-y divide-gray-200">
-            {visibleReviews.map((review) => {
+            {reviews.map((review) => {
               const votedHelpful = helpfulIds.includes(review.id);
-              const displayHelpfulCount = review.helpfulCount + (votedHelpful ? 1 : 0);
+              const isVotePending = pendingHelpfulReviewId === review.id;
 
               return (
                 <article key={review.id} className="py-6 space-y-2.5">
@@ -487,7 +625,9 @@ export function ProductReviewsSection({
                         ))}
                       </div>
                       <div className="flex flex-wrap items-center gap-2 mt-1.5 text-xs">
-                        <span className="font-bold text-gray-900">{review.author}</span>
+                        <span className="font-bold text-gray-900">
+                          {review.author}
+                        </span>
                         {review.verifiedPurchase && (
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#054A50]">
                             <CheckCircle2 className="w-3.5 h-3.5 text-[#054A50]" />
@@ -501,12 +641,14 @@ export function ProductReviewsSection({
                       <div className="flex items-center gap-3 text-[11px] text-gray-600">
                         {review.fit && (
                           <span>
-                            <strong className="text-gray-900">Fit:</strong> {review.fit}
+                            <strong className="text-gray-900">Fit:</strong>{' '}
+                            {review.fit}
                           </span>
                         )}
                         {review.quality && (
                           <span>
-                            <strong className="text-gray-900">Quality:</strong> {review.quality}
+                            <strong className="text-gray-900">Quality:</strong>{' '}
+                            {review.quality}
                           </span>
                         )}
                       </div>
@@ -514,7 +656,9 @@ export function ProductReviewsSection({
                   </div>
 
                   <div className="flex flex-wrap items-baseline gap-2">
-                    <h4 className="font-bold text-sm text-gray-950">{review.title}</h4>
+                    <h4 className="font-bold text-sm text-gray-950">
+                      {review.title}
+                    </h4>
                     <span className="text-xs text-gray-400">{review.date}</span>
                   </div>
 
@@ -523,18 +667,22 @@ export function ProductReviewsSection({
                   </p>
 
                   <div className="pt-1 flex items-center gap-3">
-                    <span className="text-xs text-gray-500">Was this review helpful?</span>
+                    <span className="text-xs text-gray-500">
+                      Was this review helpful?
+                    </span>
                     <button
                       type="button"
-                      onClick={() => onToggleHelpful(review.id)}
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium transition-colors cursor-pointer ${
+                      disabled={isVotePending}
+                      aria-pressed={votedHelpful}
+                      onClick={() => handleHelpfulClick(review.id)}
+                      className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
                         votedHelpful
                           ? 'border-[#054A50] bg-[#E3F2F6] text-[#054A50] font-semibold'
                           : 'border-gray-200 bg-white text-gray-700 hover:border-gray-400'
                       }`}
                     >
                       <ThumbsUp className="w-3 h-3" />
-                      <span className="tabular-nums">{displayHelpfulCount}</span>
+                      <span className="tabular-nums">{review.helpfulCount}</span>
                     </button>
                   </div>
                 </article>

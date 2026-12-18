@@ -239,6 +239,9 @@ export function AccountDashboardClient() {
                       <p className="text-xs text-gray-600 truncate">
                         {order.placedAt} · {itemCount} {itemCount === 1 ? 'item' : 'items'} ·{' '}
                         {order.status || 'Confirmed (Demo)'}
+                        {(!order.paymentStatus || order.paymentStatus === 'pending')
+                          ? ' · Payment Pending'
+                          : ''}
                       </p>
                     </div>
                   </div>

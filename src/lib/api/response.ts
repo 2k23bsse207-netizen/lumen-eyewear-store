@@ -16,25 +16,37 @@ export interface ApiEnvelope<T = unknown> {
  */
 export class ApiError extends Error {
   readonly status: number;
+  readonly headers?: Record<string, string>;
 
-  constructor(message: string, status = 500) {
+  constructor(message: string, status = 500, headers?: Record<string, string>) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
+    this.headers = headers;
   }
 }
 
-export function apiOk<T>(data: T): NextResponse<ApiEnvelope<T>> {
-  return NextResponse.json({ ok: true, status: 200, message: 'OK', data });
+export function apiOk<T>(data: T, status = 200): NextResponse<ApiEnvelope<T>> {
+  return NextResponse.json(
+    { ok: true, status, message: 'OK', data },
+    status === 200 ? undefined : { status }
+  );
 }
 
-export function apiFail(message: string, status: number): NextResponse<ApiEnvelope> {
-  return NextResponse.json({ ok: false, status, message }, { status });
+export function apiFail(
+  message: string,
+  status: number,
+  headers?: Record<string, string>
+): NextResponse<ApiEnvelope> {
+  return NextResponse.json(
+    { ok: false, status, message },
+    headers ? { status, headers } : { status }
+  );
 }
 
 export function errorToResponse(error: unknown): NextResponse<ApiEnvelope> {
   if (error instanceof ApiError) {
-    return apiFail(error.message, error.status);
+    return apiFail(error.message, error.status, error.headers);
   }
 
   if (error instanceof ServerEnvConfigError || error instanceof DatabaseConnectionError) {

@@ -25,11 +25,14 @@ export async function GET() {
       await conn.connection.db.admin().ping();
     }
 
+    const databaseName =
+      conn.connection.db?.databaseName || conn.connection.name || 'unknown';
+
     return NextResponse.json(
       {
         ok: true,
         status: 'connected',
-        database: 'mongodb',
+        database: databaseName,
         readyState,
         timestamp: new Date().toISOString(),
       },

@@ -24,6 +24,7 @@ export function toCartItemDto(
   if (!swatch) return null;
 
   return {
+    ...(line._id ? { lineId: String(line._id) } : {}),
     product: toProductDto(product),
     swatch: toSwatchDto(swatch),
     quantity: line.quantity,

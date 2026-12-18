@@ -76,11 +76,21 @@ export function toOrderDto(
   order: OrderRecord,
   options: OrderDtoOptions = {}
 ): CompletedOrder {
+  const statusHistory = Array.isArray(order.statusHistory)
+    ? order.statusHistory.map((entry) => ({
+        status: toOrderStatusLabel(entry.status),
+        timestamp: formatOrderDate(new Date(entry.timestamp)),
+        ...(entry.note ? { note: entry.note } : {}),
+      }))
+    : undefined;
+
   return {
     orderNumber: order.orderNumber,
     userId: order.userId ? String(order.userId) : null,
     placedAt: formatOrderDate(new Date(order.placedAt)),
     status: toOrderStatusLabel(order.status),
+    paymentStatus: order.paymentSummary.status,
+    ...(statusHistory && statusHistory.length > 0 ? { statusHistory } : {}),
     items: order.items.map((item) => toOrderItemDto(item, options)),
     contact: {
       email: order.contact.email,

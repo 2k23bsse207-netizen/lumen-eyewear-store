@@ -1,13 +1,23 @@
 'use client';
 
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Minus, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
 import {
+  type AppliedPromoRule,
   calculateCheckoutTotals,
+  formatPromoDiscountTag,
   getItemPreviewTint,
-  validatePromoCode,
 } from '@/lib/checkout';
+import {
+  ApiClientError,
+  apiPreviewOrder,
+  apiValidatePromo,
+} from '@/lib/api/client';
+import {
+  type OrderPreviewResult,
+  serializeCartItemsForPreview,
+} from '@/lib/promoShared';
 import { CartItem, EyewearProduct } from '@/types/eyewear';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 import {
@@ -21,7 +31,8 @@ interface CartDrawerProps {
   items: CartItem[];
   catalogProducts?: EyewearProduct[];
   promoCode: string | null;
-  onApplyPromoCode: (code: string | null) => void;
+  appliedPromo?: AppliedPromoRule | null;
+  onApplyPromoCode: (code: string | null, rule?: AppliedPromoRule | null) => void;
   onClose: () => void;
   onUpdateQty: (productId: string, swatchId: string, lensOption: string, delta: number) => void;
   onRemoveItem: (productId: string, swatchId: string, lensOption: string) => void;
@@ -33,6 +44,7 @@ export const CartDrawer = memo(function CartDrawer({
   items,
   catalogProducts,
   promoCode,
+  appliedPromo = null,
   onApplyPromoCode,
   onClose,
   onUpdateQty,
@@ -40,10 +52,18 @@ export const CartDrawer = memo(function CartDrawer({
   onCheckout,
 }: CartDrawerProps) {
   const [promoInput, setPromoInput] = useState('');
+  const [isApplyingPromo, setIsApplyingPromo] = useState(false);
+  const [serverPreview, setServerPreview] = useState<OrderPreviewResult | null>(null);
   const [promoFeedback, setPromoFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
+
+  const previewItems = useMemo(() => serializeCartItemsForPreview(items), [items]);
+  const previewKey = useMemo(
+    () => JSON.stringify({ items: previewItems, promoCode }),
+    [previewItems, promoCode]
+  );
 
   useEffect(() => {
     if (!open) return;
@@ -54,19 +74,107 @@ export const CartDrawer = memo(function CartDrawer({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [open, onClose]);
 
+  useEffect(() => {
+    if (!open || previewItems.length === 0) {
+      setServerPreview(null);
+      return;
+    }
+
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await apiPreviewOrder({
+          items: previewItems,
+          promoCode,
+          shippingMethodId: 'standard',
+        });
+        if (cancelled) return;
+        setServerPreview(res);
+
+        if (promoCode && res.promoValid === false && res.promoMessage) {
+          onApplyPromoCode(null, null);
+          setPromoFeedback({ type: 'error', text: res.promoMessage });
+        } else if (
+          res.appliedPromoCode &&
+          res.discountType &&
+          res.discountValue > 0 &&
+          (!appliedPromo || appliedPromo.code !== res.appliedPromoCode)
+        ) {
+          onApplyPromoCode(res.appliedPromoCode, {
+            code: res.appliedPromoCode,
+            discountType: res.discountType,
+            discountValue: res.discountValue,
+          });
+        }
+      } catch {
+        // Keep last valid calculation if transient preview call fails
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [open, previewKey, previewItems, promoCode, appliedPromo, onApplyPromoCode]);
+
   if (!open) return null;
 
-  const totals = calculateCheckoutTotals(items, promoCode, 'standard');
+  const fallbackTotals = calculateCheckoutTotals(
+    items,
+    promoCode,
+    'standard',
+    appliedPromo
+  );
 
-  const handlePromoSubmit = (e: React.FormEvent) => {
+  const totals = serverPreview
+    ? {
+        subtotal: serverPreview.subtotal,
+        appliedPromoCode: serverPreview.appliedPromoCode,
+        discountType: serverPreview.discountType,
+        discountValue: serverPreview.discountValue,
+        discountRate: serverPreview.discountRate,
+        discountAmount: serverPreview.discountAmount,
+        shippingCost: serverPreview.shippingCost,
+        total: serverPreview.total,
+        remainingForFreeShipping: serverPreview.remainingForFreeShipping,
+      }
+    : fallbackTotals;
+
+  const handlePromoSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = validatePromoCode(promoInput);
-    if (res.valid && res.normalized) {
-      onApplyPromoCode(res.normalized);
-      setPromoFeedback({ type: 'success', text: res.message });
-      setPromoInput('');
-    } else {
-      setPromoFeedback({ type: 'error', text: res.message });
+    if (isApplyingPromo) return;
+
+    const trimmed = promoInput.trim();
+    if (!trimmed) {
+      setPromoFeedback({ type: 'error', text: 'Enter a promo code to apply.' });
+      return;
+    }
+
+    setIsApplyingPromo(true);
+    setPromoFeedback(null);
+    try {
+      const res = await apiValidatePromo({
+        code: trimmed,
+        items: previewItems,
+      });
+      if (res.valid && res.normalizedCode && res.discountType) {
+        onApplyPromoCode(res.normalizedCode, {
+          code: res.normalizedCode,
+          discountType: res.discountType,
+          discountValue: res.discountValue,
+        });
+        setPromoFeedback({ type: 'success', text: res.message });
+        setPromoInput('');
+      } else {
+        setPromoFeedback({ type: 'error', text: res.message });
+      }
+    } catch (error) {
+      const msg =
+        error instanceof ApiClientError
+          ? error.message
+          : 'Unable to validate promo code right now.';
+      setPromoFeedback({ type: 'error', text: msg });
+    } finally {
+      setIsApplyingPromo(false);
     }
   };
 
@@ -115,8 +223,12 @@ export const CartDrawer = memo(function CartDrawer({
               </p>
             </div>
           ) : (
-            items.map((item) => {
-              const price = item.unitPrice ?? item.product.price;
+            items.map((item, idx) => {
+              const serverLine = serverPreview?.items[idx];
+              const unitPrice =
+                serverLine && serverLine.productId === item.product.id
+                  ? serverLine.unitPrice
+                  : item.unitPrice ?? item.product.price;
               const availableStock = resolveProductStock(item.product, catalogProducts);
               const totalInCartForProduct = getCartProductQuantity(items, item.product.id);
               const canIncrement = availableStock > 0 && totalInCartForProduct < availableStock;
@@ -164,9 +276,9 @@ export const CartDrawer = memo(function CartDrawer({
                         {formatStructuredPrescriptionLines(
                           item.customization.prescriptionData,
                           item.customization.prescriptionSummary
-                        ).map((line, idx) => (
+                        ).map((line, lineIdx) => (
                           <p key={line}>
-                            {idx === 0 && <strong className="text-gray-800">RX: </strong>}
+                            {lineIdx === 0 && <strong className="text-gray-800">RX: </strong>}
                             {line}
                           </p>
                         ))}
@@ -220,7 +332,7 @@ export const CartDrawer = memo(function CartDrawer({
                         </button>
                       </div>
                       <span className="font-bold text-sm text-gray-950 tabular-nums">
-                        ${(price * item.quantity).toFixed(2)}
+                        ${(unitPrice * item.quantity).toFixed(2)}
                       </span>
                     </div>
                   </div>
@@ -237,13 +349,14 @@ export const CartDrawer = memo(function CartDrawer({
                 <div className="flex items-center gap-1.5 text-emerald-800 font-medium">
                   <Tag className="w-3.5 h-3.5 shrink-0" />
                   <span>
-                    Code <strong className="font-bold">{totals.appliedPromoCode}</strong> applied (20% off)
+                    Code <strong className="font-bold">{totals.appliedPromoCode}</strong> applied (
+                    {formatPromoDiscountTag(totals.discountType, totals.discountValue)})
                   </span>
                 </div>
                 <button
                   type="button"
                   onClick={() => {
-                    onApplyPromoCode(null);
+                    onApplyPromoCode(null, null);
                     setPromoFeedback(null);
                   }}
                   className="text-gray-500 hover:text-rose-600 font-semibold cursor-pointer"
@@ -257,19 +370,21 @@ export const CartDrawer = memo(function CartDrawer({
                   <input
                     type="text"
                     value={promoInput}
+                    disabled={isApplyingPromo}
                     onChange={(e) => {
                       setPromoInput(e.target.value);
                       if (promoFeedback) setPromoFeedback(null);
                     }}
                     placeholder="Enter Promo Code (e.g. FF20)"
                     aria-label="Enter promo code"
-                    className="flex-1 h-9 px-3 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 placeholder:text-gray-500 focus:outline-none focus:border-[#054A50]"
+                    className="flex-1 h-9 px-3 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 placeholder:text-gray-500 focus:outline-none focus:border-[#054A50] disabled:bg-gray-100"
                   />
                   <button
                     type="submit"
-                    className="px-3.5 h-9 rounded-lg border border-gray-300 bg-white text-xs font-bold text-gray-900 hover:bg-gray-100 transition-colors cursor-pointer whitespace-nowrap"
+                    disabled={isApplyingPromo}
+                    className="px-3.5 h-9 rounded-lg border border-gray-300 bg-white text-xs font-bold text-gray-900 hover:bg-gray-100 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
                   >
-                    Apply
+                    {isApplyingPromo ? 'Applying...' : 'Apply'}
                   </button>
                 </div>
                 {promoFeedback && (

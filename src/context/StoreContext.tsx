@@ -10,42 +10,54 @@ import {
   useRef,
   useState,
 } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import {
   getActiveCatalogProducts,
   HOLIDAY_BEST_SELLERS,
   TRENDING_NOW_PRODUCTS,
 } from '@/lib/data';
 import { filterCatalogProducts } from '@/lib/catalogFilter';
-import { apiGet } from '@/lib/api/client';
+import { ApiClientError, apiGet } from '@/lib/api/client';
 import type { Paginated } from '@/lib/api/pagination';
 import {
-  loadCartFromStorage,
-  loadCustomReviewsFromStorage,
-  loadFavoritesFromStorage,
-  loadHelpfulVotesFromStorage,
-  loadLastOrderFromStorage,
-  loadOrderHistoryFromStorage,
-  loadPromoCodeFromStorage,
+  clearExplicitGuestFavorites,
+  extractLegacyGuestImportOnce,
   migrateBrowserStorageIfNeeded,
-  saveCartToStorage,
-  saveCustomReviewsToStorage,
-  saveFavoritesToStorage,
-  saveHelpfulVotesToStorage,
-  saveLastOrderToStorage,
-  saveOrderHistoryToStorage,
-  savePromoCodeToStorage,
-  updateLastOrderStatusInStorage,
+  readExplicitGuestFavorites,
+  retireLegacyOrderStorageOnce,
+  writeExplicitGuestFavorites,
 } from '@/lib/storage';
-import {
-  filterOrdersForUser,
-  GUEST_SCOPE_KEY,
-  resolveCustomerScopeKey,
-} from '@/lib/customerIsolation';
+import { resolveCustomerScopeKey } from '@/lib/customerIsolation';
 import {
   applyAddToCartState,
-  applyPlaceOrderState,
   applyUpdateCartQtyState,
 } from '@/lib/cartStock';
+import {
+  MAX_CART_LINE_QTY,
+  findMatchingCartItem,
+  serializeCartItemToAddInput,
+  type CartPayload,
+} from '@/lib/cartShared';
+import {
+  cartKeys,
+  useAddCartItemMutation,
+  useCartQuery,
+  useImportGuestCartMutation,
+  useRemoveCartItemMutation,
+  useSetCartPromoMutation,
+  useUpdateCartItemMutation,
+} from '@/hooks/useCart';
+import {
+  useFavoritesQuery,
+  useMergeFavoritesMutation,
+  useToggleFavoriteMutation,
+} from '@/hooks/useFavorites';
+import {
+  useLastOrderQuery,
+  useOrdersQuery,
+  usePlaceOrderMutation,
+} from '@/hooks/useOrders';
+import type { PlaceOrderInput, PlaceOrderResult } from '@/lib/orderShared';
 import { useAuth } from '@/context/AuthContext';
 import { useShowToast } from '@/context/ToastContext';
 import type {
@@ -56,8 +68,8 @@ import type {
   FrameSwatch,
   LensCustomizationSummary,
   OrderStatusLabel,
-  ProductReview,
 } from '@/types/eyewear';
+import type { AppliedPromoRule } from '@/lib/checkout';
 import type { ProviderHydrationState } from '@/types';
 
 const DEFAULT_FAVORITE_IDS = ['prod-1124125'];
@@ -87,8 +99,6 @@ export interface StoreCatalogContextValue extends ProviderHydrationState {
   catalogStatus: CatalogStatus;
   liveHolidayBestSellers: EyewearProduct[];
   liveTrendingNowProducts: EyewearProduct[];
-  customReviews: ProductReview[];
-  helpfulReviewIds: string[];
   lastOrder: CompletedOrder | null;
   /** Customer-scoped order history: strictly owned by currentUser.id (empty when signed out) */
   orderHistory: CompletedOrder[];
@@ -105,6 +115,7 @@ export interface StoreCartContextValue {
   cartItems: CartItem[];
   cartCount: number;
   promoCode: string | null;
+  appliedPromo: AppliedPromoRule | null;
 }
 
 export interface StoreFilterContextValue {
@@ -126,11 +137,10 @@ export interface StoreActionsContextValue {
   setQuickViewState: (state: QuickViewState | null) => void;
   setInfoModal: (info: InfoModalState | null) => void;
   setShowTopBanner: (visible: boolean) => void;
-  setPromoCode: (code: string | null) => void;
+  setPromoCode: (code: string | null, rule?: AppliedPromoRule | null) => void;
   showToast: (msg: string) => void;
   toggleFavorite: (productId: string) => void;
-  submitReview: (draft: Omit<ProductReview, 'id' | 'date' | 'helpfulCount'>) => void;
-  toggleHelpfulReview: (reviewId: string) => void;
+  syncProductRating: (productId: string, rating: number, reviewCount: string) => void;
   addToCart: (
     product: EyewearProduct,
     swatch: FrameSwatch,
@@ -151,7 +161,8 @@ export interface StoreActionsContextValue {
     configKeyOrLensOption: string
   ) => void;
   clearAllFilters: () => void;
-  placeOrder: (order: CompletedOrder) => CompletedOrder | null;
+  placeOrder: (input: PlaceOrderInput) => Promise<PlaceOrderResult>;
+  refreshCatalog: () => Promise<void>;
   saveAdminProduct: (saved: EyewearProduct, isNew: boolean) => void;
   deleteAdminProduct: (productId: string) => void;
   toggleAdminProductStatus: (productId: string) => void;
@@ -185,23 +196,17 @@ const StoreTopBannerContext = createContext<boolean>(true);
 export function StoreProvider({ children }: { children: ReactNode }) {
   const { hasHydrated: authHydrated, currentUser } = useAuth();
   const showToast = useShowToast();
+  const queryClient = useQueryClient();
 
   const activeUserId = currentUser?.id ?? null;
   const activeScopeKey = resolveCustomerScopeKey(activeUserId);
 
-  const [hasHydrated, setHasHydrated] = useState(false);
-  const [loadedScope, setLoadedScope] = useState<string | null>(null);
-
-  // Catalog comes from the API only — no static or localStorage seeding.
   const [catalogProducts, setCatalogProducts] = useState<EyewearProduct[]>([]);
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus>('loading');
-  const [favorites, setFavorites] = useState<string[]>(DEFAULT_FAVORITE_IDS);
-  const [customReviews, setCustomReviews] = useState<ProductReview[]>([]);
-  const [helpfulReviewIds, setHelpfulReviewIds] = useState<string[]>([]);
-  const [cartItems, setCartItems] = useState<CartItem[]>([]);
-  const [promoCode, setPromoCode] = useState<string | null>(null);
-  const [lastOrder, setLastOrder] = useState<CompletedOrder | null>(null);
-  const [allOrders, setAllOrders] = useState<CompletedOrder[]>([]);
+  const [guestFavorites, setGuestFavorites] = useState<string[]>(DEFAULT_FAVORITE_IDS);
+  const [appliedPromo, setAppliedPromo] = useState<AppliedPromoRule | null>(null);
+  const [adminOrders, setAdminOrders] = useState<CompletedOrder[]>([]);
+  const [legacyMigrationDone, setLegacyMigrationDone] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFilter, setActiveFilter] = useState<string | null>(null);
@@ -215,23 +220,70 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const [showTopBanner, setShowTopBanner] = useState(true);
 
   const globalHydratedRef = useRef(false);
-  const loadedScopeRef = useRef<string | null>(null);
+  const d6ImportStartedRef = useRef(false);
+  const previousScopeRef = useRef<string | null>(null);
+  const mutationQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+
   const activeUserIdRef = useRef<string | null>(activeUserId);
   activeUserIdRef.current = activeUserId;
-  const activeScopeKeyRef = useRef<string>(activeScopeKey);
-  activeScopeKeyRef.current = activeScopeKey;
 
   const catalogProductsRef = useRef(catalogProducts);
   catalogProductsRef.current = catalogProducts;
+
+  // React Query server state for cart, wishlist, and orders
+  const cartQuery = useCartQuery(activeUserId, authHydrated);
+  const favoritesQuery = useFavoritesQuery(activeUserId, authHydrated);
+  const ordersQuery = useOrdersQuery(activeUserId, authHydrated);
+  const lastOrderQuery = useLastOrderQuery(activeUserId, authHydrated);
+
+  const addCartItemMutation = useAddCartItemMutation(activeUserId);
+  const updateCartItemMutation = useUpdateCartItemMutation(activeUserId);
+  const removeCartItemMutation = useRemoveCartItemMutation(activeUserId);
+  const setCartPromoMutation = useSetCartPromoMutation(activeUserId);
+  const { mutate: importGuestCartMutate } = useImportGuestCartMutation(activeUserId);
+  const toggleFavoriteMutation = useToggleFavoriteMutation(activeUserId);
+  const { mutate: mergeFavoritesMutate } = useMergeFavoritesMutation(activeUserId);
+  const placeOrderMutation = usePlaceOrderMutation(activeUserId);
+
+  const cartItems = useMemo(
+    () => cartQuery.data?.items ?? [],
+    [cartQuery.data?.items]
+  );
+  const promoCode = cartQuery.data?.promoCode ?? null;
+
+  const favorites = useMemo(() => {
+    if (activeUserId) {
+      return favoritesQuery.data?.favorites ?? [];
+    }
+    return guestFavorites;
+  }, [activeUserId, favoritesQuery.data?.favorites, guestFavorites]);
+
   const cartItemsRef = useRef(cartItems);
   cartItemsRef.current = cartItems;
-  const allOrdersRef = useRef(allOrders);
-  allOrdersRef.current = allOrders;
+  const guestFavoritesRef = useRef(guestFavorites);
+  guestFavoritesRef.current = guestFavorites;
   const favoritesRef = useRef(favorites);
   favoritesRef.current = favorites;
 
-  // Hydrate the catalog from the API once on mount; failure surfaces as
-  // `catalogStatus: 'error'` and never falls back to static data.
+  const hasHydrated =
+    authHydrated &&
+    legacyMigrationDone &&
+    !cartQuery.isPending &&
+    (!activeUserId || !favoritesQuery.isPending);
+
+  const refreshCatalog = useCallback(async () => {
+    try {
+      const page = await apiGet<Paginated<EyewearProduct>>(
+        `/api/products?limit=${CATALOG_PAGE_LIMIT}`
+      );
+      setCatalogProducts(page.items);
+      setCatalogStatus('ready');
+    } catch {
+      // Preserve current catalog snapshot if background refresh fails
+    }
+  }, []);
+
+  // Hydrate catalog from API once on mount
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -251,80 +303,91 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Hydrate orders once auth hydrates, and reload customer-scoped data on any account switch / sign-out
+  // One-time D6 legacy storage cleanup + scope change resets
   useEffect(() => {
     if (!authHydrated) return;
 
     if (!globalHydratedRef.current) {
       migrateBrowserStorageIfNeeded(DEFAULT_FAVORITE_IDS);
-      const orders = loadOrderHistoryFromStorage();
-      allOrdersRef.current = orders;
-      setAllOrders(orders);
+      retireLegacyOrderStorageOnce();
       globalHydratedRef.current = true;
     }
 
-    const previousScope = loadedScopeRef.current;
-    const nextFavorites = loadFavoritesFromStorage(DEFAULT_FAVORITE_IDS, activeScopeKey);
-    const nextReviews = loadCustomReviewsFromStorage(activeScopeKey);
-    const nextHelpful = loadHelpfulVotesFromStorage(activeScopeKey);
-    const nextCart = loadCartFromStorage(activeScopeKey);
-    const nextPromo = loadPromoCodeFromStorage(activeScopeKey);
-    const nextLastOrder = loadLastOrderFromStorage(activeScopeKey);
+    if (!d6ImportStartedRef.current) {
+      d6ImportStartedRef.current = true;
+      const legacyImport = extractLegacyGuestImportOnce(DEFAULT_FAVORITE_IDS);
 
-    favoritesRef.current = nextFavorites;
-    cartItemsRef.current = nextCart;
-    setFavorites(nextFavorites);
-    setCustomReviews(nextReviews);
-    setHelpfulReviewIds(nextHelpful);
-    setCartItems(nextCart);
-    setPromoCode(nextPromo);
-    setLastOrder(nextLastOrder);
+      if (legacyImport.guestCartItems.length > 0) {
+        const serializedItems = legacyImport.guestCartItems.map((ci) =>
+          serializeCartItemToAddInput({
+            product: ci.product,
+            swatch: ci.swatch,
+            lensOption: ci.lensOption,
+            quantity: ci.quantity,
+            customization: ci.customization,
+          })
+        );
+        importGuestCartMutate({
+          items: serializedItems,
+          promoCode: legacyImport.guestPromoCode,
+        });
+      }
 
-    if (previousScope !== null && previousScope !== activeScopeKey) {
-      setFavoritesOnly(false);
+      if (legacyImport.guestFavoriteIds && legacyImport.guestFavoriteIds.length > 0) {
+        if (activeUserId) {
+          mergeFavoritesMutate(legacyImport.guestFavoriteIds);
+        } else {
+          writeExplicitGuestFavorites(legacyImport.guestFavoriteIds);
+        }
+      }
+
+      setLegacyMigrationDone(true);
     }
 
-    loadedScopeRef.current = activeScopeKey;
-    setLoadedScope(activeScopeKey);
-    setHasHydrated(true);
-  }, [authHydrated, activeScopeKey]);
+    const explicitGuestFavs = !activeUserId ? readExplicitGuestFavorites() : null;
+    if (!activeUserId) {
+      const resolvedGuestFavs = explicitGuestFavs ?? DEFAULT_FAVORITE_IDS;
+      guestFavoritesRef.current = resolvedGuestFavs;
+      setGuestFavorites(resolvedGuestFavs);
+    } else {
+      clearExplicitGuestFavorites();
+    }
 
-  const isScopeSynced =
-    hasHydrated && loadedScope !== null && loadedScope === activeScopeKey;
-
-  useEffect(() => {
-    if (!hasHydrated) return;
-    saveOrderHistoryToStorage(allOrders);
-  }, [allOrders, hasHydrated]);
-
-  useEffect(() => {
-    if (!isScopeSynced || !loadedScope) return;
-    saveCartToStorage(cartItems, loadedScope);
-  }, [cartItems, isScopeSynced, loadedScope]);
-
-  useEffect(() => {
-    if (!isScopeSynced || !loadedScope) return;
-    saveFavoritesToStorage(favorites, loadedScope);
-  }, [favorites, isScopeSynced, loadedScope]);
+    if (
+      previousScopeRef.current !== null &&
+      previousScopeRef.current !== activeScopeKey
+    ) {
+      setFavoritesOnly(false);
+      setAppliedPromo(null);
+    }
+    previousScopeRef.current = activeScopeKey;
+  }, [authHydrated, activeScopeKey, activeUserId, importGuestCartMutate, mergeFavoritesMutate]);
 
   useEffect(() => {
-    if (!isScopeSynced || !loadedScope) return;
-    saveCustomReviewsToStorage(customReviews, loadedScope);
-  }, [customReviews, isScopeSynced, loadedScope]);
+    if (!promoCode) {
+      setAppliedPromo(null);
+    }
+  }, [promoCode]);
 
-  useEffect(() => {
-    if (!isScopeSynced || !loadedScope) return;
-    saveHelpfulVotesToStorage(helpfulReviewIds, loadedScope);
-  }, [helpfulReviewIds, isScopeSynced, loadedScope]);
-
-  useEffect(() => {
-    if (!isScopeSynced || !loadedScope) return;
-    savePromoCodeToStorage(promoCode, loadedScope);
-  }, [promoCode, isScopeSynced, loadedScope]);
+  const enqueueCartTask = useCallback((task: () => Promise<void>) => {
+    const run = mutationQueueRef.current.then(task, task);
+    mutationQueueRef.current = run.catch(() => undefined);
+    return run;
+  }, []);
 
   const orderHistory = useMemo(
-    () => filterOrdersForUser(allOrders, activeUserId),
-    [allOrders, activeUserId]
+    () => (activeUserId ? ordersQuery.data?.orders ?? [] : []),
+    [activeUserId, ordersQuery.data?.orders]
+  );
+
+  const lastOrder = useMemo(
+    () => lastOrderQuery.data?.order ?? null,
+    [lastOrderQuery.data?.order]
+  );
+
+  const allOrders = useMemo(
+    () => (adminOrders.length > 0 ? adminOrders : orderHistory),
+    [adminOrders, orderHistory]
   );
 
   const activeCatalogProducts = useMemo(
@@ -371,43 +434,42 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const toggleFavorite = useCallback(
     (productId: string) => {
+      const userIdSnapshot = activeUserIdRef.current;
       const current = favoritesRef.current;
       const exists = current.includes(productId);
-      const next = exists
-        ? current.filter((id) => id !== productId)
-        : [...current, productId];
-      favoritesRef.current = next;
-      setFavorites(next);
+
+      if (!userIdSnapshot) {
+        const next = exists
+          ? current.filter((id) => id !== productId)
+          : [...current, productId];
+        guestFavoritesRef.current = next;
+        favoritesRef.current = next;
+        setGuestFavorites(next);
+        writeExplicitGuestFavorites(next);
+        showToast(exists ? 'Removed from favorites' : 'Saved to favorites');
+        return;
+      }
+
       showToast(exists ? 'Removed from favorites' : 'Saved to favorites');
-    },
-    [showToast]
-  );
-
-  const submitReview = useCallback(
-    (draft: Omit<ProductReview, 'id' | 'date' | 'helpfulCount'>) => {
-      const formattedDate = new Date().toLocaleDateString('en-US', {
-        month: 'short',
-        day: '2-digit',
-        year: 'numeric',
+      void toggleFavoriteMutation.mutateAsync(productId).catch((error) => {
+        const msg =
+          error instanceof ApiClientError
+            ? error.message
+            : 'Unable to update wishlist right now.';
+        showToast(msg);
       });
-      const newReview: ProductReview = {
-        ...draft,
-        userId: activeUserIdRef.current,
-        id: `user-rev-${Date.now()}`,
-        date: formattedDate,
-        helpfulCount: 0,
-      };
-      setCustomReviews((prev) => [newReview, ...prev]);
-      showToast('Review published! Thank you for sharing.');
     },
-    [showToast]
+    [showToast, toggleFavoriteMutation]
   );
 
-  const toggleHelpfulReview = useCallback((reviewId: string) => {
-    setHelpfulReviewIds((prev) =>
-      prev.includes(reviewId) ? prev.filter((id) => id !== reviewId) : [...prev, reviewId]
-    );
-  }, []);
+  const syncProductRating = useCallback(
+    (productId: string, rating: number, reviewCount: string) => {
+      setCatalogProducts((prev) =>
+        prev.map((p) => (p.id === productId ? { ...p, rating, reviewCount } : p))
+      );
+    },
+    []
+  );
 
   const addToCart = useCallback(
     (
@@ -433,15 +495,58 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return false;
       }
 
+      const targetKey = customization?.configKey || lensOption;
+      const existingLine = findMatchingCartItem(
+        cartItemsRef.current,
+        product.id,
+        swatch.id,
+        targetKey
+      );
+      if ((existingLine?.quantity ?? 0) + quantity > MAX_CART_LINE_QTY) {
+        showToast(
+          `Cart item quantity cannot exceed ${MAX_CART_LINE_QTY} per configuration.`
+        );
+        return false;
+      }
+
+      const viewerSnapshot = activeUserIdRef.current;
+      const key = cartKeys.scoped(viewerSnapshot);
+      const previous = queryClient.getQueryData<CartPayload>(key);
       cartItemsRef.current = result.items;
-      setCartItems(result.items);
+      queryClient.setQueryData<CartPayload>(key, {
+        items: result.items,
+        promoCode: previous?.promoCode ?? null,
+      });
+
       showToast(`Added ${product.name} (${swatch.name}) to bag`);
       if (customization) {
         setIsCartOpen(true);
       }
+
+      const payload = serializeCartItemToAddInput({
+        product,
+        swatch,
+        lensOption,
+        quantity,
+        customization,
+      });
+
+      void enqueueCartTask(async () => {
+        try {
+          await addCartItemMutation.mutateAsync(payload);
+        } catch (error) {
+          void queryClient.invalidateQueries({ queryKey: key });
+          const msg =
+            error instanceof ApiClientError
+              ? error.message
+              : `${product.name} could not be added to bag.`;
+          showToast(msg);
+        }
+      });
+
       return true;
     },
-    [showToast]
+    [addCartItemMutation, enqueueCartTask, queryClient, showToast]
   );
 
   const updateCartQty = useCallback(
@@ -451,6 +556,21 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       configKeyOrLensOption: string,
       delta: number
     ): boolean => {
+      const targetItem = findMatchingCartItem(
+        cartItemsRef.current,
+        productId,
+        swatchId,
+        configKeyOrLensOption
+      );
+      if (!targetItem) return false;
+
+      if (delta > 0 && targetItem.quantity + delta > MAX_CART_LINE_QTY) {
+        showToast(
+          `Cart item quantity cannot exceed ${MAX_CART_LINE_QTY} per configuration.`
+        );
+        return false;
+      }
+
       const result = applyUpdateCartQtyState(cartItemsRef.current, {
         productId,
         swatchId,
@@ -466,27 +586,94 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return false;
       }
 
+      const viewerSnapshot = activeUserIdRef.current;
+      const key = cartKeys.scoped(viewerSnapshot);
+      const previous = queryClient.getQueryData<CartPayload>(key);
       cartItemsRef.current = result.items;
-      setCartItems(result.items);
+      queryClient.setQueryData<CartPayload>(key, {
+        items: result.items,
+        promoCode: previous?.promoCode ?? null,
+      });
+
+      void enqueueCartTask(async () => {
+        try {
+          const latestCart = queryClient.getQueryData<CartPayload>(key);
+          const resolvedLine = findMatchingCartItem(
+            latestCart?.items ?? [targetItem],
+            productId,
+            swatchId,
+            configKeyOrLensOption
+          );
+          const lineId = resolvedLine?.lineId ?? targetItem.lineId;
+          if (!lineId) {
+            await queryClient.invalidateQueries({ queryKey: key });
+            return;
+          }
+          await updateCartItemMutation.mutateAsync({
+            lineId,
+            input: { delta },
+          });
+        } catch (error) {
+          void queryClient.invalidateQueries({ queryKey: key });
+          const msg =
+            error instanceof ApiClientError
+              ? error.message
+              : 'Unable to update bag quantity right now.';
+          showToast(msg);
+        }
+      });
+
       return true;
     },
-    [showToast]
+    [enqueueCartTask, queryClient, showToast, updateCartItemMutation]
   );
 
   const removeCartItem = useCallback(
     (productId: string, swatchId: string, configKeyOrLensOption: string) => {
-      const next = cartItemsRef.current.filter(
-        (ci) =>
-          !(
-            ci.product.id === productId &&
-            ci.swatch.id === swatchId &&
-            (ci.customization?.configKey || ci.lensOption) === configKeyOrLensOption
-          )
+      const targetItem = findMatchingCartItem(
+        cartItemsRef.current,
+        productId,
+        swatchId,
+        configKeyOrLensOption
       );
+      if (!targetItem) return;
+
+      const next = cartItemsRef.current.filter((ci) => ci !== targetItem);
+      const viewerSnapshot = activeUserIdRef.current;
+      const key = cartKeys.scoped(viewerSnapshot);
+      const previous = queryClient.getQueryData<CartPayload>(key);
       cartItemsRef.current = next;
-      setCartItems(next);
+      queryClient.setQueryData<CartPayload>(key, {
+        items: next,
+        promoCode: previous?.promoCode ?? null,
+      });
+
+      void enqueueCartTask(async () => {
+        try {
+          const latestCart = queryClient.getQueryData<CartPayload>(key);
+          const resolvedLine = findMatchingCartItem(
+            latestCart?.items ?? [targetItem],
+            productId,
+            swatchId,
+            configKeyOrLensOption
+          );
+          const lineId = resolvedLine?.lineId ?? targetItem.lineId;
+          if (!lineId) {
+            await queryClient.invalidateQueries({ queryKey: key });
+            return;
+          }
+          await removeCartItemMutation.mutateAsync(lineId);
+        } catch (error) {
+          void queryClient.invalidateQueries({ queryKey: key });
+          const msg =
+            error instanceof ApiClientError
+              ? error.message
+              : 'Unable to remove bag item right now.';
+          showToast(msg);
+        }
+      });
     },
-    []
+    [enqueueCartTask, queryClient, removeCartItemMutation, showToast]
   );
 
   const clearAllFilters = useCallback(() => {
@@ -498,44 +685,60 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const placeOrder = useCallback(
-    (order: CompletedOrder): CompletedOrder | null => {
-      const scopedUserId = activeUserIdRef.current;
-      const scopeKey = activeScopeKeyRef.current || GUEST_SCOPE_KEY;
-      const ownedOrder: CompletedOrder = {
-        ...order,
-        userId: scopedUserId,
-      };
+    async (input: PlaceOrderInput): Promise<PlaceOrderResult> => {
+      // Wait for any in-flight optimistic cart/promo mutations to settle in MongoDB first
+      await mutationQueueRef.current;
 
-      const result = applyPlaceOrderState({
-        order: ownedOrder,
-        catalogProducts: catalogProductsRef.current,
-        orderHistory: allOrdersRef.current,
-      });
-
-      if (!result.ok || !result.order) {
-        showToast(
-          result.errorMessage || 'Some items in your bag exceed available stock.'
+      const result = await placeOrderMutation.mutateAsync(input);
+      cartItemsRef.current = [];
+      setAppliedPromo(null);
+      setAdminOrders((prev) => {
+        const filtered = prev.filter(
+          (o) => o.orderNumber !== result.order.orderNumber
         );
-        return null;
+        return [result.order, ...filtered];
+      });
+      void refreshCatalog();
+      return result;
+    },
+    [placeOrderMutation, refreshCatalog]
+  );
+
+  const setPromoCode = useCallback(
+    (code: string | null, rule?: AppliedPromoRule | null) => {
+      const viewerSnapshot = activeUserIdRef.current;
+      const key = cartKeys.scoped(viewerSnapshot);
+      const previous = queryClient.getQueryData<CartPayload>(key);
+      const normalized = code ? code.trim().toUpperCase() : null;
+
+      if (!normalized) {
+        setAppliedPromo(null);
+      } else {
+        setAppliedPromo(
+          rule && rule.code.trim().toUpperCase() === normalized
+            ? {
+                code: normalized,
+                discountType: rule.discountType,
+                discountValue: rule.discountValue,
+              }
+            : null
+        );
       }
 
-      catalogProductsRef.current = result.catalogProducts;
-      allOrdersRef.current = result.orderHistory;
-      cartItemsRef.current = [];
+      queryClient.setQueryData<CartPayload>(key, {
+        items: previous?.items ?? cartItemsRef.current,
+        promoCode: normalized,
+      });
 
-      saveLastOrderToStorage(result.order, scopeKey);
-      saveCartToStorage([], scopeKey);
-      savePromoCodeToStorage(null, scopeKey);
-      saveOrderHistoryToStorage(result.orderHistory);
-
-      setLastOrder(result.order);
-      setAllOrders(result.orderHistory);
-      setCatalogProducts(result.catalogProducts);
-      setCartItems([]);
-      setPromoCode(null);
-      return result.order;
+      void enqueueCartTask(async () => {
+        try {
+          await setCartPromoMutation.mutateAsync(normalized);
+        } catch {
+          void queryClient.invalidateQueries({ queryKey: key });
+        }
+      });
     },
-    [showToast]
+    [enqueueCartTask, queryClient, setCartPromoMutation]
   );
 
   const saveAdminProduct = useCallback(
@@ -585,21 +788,15 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const updateOrderStatus = useCallback(
     (orderNumber: string, status: OrderStatusLabel) => {
-      setAllOrders((prev) => {
-        const next = prev.map((order) =>
+      setAdminOrders((prev) => {
+        const base = prev.length > 0 ? prev : orderHistory;
+        return base.map((order) =>
           order.orderNumber === orderNumber ? { ...order, status } : order
         );
-        allOrdersRef.current = next;
-        return next;
-      });
-      updateLastOrderStatusInStorage(orderNumber, status);
-      setLastOrder((prev) => {
-        if (!prev || prev.orderNumber !== orderNumber) return prev;
-        return { ...prev, status };
       });
       showToast(`Order #${orderNumber} updated to ${status.replace(' (Demo)', '')}`);
     },
-    [showToast]
+    [orderHistory, showToast]
   );
 
   const cartCount = useMemo(
@@ -615,8 +812,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       catalogStatus,
       liveHolidayBestSellers,
       liveTrendingNowProducts,
-      customReviews,
-      helpfulReviewIds,
       lastOrder,
       orderHistory,
       allOrders,
@@ -628,8 +823,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       catalogStatus,
       liveHolidayBestSellers,
       liveTrendingNowProducts,
-      customReviews,
-      helpfulReviewIds,
       lastOrder,
       orderHistory,
       allOrders,
@@ -649,8 +842,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       cartItems,
       cartCount,
       promoCode,
+      appliedPromo,
     }),
-    [cartItems, cartCount, promoCode]
+    [cartItems, cartCount, promoCode, appliedPromo]
   );
 
   const filterValue = useMemo<StoreFilterContextValue>(
@@ -686,13 +880,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setPromoCode,
       showToast,
       toggleFavorite,
-      submitReview,
-      toggleHelpfulReview,
+      syncProductRating,
       addToCart,
       updateCartQty,
       removeCartItem,
       clearAllFilters,
       placeOrder,
+      refreshCatalog,
       saveAdminProduct,
       deleteAdminProduct,
       toggleAdminProductStatus,
@@ -700,15 +894,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       updateOrderStatus,
     }),
     [
+      setPromoCode,
       showToast,
       toggleFavorite,
-      submitReview,
-      toggleHelpfulReview,
+      syncProductRating,
       addToCart,
       updateCartQty,
       removeCartItem,
       clearAllFilters,
       placeOrder,
+      refreshCatalog,
       saveAdminProduct,
       deleteAdminProduct,
       toggleAdminProductStatus,

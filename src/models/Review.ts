@@ -17,6 +17,7 @@ export const REVIEW_QUALITY_ENUM: ReviewQualityRating[] = [
 export interface IReview {
   productId: Types.ObjectId;
   userId?: Types.ObjectId | null;
+  seedKey?: string;
   author: string;
   rating: 1 | 2 | 3 | 4 | 5;
   title: string;
@@ -41,6 +42,12 @@ const reviewSchema = new Schema<IReview>(
     userId: {
       type: Schema.Types.ObjectId,
       ref: 'User',
+      default: undefined,
+    },
+    seedKey: {
+      type: String,
+      trim: true,
+      maxlength: 80,
       default: undefined,
     },
     author: { type: String, required: true, trim: true },
@@ -111,6 +118,13 @@ reviewSchema.index(
   {
     unique: true,
     partialFilterExpression: { userId: { $exists: true } },
+  }
+);
+reviewSchema.index(
+  { seedKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { seedKey: { $type: 'string' } },
   }
 );
 

@@ -8,9 +8,10 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
-    "db:seed": "tsx src/lib/db/seed.ts"
+    "db:seed": "bun src/lib/db/seed.ts"
   },
   "dependencies": {
+    "@tanstack/react-query": "^5.108.8",
     "lucide-react": "^0.546.0",
     "mongoose": "^9.13.5",
     "next": "^15.3.0",

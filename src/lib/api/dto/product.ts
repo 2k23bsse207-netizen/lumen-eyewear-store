@@ -1,17 +1,33 @@
 import type { Types } from 'mongoose';
 import type { IProduct } from '@/models/Product';
+import type { StoredFrameSwatch } from '@/models/subschemas';
+import {
+  getStoredProductGalleryAssets,
+  resolveProductCoverImage,
+  resolveSwatchOwnCoverImage,
+  sanitizeImageAssets,
+} from '@/lib/productMedia';
 import type { EyewearProduct, FrameSwatch } from '@/types/eyewear';
 
 /** A persisted product document (lean or hydrated) with its identity. */
 export type ProductRecord = IProduct & { _id: Types.ObjectId | string };
 
-export function toSwatchDto(swatch: FrameSwatch): FrameSwatch {
+export function toSwatchDto(swatch: FrameSwatch | StoredFrameSwatch): FrameSwatch {
+  const images = sanitizeImageAssets(swatch.images);
+  const coverImageUrl = resolveSwatchOwnCoverImage({
+    ...swatch,
+    images,
+  });
+
   return {
     id: swatch.id,
     name: swatch.name,
     hex: swatch.hex,
     ...(swatch.secondaryHex ? { secondaryHex: swatch.secondaryHex } : {}),
     ...(swatch.pattern ? { pattern: swatch.pattern } : {}),
+    ...(swatch.coverImageId ? { coverImageId: swatch.coverImageId } : {}),
+    ...(coverImageUrl ? { coverImageUrl } : {}),
+    ...(images.length > 0 ? { images } : {}),
   };
 }
 
@@ -32,10 +48,19 @@ export function formatReviewCount(count: number): string {
 
 /**
  * Product model -> `EyewearProduct`. Exposes D1-compatible ids
- * (`sourceId ?? _id`) and never leaks fields the frontend type does not
- * declare (`images`, `_id`, `sourceId`, timestamps).
+ * (`sourceId ?? _id`) and never leaks internal document fields
+ * (`images`, `storageKey`, `_id`, `sourceId`, timestamps).
  */
 export function toProductDto(product: ProductRecord): EyewearProduct {
+  const swatches = product.swatches.map(toSwatchDto);
+  const galleryImages = getStoredProductGalleryAssets(product);
+  const canonicalImageUrl = resolveProductCoverImage({
+    imageUrl: product.imageUrl,
+    coverImageId: product.coverImageId,
+    galleryImages,
+    swatches,
+  });
+
   return {
     id: product.sourceId ?? String(product._id),
     slug: product.slug,
@@ -53,12 +78,14 @@ export function toProductDto(product: ProductRecord): EyewearProduct {
     shape: product.shape,
     ...(product.lensType ? { lensType: product.lensType } : {}),
     categoryTags: [...product.categoryTags],
-    swatches: product.swatches.map(toSwatchDto),
+    swatches,
     description: product.description,
     features: [...product.features],
     specifications: { ...product.specifications },
     ...(product.stock !== undefined ? { stock: product.stock } : {}),
     ...(product.status !== undefined ? { status: product.status } : {}),
-    ...(product.imageUrl ? { imageUrl: product.imageUrl } : {}),
+    ...(canonicalImageUrl ? { imageUrl: canonicalImageUrl } : {}),
+    ...(product.coverImageId ? { coverImageId: product.coverImageId } : {}),
+    ...(galleryImages.length > 0 ? { galleryImages } : {}),
   };
 }

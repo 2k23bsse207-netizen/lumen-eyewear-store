@@ -96,9 +96,31 @@ export function validatePromoCode(rawCode: string): {
   };
 }
 
+export interface AppliedPromoRule {
+  code: string;
+  discountType: 'percentage' | 'fixed';
+  discountValue: number;
+}
+
+export function formatPromoDiscountTag(
+  discountType: 'percentage' | 'fixed' | null | undefined,
+  discountValue: number | undefined
+): string {
+  if (!discountType || !discountValue || discountValue <= 0) return 'discount applied';
+  if (discountType === 'percentage') {
+    const pct = Number.isInteger(discountValue)
+      ? String(discountValue)
+      : discountValue.toFixed(2);
+    return `${pct}% off`;
+  }
+  return `$${discountValue.toFixed(2)} off`;
+}
+
 export interface CheckoutTotals {
   subtotal: number;
   appliedPromoCode: string | null;
+  discountType?: 'percentage' | 'fixed' | null;
+  discountValue?: number;
   discountRate: number;
   discountAmount: number;
   shippingCost: number;
@@ -109,7 +131,8 @@ export interface CheckoutTotals {
 export function calculateCheckoutTotals(
   items: CartItem[],
   promoCode: string | null,
-  shippingMethodId: ShippingMethodId = 'standard'
+  shippingMethodId: ShippingMethodId = 'standard',
+  appliedPromo?: AppliedPromoRule | null
 ): CheckoutTotals {
   const subtotal = round2(
     items.reduce(
@@ -118,16 +141,48 @@ export function calculateCheckoutTotals(
     )
   );
   const normalizedPromo = promoCode ? promoCode.trim().toUpperCase() : null;
-  const isFF20 = normalizedPromo === 'FF20';
-  const discountRate = isFF20 ? 0.2 : 0;
-  const discountAmount = isFF20 ? round2(subtotal * discountRate) : 0;
+
+  let resolvedRule: AppliedPromoRule | null = null;
+  if (normalizedPromo) {
+    if (appliedPromo && appliedPromo.code.trim().toUpperCase() === normalizedPromo) {
+      resolvedRule = {
+        code: normalizedPromo,
+        discountType: appliedPromo.discountType,
+        discountValue: appliedPromo.discountValue,
+      };
+    } else if (!appliedPromo && normalizedPromo === 'FF20') {
+      resolvedRule = {
+        code: 'FF20',
+        discountType: 'percentage',
+        discountValue: 20,
+      };
+    }
+  }
+
+  let discountAmount = 0;
+  let discountRate = 0;
+  if (resolvedRule && subtotal > 0) {
+    if (resolvedRule.discountType === 'percentage') {
+      const clampedPct = Math.max(0, Math.min(100, resolvedRule.discountValue));
+      discountRate = round2(clampedPct / 100);
+      discountAmount = round2(Math.min(subtotal, subtotal * (clampedPct / 100)));
+    } else {
+      discountAmount = round2(Math.min(subtotal, Math.max(0, resolvedRule.discountValue)));
+      discountRate = subtotal > 0 ? round2(discountAmount / subtotal) : 0;
+    }
+  } else if (resolvedRule && resolvedRule.discountType === 'percentage') {
+    discountRate = round2(Math.max(0, Math.min(100, resolvedRule.discountValue)) / 100);
+  }
+
   const shippingCost = getShippingPrice(shippingMethodId, subtotal, items.length > 0);
   const total = round2(Math.max(0, subtotal - discountAmount) + shippingCost);
   const remainingForFreeShipping = round2(Math.max(0, FREE_SHIPPING_THRESHOLD - subtotal));
 
   return {
     subtotal,
-    appliedPromoCode: isFF20 ? 'FF20' : null,
+    appliedPromoCode: resolvedRule ? resolvedRule.code : null,
+    discountType: resolvedRule ? resolvedRule.discountType : null,
+    discountValue: resolvedRule ? resolvedRule.discountValue : 0,
     discountRate,
     discountAmount,
     shippingCost,

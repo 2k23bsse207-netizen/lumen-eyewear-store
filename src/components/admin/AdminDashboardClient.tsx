@@ -30,13 +30,16 @@ import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 export function AdminDashboardClient() {
   const router = useRouter();
   const { setInspectOrderNumber } = useAdmin();
-  const { accountSession } = useAuth();
+  const { currentUser } = useAuth();
   const { catalogProducts: products, allOrders: orders, quickRestockProduct } = useStore();
 
   const [period, setPeriod] = useState<RevenuePeriod>('7d');
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
-  const registeredCustomers = accountSession.registeredProfiles;
+  const registeredCustomers = useMemo(
+    () => (currentUser ? [currentUser] : []),
+    [currentUser]
+  );
 
   const activeOrders = useMemo(
     () => orders.filter((o) => o.status !== 'Cancelled (Demo)'),

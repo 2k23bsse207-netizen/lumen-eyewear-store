@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -10,19 +10,27 @@ import {
   Truck,
 } from 'lucide-react';
 import {
+  type AppliedPromoRule,
   CheckoutTotals,
+  formatPromoDiscountTag,
   getItemPreviewTint,
-  validatePromoCode,
 } from '@/lib/checkout';
+import { ApiClientError, apiValidatePromo } from '@/lib/api/client';
+import {
+  type OrderPreviewLineItem,
+  serializeCartItemsForPreview,
+} from '@/lib/promoShared';
 import { CartItem, ShippingMethodId } from '@/types/eyewear';
 import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 interface CheckoutOrderSummaryProps {
   items: CartItem[];
+  serverLineItems?: OrderPreviewLineItem[];
   totals: CheckoutTotals;
   shippingMethodId: ShippingMethodId;
-  onApplyPromoCode: (code: string | null) => void;
+  externalPromoFeedback?: { type: 'success' | 'error'; text: string } | null;
+  onApplyPromoCode: (code: string | null, rule?: AppliedPromoRule | null) => void;
   formId?: string;
   isSubmitting?: boolean;
   variant?: 'desktop' | 'mobile';
@@ -30,8 +38,10 @@ interface CheckoutOrderSummaryProps {
 
 export function CheckoutOrderSummary({
   items,
+  serverLineItems,
   totals,
   shippingMethodId,
+  externalPromoFeedback = null,
   onApplyPromoCode,
   formId = 'lumen-checkout-form',
   isSubmitting = false,
@@ -39,29 +49,68 @@ export function CheckoutOrderSummary({
 }: CheckoutOrderSummaryProps) {
   const [mobileExpanded, setMobileExpanded] = useState(false);
   const [promoInput, setPromoInput] = useState('');
+  const [isApplyingPromo, setIsApplyingPromo] = useState(false);
   const [promoFeedback, setPromoFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
   } | null>(null);
 
+  useEffect(() => {
+    if (externalPromoFeedback) {
+      setPromoFeedback(externalPromoFeedback);
+    }
+  }, [externalPromoFeedback]);
+
+  const previewItems = useMemo(() => serializeCartItemsForPreview(items), [items]);
   const totalCount = items.reduce((sum, item) => sum + item.quantity, 0);
 
-  const handlePromoSubmit = (e: React.FormEvent) => {
+  const handlePromoSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = validatePromoCode(promoInput);
-    if (res.valid && res.normalized) {
-      onApplyPromoCode(res.normalized);
-      setPromoFeedback({ type: 'success', text: res.message });
-      setPromoInput('');
-    } else {
-      setPromoFeedback({ type: 'error', text: res.message });
+    if (isApplyingPromo) return;
+
+    const trimmed = promoInput.trim();
+    if (!trimmed) {
+      setPromoFeedback({ type: 'error', text: 'Enter a promo code to apply.' });
+      return;
+    }
+
+    setIsApplyingPromo(true);
+    setPromoFeedback(null);
+    try {
+      const res = await apiValidatePromo({
+        code: trimmed,
+        items: previewItems,
+      });
+      if (res.valid && res.normalizedCode && res.discountType) {
+        onApplyPromoCode(res.normalizedCode, {
+          code: res.normalizedCode,
+          discountType: res.discountType,
+          discountValue: res.discountValue,
+        });
+        setPromoFeedback({ type: 'success', text: res.message });
+        setPromoInput('');
+      } else {
+        setPromoFeedback({ type: 'error', text: res.message });
+      }
+    } catch (error) {
+      const msg =
+        error instanceof ApiClientError
+          ? error.message
+          : 'Unable to validate promo code right now.';
+      setPromoFeedback({ type: 'error', text: msg });
+    } finally {
+      setIsApplyingPromo(false);
     }
   };
 
   const renderItemsList = () => (
     <div className="divide-y divide-gray-100">
-      {items.map((item) => {
-        const unitPrice = item.unitPrice ?? item.product.price;
+      {items.map((item, idx) => {
+        const serverLine = serverLineItems?.[idx];
+        const unitPrice =
+          serverLine && serverLine.productId === item.product.id
+            ? serverLine.unitPrice
+            : item.unitPrice ?? item.product.price;
         const lineTotal = unitPrice * item.quantity;
         const itemKey = `${item.product.id}-${item.swatch.id}-${
           item.customization?.configKey || item.lensOption
@@ -167,13 +216,14 @@ export function CheckoutOrderSummary({
             <div className="flex items-center gap-2 text-emerald-900 font-medium">
               <Tag className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
               <span>
-                Promo <strong className="font-bold">{totals.appliedPromoCode}</strong> applied (20% off)
+                Promo <strong className="font-bold">{totals.appliedPromoCode}</strong> applied (
+                {formatPromoDiscountTag(totals.discountType, totals.discountValue)})
               </span>
             </div>
             <button
               type="button"
               onClick={() => {
-                onApplyPromoCode(null);
+                onApplyPromoCode(null, null);
                 setPromoFeedback(null);
               }}
               className="text-gray-600 hover:text-rose-600 font-semibold cursor-pointer"
@@ -194,18 +244,20 @@ export function CheckoutOrderSummary({
                 id={`checkout-promo-${variant}`}
                 type="text"
                 value={promoInput}
+                disabled={isApplyingPromo}
                 onChange={(e) => {
                   setPromoInput(e.target.value);
                   if (promoFeedback) setPromoFeedback(null);
                 }}
                 placeholder="Enter promo code (FF20)"
-                className="flex-1 h-10 px-3 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-[#054A50]"
+                className="flex-1 h-10 px-3 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-[#054A50] disabled:bg-gray-100"
               />
               <button
                 type="submit"
-                className="px-4 h-10 rounded-lg border border-gray-300 bg-white text-xs font-bold text-gray-900 hover:bg-gray-50 transition-colors cursor-pointer whitespace-nowrap"
+                disabled={isApplyingPromo}
+                className="px-4 h-10 rounded-lg border border-gray-300 bg-white text-xs font-bold text-gray-900 hover:bg-gray-50 disabled:opacity-60 transition-colors cursor-pointer whitespace-nowrap"
               >
-                Apply
+                {isApplyingPromo ? 'Applying...' : 'Apply'}
               </button>
             </div>
             {promoFeedback ? (
@@ -236,7 +288,10 @@ export function CheckoutOrderSummary({
 
         {totals.discountAmount > 0 && (
           <div className="flex items-center justify-between text-emerald-700">
-            <span>Discount ({totals.appliedPromoCode} · 20% off)</span>
+            <span>
+              Discount ({totals.appliedPromoCode} ·{' '}
+              {formatPromoDiscountTag(totals.discountType, totals.discountValue)})
+            </span>
             <span className="font-semibold tabular-nums">
               -${totals.discountAmount.toFixed(2)}
             </span>

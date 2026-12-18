@@ -1,10 +1,18 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Box, Heart, Maximize2 } from 'lucide-react';
-import { EyewearProduct, FrameSwatch, LensTintType } from '@/types/eyewear';
+import {
+  EyewearProduct,
+  FrameSwatch,
+  LensTintType,
+  ProductImageAsset,
+} from '@/types/eyewear';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
-import { sanitizeImageUrl } from '@/lib/urlSafety';
+import {
+  formatEyewearAngleLabel,
+  resolveGalleryImagesForSwatch,
+} from '@/lib/productMedia';
 
 export type GalleryViewId = 'front' | 'angled' | 'side' | 'tryon' | 'case';
 
@@ -16,13 +24,27 @@ interface ProductGalleryProps {
   onToggleFavorite: () => void;
 }
 
-const THUMBNAILS: { id: GalleryViewId; label: string }[] = [
+const SVG_THUMBNAILS: { id: GalleryViewId; label: string }[] = [
   { id: 'front', label: 'Front View' },
   { id: 'angled', label: '3/4 Studio' },
   { id: 'side', label: 'Side Profile' },
   { id: 'tryon', label: '3D Try-On' },
   { id: 'case', label: 'With Case' },
 ];
+
+type GallerySlide =
+  | {
+      kind: 'photo';
+      id: string;
+      label: string;
+      asset: ProductImageAsset;
+    }
+  | {
+      kind: 'svg';
+      id: GalleryViewId;
+      label: string;
+      view: GalleryViewId;
+    };
 
 export function ProductGallery({
   product,
@@ -31,13 +53,57 @@ export function ProductGallery({
   isFavorite,
   onToggleFavorite,
 }: ProductGalleryProps) {
-  const [activeView, setActiveView] = useState<GalleryViewId>('front');
-  const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
-  const validatedImageUrl = sanitizeImageUrl(product.imageUrl);
-  const customImageUrl =
-    validatedImageUrl && validatedImageUrl !== failedImageUrl
-      ? validatedImageUrl
-      : null;
+  const [activeSlideId, setActiveSlideId] = useState<string | null>(null);
+  const [failedUrls, setFailedUrls] = useState<Record<string, true>>({});
+
+  const swatchImages = useMemo(
+    () => resolveGalleryImagesForSwatch(product, selectedSwatch),
+    [product, selectedSwatch]
+  );
+
+  const usablePhotoAssets = useMemo(
+    () => swatchImages.filter((asset) => !failedUrls[asset.url]),
+    [swatchImages, failedUrls]
+  );
+
+  const slides: GallerySlide[] = useMemo(() => {
+    if (usablePhotoAssets.length === 0) {
+      return SVG_THUMBNAILS.map((t) => ({
+        kind: 'svg',
+        id: t.id,
+        label: t.label,
+        view: t.id,
+      }));
+    }
+
+    const photoSlides: GallerySlide[] = usablePhotoAssets.map((asset, index) => ({
+      kind: 'photo',
+      id: `photo-${asset.id}`,
+      label: formatEyewearAngleLabel(asset.angle, index),
+      asset,
+    }));
+
+    photoSlides.push({
+      kind: 'svg',
+      id: 'tryon',
+      label: '3D Try-On',
+      view: 'tryon',
+    });
+
+    return photoSlides;
+  }, [usablePhotoAssets]);
+
+  useEffect(() => {
+    setActiveSlideId((prev) => (prev === 'tryon' ? 'tryon' : null));
+  }, [product.id, selectedSwatch.id]);
+
+  const activeSlide =
+    slides.find((s) => s.id === activeSlideId) || slides[0];
+  const isTryOnActive = activeSlide.id === 'tryon';
+
+  const markImageFailed = (url: string) => {
+    setFailedUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  };
 
   const renderSideProfile = (compact = false) => (
     <svg
@@ -138,23 +204,9 @@ export function ProductGallery({
     </div>
   );
 
-  const renderStage = (view: GalleryViewId, compact = false) => {
+  const renderSvgView = (view: GalleryViewId, compact = false) => {
     switch (view) {
       case 'front':
-        if (customImageUrl) {
-          return (
-            <img
-              src={customImageUrl}
-              alt={`${product.name} — ${selectedSwatch.name}`}
-              onError={() => setFailedImageUrl(customImageUrl)}
-              className={
-                compact
-                  ? 'w-full h-full object-contain rounded-lg'
-                  : 'w-full max-w-[440px] max-h-[300px] object-contain rounded-xl'
-              }
-            />
-          );
-        }
         return (
           <EyewearFrameSVG
             shape={product.shape}
@@ -183,6 +235,26 @@ export function ProductGallery({
     }
   };
 
+  const renderSlideContent = (slide: GallerySlide, compact = false) => {
+    if (slide.kind === 'photo') {
+      return (
+        <img
+          src={slide.asset.url}
+          alt={slide.asset.alt || `${product.name} — ${selectedSwatch.name} (${slide.label})`}
+          referrerPolicy="no-referrer"
+          onError={() => markImageFailed(slide.asset.url)}
+          className={
+            compact
+              ? 'w-full h-full object-contain rounded-lg'
+              : 'w-full max-w-[440px] max-h-[300px] object-contain rounded-xl'
+          }
+        />
+      );
+    }
+
+    return renderSvgView(slide.view, compact);
+  };
+
   return (
     <div className="space-y-4">
       <div className="relative rounded-2xl bg-gradient-to-b from-[#EDF6F9] to-[#F7FAFB] border border-gray-200/80 min-h-[320px] sm:min-h-[420px] lg:min-h-[470px] flex flex-col justify-between p-6 sm:p-8">
@@ -209,29 +281,31 @@ export function ProductGallery({
         </div>
 
         <div className="my-auto py-6 flex items-center justify-center">
-          {renderStage(activeView, false)}
+          {renderSlideContent(activeSlide, false)}
         </div>
 
         <div className="flex items-center justify-between gap-3 pt-2 text-xs text-gray-500">
           <span className="inline-flex items-center gap-1.5 font-medium">
             <Maximize2 className="w-3.5 h-3.5 text-[#054A50]" />
             <span>
-              {THUMBNAILS.find((t) => t.id === activeView)?.label} ·{' '}
-              {product.specifications.sizeLabel} Fit ({product.specifications.frameWidthMm} mm)
+              {activeSlide.label} · {product.specifications.sizeLabel} Fit (
+              {product.specifications.frameWidthMm} mm)
             </span>
           </span>
 
           <button
             type="button"
-            onClick={() => setActiveView(activeView === 'tryon' ? 'front' : 'tryon')}
+            onClick={() =>
+              setActiveSlideId(isTryOnActive ? slides[0].id : 'tryon')
+            }
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-              activeView === 'tryon'
+              isTryOnActive
                 ? 'bg-[#054A50] text-white border-[#054A50]'
                 : 'bg-white text-gray-800 border-gray-300 hover:border-[#054A50] hover:text-[#054A50]'
             }`}
           >
             <Box className="w-3.5 h-3.5" />
-            <span>{activeView === 'tryon' ? 'Exit 3D Try-On' : '3D Try-On'}</span>
+            <span>{isTryOnActive ? 'Exit 3D Try-On' : '3D Try-On'}</span>
           </button>
         </div>
       </div>
@@ -241,15 +315,15 @@ export function ProductGallery({
         role="tablist"
         aria-label="Product views"
       >
-        {THUMBNAILS.map((thumb) => {
-          const isActive = activeView === thumb.id;
+        {slides.map((slide) => {
+          const isActive = activeSlide.id === slide.id;
           return (
             <button
-              key={thumb.id}
+              key={slide.id}
               type="button"
               role="tab"
               aria-selected={isActive}
-              onClick={() => setActiveView(thumb.id)}
+              onClick={() => setActiveSlideId(slide.id)}
               className={`rounded-xl border p-2 sm:p-2.5 flex flex-col items-center justify-between gap-1.5 transition-all cursor-pointer bg-white ${
                 isActive
                   ? 'border-[#054A50] ring-2 ring-[#054A50]/20'
@@ -257,14 +331,14 @@ export function ProductGallery({
               }`}
             >
               <div className="h-12 sm:h-14 w-full flex items-center justify-center overflow-hidden">
-                {renderStage(thumb.id, true)}
+                {renderSlideContent(slide, true)}
               </div>
               <span
                 className={`text-[10px] sm:text-[11px] font-medium whitespace-nowrap truncate max-w-full ${
                   isActive ? 'text-[#054A50] font-semibold' : 'text-gray-600'
                 }`}
               >
-                {thumb.label}
+                {slide.label}
               </span>
             </button>
           );

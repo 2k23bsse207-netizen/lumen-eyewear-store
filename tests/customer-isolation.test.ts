@@ -28,13 +28,6 @@ import {
   writeScopedPromoCode,
   type StorageLike,
 } from '@/lib/customerIsolation';
-import {
-  createInitialDemoAccountSession,
-  demoCreateAccount,
-  demoSignIn,
-  demoSignOut,
-  getUserAddresses,
-} from '@/lib/demoAuth';
 import { applyPlaceOrderState } from '@/lib/cartStock';
 import { calculateCheckoutTotals } from '@/lib/checkout';
 import { HOLIDAY_BEST_SELLERS } from '@/lib/data';
@@ -42,8 +35,20 @@ import type {
   CartItem,
   CheckoutDraft,
   CompletedOrder,
+  DemoUser,
   ProductReview,
 } from '@/types/eyewear';
+
+function makeCustomer(id: string, firstName: string, lastName: string, email: string): DemoUser {
+  return {
+    id,
+    firstName,
+    lastName,
+    email,
+    phone: '',
+    memberSince: 'December 2026',
+  };
+}
 
 class MemoryStorage implements StorageLike {
   private data = new Map<string, string>();
@@ -221,21 +226,9 @@ describe('Account switching, sign-out & cross-customer data isolation', () => {
   it('isolates cart, wishlist, promo, reviews, helpful votes, checkout draft, and lastOrder across sign-out and account switching', () => {
     const storage = new MemoryStorage();
 
-    // Create two distinct customer accounts in the same session
-    let authSession = createInitialDemoAccountSession();
-    authSession = demoCreateAccount(authSession, {
-      firstName: 'Alice',
-      lastName: 'Chen',
-      email: 'alice@example.com',
-    });
-    const userA = authSession.user!;
-
-    authSession = demoCreateAccount(authSession, {
-      firstName: 'Ben',
-      lastName: 'Patel',
-      email: 'ben@example.com',
-    });
-    const userB = authSession.user!;
+    // Two distinct customer accounts in the same browser
+    const userA = makeCustomer('user-alice', 'Alice', 'Chen', 'alice@example.com');
+    const userB = makeCustomer('user-ben', 'Ben', 'Patel', 'ben@example.com');
     assert.notEqual(userA.id, userB.id);
 
     const scopeA = resolveCustomerScopeKey(userA.id);
@@ -287,11 +280,9 @@ describe('Account switching, sign-out & cross-customer data isolation', () => {
     writeScopedLastOrder(storage, scopeB, orderB);
     writeAllOrders(storage, [orderB, orderA]);
 
-    // Sign out -> Guest must not see either Account A's or Account B's data
-    const signedOut = demoSignOut(authSession);
-    assert.equal(signedOut.isAuthenticated, false);
-    assert.equal(signedOut.user, null);
-
+    // Sign out -> Guest scope must not see either Account A's or Account B's data
+    const guestOrders = filterOrdersForUser(readAllOrders(storage), null);
+    assert.deepEqual(guestOrders, []);
     assert.deepEqual(readScopedCart(storage, GUEST_SCOPE_KEY), []);
     assert.equal(readScopedPromoCode(storage, GUEST_SCOPE_KEY), null);
     assert.deepEqual(
@@ -302,13 +293,10 @@ describe('Account switching, sign-out & cross-customer data isolation', () => {
     assert.deepEqual(readScopedHelpfulVotes(storage, GUEST_SCOPE_KEY), []);
     assert.equal(readScopedCheckoutDraft(storage, GUEST_SCOPE_KEY), null);
     assert.equal(readScopedLastOrder(storage, GUEST_SCOPE_KEY), null);
-    assert.deepEqual(filterOrdersForUser(readAllOrders(storage), null), []);
     assert.equal(isLastOrderVisibleForUser(orderA, null), false);
     assert.equal(isLastOrderVisibleForUser(orderB, null), false);
 
     // Sign back into Account A -> Account A retains its own state without Account B's leakage
-    const resignedA = demoSignIn(signedOut, 'alice@example.com', 'password123');
-    assert.equal(resignedA.user?.id, userA.id);
     assert.equal(readScopedCart(storage, scopeA)[0].product.id, sampleProductA.id);
     assert.equal(readScopedPromoCode(storage, scopeA), 'FF20');
     assert.deepEqual(
@@ -327,7 +315,6 @@ describe('Account switching, sign-out & cross-customer data isolation', () => {
       filterOrdersForUser(readAllOrders(storage), userA.id).map((o) => o.orderNumber),
       ['ZN-ALICE-1']
     );
-    assert.deepEqual(getUserAddresses(resignedA, userA.id), []);
   });
 });
 
