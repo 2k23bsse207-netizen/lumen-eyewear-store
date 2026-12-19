@@ -4,7 +4,7 @@ import { assertAdminPageAccess } from '@/lib/adminPageAuth';
 
 export const metadata: Metadata = {
   title: 'Admin Orders | Lumen Eyewear',
-  description: 'Inspect Lumen customer eyewear orders and update demo fulfillment statuses.',
+  description: 'Inspect persisted Lumen customer eyewear orders and update fulfillment statuses.',
 };
 
 export default async function AdminOrdersPage() {

@@ -30,6 +30,28 @@ import type {
   PlaceOrderResult,
 } from '@/lib/orderShared';
 import type {
+  AdminProductDeletePayload,
+  AdminProductListPayload,
+  AdminProductPayload,
+  AdminProductQueryParams,
+  AdminProductRestockInput,
+  AdminProductStatus,
+  AdminProductUpdateInput,
+  AdminProductWriteInput,
+} from '@/lib/adminProductShared';
+import type {
+  AdminAnalyticsPeriod,
+  AdminAnalyticsSummaryPayload,
+  AdminAuditLogListPayload,
+  AdminAuditLogQueryParams,
+  AdminCustomerListPayload,
+  AdminCustomerQueryParams,
+  AdminOrderDetailPayload,
+  AdminOrderListPayload,
+  AdminOrderQueryParams,
+  AdminOrderStatusUpdateInput,
+} from '@/lib/adminOpsShared';
+import type {
   CheckoutDraft,
   CustomerAccountSettings,
   AdminUser,
@@ -370,4 +392,135 @@ export function apiGetOrder(orderNumber: string): Promise<OrderDetailPayload> {
 
 export function apiGetLastOrder(): Promise<LastOrderPayload> {
   return apiGet<LastOrderPayload>('/api/orders/last');
+}
+
+export function apiAdminListProducts(
+  params: AdminProductQueryParams = {}
+): Promise<AdminProductListPayload> {
+  const search = new URLSearchParams();
+  if (params.q && params.q.trim()) search.set('q', params.q.trim());
+  if (params.category && params.category !== 'all') {
+    search.set('category', params.category);
+  }
+  if (params.status && params.status !== 'all') {
+    search.set('status', params.status);
+  }
+  if (params.sort) search.set('sort', params.sort);
+  if (typeof params.page === 'number') search.set('page', String(params.page));
+  if (typeof params.limit === 'number') search.set('limit', String(params.limit));
+  const qs = search.toString();
+  return apiGet<AdminProductListPayload>(
+    `/api/admin/products${qs ? `?${qs}` : ''}`
+  );
+}
+
+export function apiAdminCreateProduct(
+  input: AdminProductWriteInput
+): Promise<AdminProductPayload> {
+  return apiPost<AdminProductPayload>('/api/admin/products', input);
+}
+
+export function apiAdminUpdateProduct(
+  id: string,
+  input: AdminProductUpdateInput
+): Promise<AdminProductPayload> {
+  return apiPatch<AdminProductPayload>(
+    `/api/admin/products/${encodeURIComponent(id)}`,
+    input
+  );
+}
+
+export function apiAdminDeleteProduct(
+  id: string
+): Promise<AdminProductDeletePayload> {
+  return apiDelete<AdminProductDeletePayload>(
+    `/api/admin/products/${encodeURIComponent(id)}`
+  );
+}
+
+export function apiAdminSetProductStatus(
+  id: string,
+  status: AdminProductStatus
+): Promise<AdminProductPayload> {
+  return apiPatch<AdminProductPayload>(
+    `/api/admin/products/${encodeURIComponent(id)}/status`,
+    { status }
+  );
+}
+
+export function apiAdminRestockProduct(
+  id: string,
+  input: AdminProductRestockInput
+): Promise<AdminProductPayload> {
+  return apiPost<AdminProductPayload>(
+    `/api/admin/products/${encodeURIComponent(id)}/restock`,
+    input
+  );
+}
+
+export function apiAdminListOrders(
+  params: AdminOrderQueryParams = {}
+): Promise<AdminOrderListPayload> {
+  const search = new URLSearchParams();
+  if (params.q && params.q.trim()) search.set('q', params.q.trim());
+  if (params.status && params.status !== 'all') search.set('status', params.status);
+  if (params.from) search.set('from', params.from);
+  if (params.to) search.set('to', params.to);
+  if (typeof params.page === 'number') search.set('page', String(params.page));
+  if (typeof params.limit === 'number') search.set('limit', String(params.limit));
+  const qs = search.toString();
+  return apiGet<AdminOrderListPayload>(`/api/admin/orders${qs ? `?${qs}` : ''}`);
+}
+
+export function apiAdminGetOrder(orderNumber: string): Promise<AdminOrderDetailPayload> {
+  return apiGet<AdminOrderDetailPayload>(
+    `/api/admin/orders/${encodeURIComponent(orderNumber)}`
+  );
+}
+
+export function apiAdminUpdateOrderStatus(
+  orderNumber: string,
+  input: AdminOrderStatusUpdateInput
+): Promise<AdminOrderDetailPayload> {
+  return apiPatch<AdminOrderDetailPayload>(
+    `/api/admin/orders/${encodeURIComponent(orderNumber)}/status`,
+    input
+  );
+}
+
+export function apiAdminGetAnalyticsSummary(
+  period: AdminAnalyticsPeriod = '7d'
+): Promise<AdminAnalyticsSummaryPayload> {
+  return apiGet<AdminAnalyticsSummaryPayload>(
+    `/api/admin/analytics/summary?period=${encodeURIComponent(period)}`
+  );
+}
+
+export function apiAdminListCustomers(
+  params: AdminCustomerQueryParams = {}
+): Promise<AdminCustomerListPayload> {
+  const search = new URLSearchParams();
+  if (params.q && params.q.trim()) search.set('q', params.q.trim());
+  if (params.status && params.status !== 'all') search.set('status', params.status);
+  if (typeof params.page === 'number') search.set('page', String(params.page));
+  if (typeof params.limit === 'number') search.set('limit', String(params.limit));
+  const qs = search.toString();
+  return apiGet<AdminCustomerListPayload>(`/api/admin/customers${qs ? `?${qs}` : ''}`);
+}
+
+export function apiAdminListAuditLogs(
+  params: AdminAuditLogQueryParams = {}
+): Promise<AdminAuditLogListPayload> {
+  const search = new URLSearchParams();
+  if (params.action) search.set('action', params.action);
+  if (params.targetType && params.targetType !== 'all') {
+    search.set('targetType', params.targetType);
+  }
+  if (params.targetId && params.targetId.trim()) {
+    search.set('targetId', params.targetId.trim());
+  }
+  if (typeof params.page === 'number') search.set('page', String(params.page));
+  if (typeof params.limit === 'number') search.set('limit', String(params.limit));
+  const qs = search.toString();
+  return apiGet<AdminAuditLogListPayload>(`/api/admin/audit-log${qs ? `?${qs}` : ''}`);
 }

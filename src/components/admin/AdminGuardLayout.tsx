@@ -3,7 +3,7 @@
 import { ReactNode, useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAdmin } from '@/context/AdminContext';
-import { useStore } from '@/context/StoreContext';
+import { useAdminAnalyticsQuery } from '@/hooks/useAdminOps';
 import {
   AdminLayout,
   AdminNavTab,
@@ -14,6 +14,7 @@ function resolveAdminTab(pathname: string | null): AdminNavTab {
   if (!pathname) return 'dashboard';
   if (pathname.startsWith('/admin/products')) return 'products';
   if (pathname.startsWith('/admin/orders')) return 'orders';
+  if (pathname.startsWith('/admin/customers')) return 'customers';
   return 'dashboard';
 }
 
@@ -29,16 +30,11 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
     consumeAdminRedirectSuppression,
     signOutAdmin,
   } = useAdmin();
-  const {
-    hasHydrated: storeHydrated,
-    catalogProducts,
-    allOrders,
-  } = useStore();
 
-  const isReady = adminHydrated && storeHydrated;
+  const analyticsQuery = useAdminAnalyticsQuery('7d', adminHydrated && isAdminAuthenticated);
 
   useEffect(() => {
-    if (!isReady) return;
+    if (!adminHydrated) return;
     if (!isAdminAuthenticated) {
       if (consumeAdminRedirectSuppression()) {
         router.replace('/admin/login');
@@ -48,7 +44,7 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
       router.replace('/admin/login');
     }
   }, [
-    isReady,
+    adminHydrated,
     isAdminAuthenticated,
     pathname,
     setAdminRedirectPath,
@@ -56,36 +52,35 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
     router,
   ]);
 
-  if (!isReady || !currentAdmin) {
+  if (!adminHydrated || !currentAdmin) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F8FAFB] px-4">
         <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          {!isReady ? 'Loading Lumen Admin Console...' : 'Redirecting to Admin Sign In...'}
+          {!adminHydrated ? 'Loading Lumen Admin Console...' : 'Redirecting to Admin Sign In...'}
         </div>
       </div>
     );
   }
 
   const activeTab = resolveAdminTab(pathname);
-  const lowStockProducts = catalogProducts.filter((p) => (p.stock ?? 25) <= 10);
-  const pendingOrders = allOrders.filter(
-    (o) =>
-      !o.status ||
-      o.status === 'Confirmed (Demo)' ||
-      o.status === 'Processing Optical Lab (Demo)'
+  const analytics = analyticsQuery.data;
+  const lowStockAlerts = analytics?.lowStockAlerts ?? [];
+  const pendingOrdersCount = analytics?.kpis.pendingFulfillmentCount ?? 0;
+  const pendingOrders = (analytics?.recentOrders ?? []).filter(
+    (o) => o.status === 'Confirmed' || o.status === 'Processing Optical Lab'
   );
 
   const notifications: AdminNotificationItem[] = [
-    ...lowStockProducts.slice(0, 3).map((p) => ({
+    ...lowStockAlerts.slice(0, 3).map((p) => ({
       id: `low-${p.id}`,
       title: `Low stock: ${p.name}`,
-      detail: `${p.stock ?? 0} units remaining · SKU ${p.sku}`,
+      detail: `${p.stock} units remaining · SKU ${p.sku}`,
       targetTab: 'products' as const,
     })),
     ...pendingOrders.slice(0, 3).map((o) => ({
       id: `ord-${o.orderNumber}`,
       title: `Order #${o.orderNumber} needs fulfillment`,
-      detail: `${o.contact.firstName} ${o.contact.lastName} · $${o.pricing.total.toFixed(2)}`,
+      detail: `${o.customerName} · $${o.total.toFixed(2)}`,
       targetTab: 'orders' as const,
     })),
   ];
@@ -95,6 +90,8 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
       ? 'Products'
       : activeTab === 'orders'
       ? 'Orders'
+      : activeTab === 'customers'
+      ? 'Customers'
       : 'Dashboard';
 
   return (
@@ -102,9 +99,9 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
       admin={currentAdmin}
       activeTab={activeTab}
       pageTitle={pageTitle}
-      pageSubtitle="Lumen Store Operations · Demo Mode"
-      lowStockCount={lowStockProducts.length}
-      pendingOrdersCount={pendingOrders.length}
+      pageSubtitle="Lumen Store Operations"
+      lowStockCount={analytics?.kpis.lowStockProducts ?? 0}
+      pendingOrdersCount={pendingOrdersCount}
       notifications={notifications}
       onClearInspectOrder={() => setInspectOrderNumber(null)}
       onSignOut={() => {

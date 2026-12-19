@@ -1,44 +1,73 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Clock,
   CreditCard,
   Eye,
   MapPin,
   Package,
+  RefreshCw,
   Search,
   Truck,
 } from 'lucide-react';
 import {
+  formatAdminDate,
+  formatAdminDateTime,
   getStatusBadgeStyle,
   ORDER_STATUS_OPTIONS,
 } from '@/lib/adminAnalytics';
-import { getItemPreviewTint } from '@/lib/checkout';
+import type { CanonicalOrderStatus } from '@/lib/orderStatus';
 import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
-import type { OrderStatusLabel } from '@/types/eyewear';
 import { useAdmin } from '@/context/AdminContext';
 import { useStore } from '@/context/StoreContext';
+import {
+  useAdminOrderDetailQuery,
+  useAdminOrdersQuery,
+  useUpdateAdminOrderStatusMutation,
+} from '@/hooks/useAdminOps';
 import { AdminGuardLayout } from '@/components/admin/AdminGuardLayout';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
-type DateFilter = 'all' | 'today' | '7d' | '30d';
+type DatePreset = 'all' | 'today' | '7d' | '30d';
 
-function parseOrderDate(placedAt: string): Date | null {
-  const parsed = new Date(placedAt);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+function presetToFromDate(preset: DatePreset): string | undefined {
+  if (preset === 'all') return undefined;
+  const now = new Date();
+  const utcDay = new Date(
+    Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())
+  );
+  if (preset === '7d') utcDay.setUTCDate(utcDay.getUTCDate() - 6);
+  else if (preset === '30d') utcDay.setUTCDate(utcDay.getUTCDate() - 29);
+  return utcDay.toISOString().slice(0, 10);
 }
 
 export function AdminOrdersClient() {
-  const { inspectOrderNumber, setInspectOrderNumber } = useAdmin();
-  const { allOrders: orders, updateOrderStatus } = useStore();
+  const { inspectOrderNumber, setInspectOrderNumber, isAdminAuthenticated } = useAdmin();
+  const { showToast } = useStore();
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | OrderStatusLabel>('all');
-  const [dateFilter, setDateFilter] = useState<DateFilter>('all');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | CanonicalOrderStatus>('all');
+  const [datePreset, setDatePreset] = useState<DatePreset>('all');
+  const [page, setPage] = useState(1);
   const [selectedOrderNumber, setSelectedOrderNumber] = useState<string | null>(
     inspectOrderNumber || null
   );
+  const [pendingNextStatus, setPendingNextStatus] = useState<CanonicalOrderStatus | ''>('');
+  const [statusNote, setStatusNote] = useState('');
+  const [statusError, setStatusError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchInput.trim());
+      setPage(1);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
 
   useEffect(() => {
     if (inspectOrderNumber) {
@@ -46,338 +75,476 @@ export function AdminOrdersClient() {
     }
   }, [inspectOrderNumber]);
 
-  const filteredOrders = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const now = new Date();
-
-    return orders.filter((order) => {
-      const resolvedStatus = order.status || 'Confirmed (Demo)';
-      if (statusFilter !== 'all' && resolvedStatus !== statusFilter) return false;
-
-      if (dateFilter !== 'all') {
-        const dt = parseOrderDate(order.placedAt);
-        if (dt) {
-          const diffDays = (now.getTime() - dt.getTime()) / (1000 * 60 * 60 * 24);
-          if (dateFilter === 'today' && diffDays > 1.2) return false;
-          if (dateFilter === '7d' && diffDays > 7) return false;
-          if (dateFilter === '30d' && diffDays > 30) return false;
-        }
-      }
-
-      if (q) {
-        const customerName = `${order.contact.firstName} ${order.contact.lastName}`.toLowerCase();
-        const matches =
-          order.orderNumber.toLowerCase().includes(q) ||
-          customerName.includes(q) ||
-          order.contact.email.toLowerCase().includes(q);
-        if (!matches) return false;
-      }
-
-      return true;
-    });
-  }, [orders, searchQuery, statusFilter, dateFilter]);
-
-  const activeOrder = useMemo(
-    () =>
-      selectedOrderNumber
-        ? orders.find(
-            (o) => o.orderNumber.toLowerCase() === selectedOrderNumber.toLowerCase()
-          ) || null
-        : null,
-    [orders, selectedOrderNumber]
+  const fromDate = presetToFromDate(datePreset);
+  const ordersQuery = useAdminOrdersQuery(
+    {
+      q: debouncedQuery || undefined,
+      status: statusFilter,
+      from: fromDate,
+      page,
+      limit: 20,
+    },
+    isAdminAuthenticated
   );
+
+  const detailQuery = useAdminOrderDetailQuery(
+    selectedOrderNumber,
+    isAdminAuthenticated && Boolean(selectedOrderNumber)
+  );
+  const updateStatusMutation = useUpdateAdminOrderStatusMutation();
+
+  const activeOrder = detailQuery.data?.order ?? null;
+
+  useEffect(() => {
+    setPendingNextStatus('');
+    setStatusNote('');
+    setStatusError(null);
+  }, [selectedOrderNumber, activeOrder?.status]);
+
+  const handleStatusUpdate = async (
+    orderNumber: string,
+    nextStatus: CanonicalOrderStatus,
+    note?: string
+  ) => {
+    setStatusError(null);
+    try {
+      await updateStatusMutation.mutateAsync({
+        orderNumber,
+        input: {
+          status: nextStatus,
+          ...(note && note.trim() ? { note: note.trim() } : {}),
+        },
+      });
+      setPendingNextStatus('');
+      setStatusNote('');
+      showToast(`Order #${orderNumber} updated to ${nextStatus}`);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Unable to update order status.';
+      setStatusError(msg);
+      showToast(msg);
+    }
+  };
+
+  const ordersData = ordersQuery.data;
+  const orders = ordersData?.items ?? [];
+  const totalPages = Math.max(1, ordersData?.totalPages ?? 1);
+  const hasFilters = Boolean(debouncedQuery) || statusFilter !== 'all' || datePreset !== 'all';
 
   return (
     <AdminGuardLayout>
-      {activeOrder ? (
-        (() => {
-          const badge = getStatusBadgeStyle(activeOrder.status);
-          const totalCount = activeOrder.items.reduce((sum, i) => sum + i.quantity, 0);
+      {selectedOrderNumber ? (
+        <div className="space-y-6">
+          <div className="flex items-center justify-between gap-4">
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedOrderNumber(null);
+                setInspectOrderNumber(null);
+              }}
+              className="inline-flex items-center gap-1.5 text-xs font-bold text-[#054A50] hover:underline cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back to All Orders</span>
+            </button>
+          </div>
 
-          return (
-            <div className="space-y-6">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectedOrderNumber(null);
-                      setInspectOrderNumber(null);
-                    }}
-                    className="inline-flex items-center gap-1.5 text-xs font-bold text-[#054A50] hover:underline cursor-pointer mb-1.5"
-                  >
-                    <ArrowLeft className="w-3.5 h-3.5" />
-                    <span>Back to All Orders</span>
-                  </button>
-                  <div className="flex flex-wrap items-center gap-3">
-                    <h1 className="font-display font-extrabold text-2xl text-slate-950">
-                      Order #{activeOrder.orderNumber}
-                    </h1>
-                    <span
-                      className={`inline-flex items-center px-2.5 py-0.5 rounded text-xs font-semibold border ${badge.bg} ${badge.text} ${badge.border}`}
-                    >
-                      {badge.label}
-                    </span>
-                  </div>
-                  <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-                    Placed {activeOrder.placedAt} · {totalCount} {totalCount === 1 ? 'item' : 'items'} · {activeOrder.contact.firstName} {activeOrder.contact.lastName}
-                  </p>
-                </div>
-
-                {/* Demo Status Updater */}
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <label
-                    htmlFor="admin-order-status-select"
-                    className="text-xs font-semibold text-slate-700 whitespace-nowrap"
-                  >
-                    Demo Status:
-                  </label>
-                  <select
-                    id="admin-order-status-select"
-                    value={activeOrder.status || 'Confirmed (Demo)'}
-                    onChange={(e) =>
-                      updateOrderStatus(
-                        activeOrder.orderNumber,
-                        e.target.value as OrderStatusLabel
-                      )
-                    }
-                    className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#054A50] cursor-pointer"
-                  >
-                    {ORDER_STATUS_OPTIONS.map((st) => (
-                      <option key={st} value={st}>
-                        {st}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+          {detailQuery.isLoading ? (
+            <div
+              className="rounded-xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500"
+              aria-busy="true"
+            >
+              Loading order #{selectedOrderNumber}...
+            </div>
+          ) : detailQuery.isError || !activeOrder ? (
+            <section className="rounded-xl border border-rose-200 bg-rose-50/70 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <p className="text-sm font-bold text-rose-900">
+                  Unable to load order #{selectedOrderNumber}
+                </p>
+                <p className="text-xs text-rose-700 mt-0.5">
+                  {detailQuery.error instanceof Error
+                    ? detailQuery.error.message
+                    : 'Order could not be found.'}
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => void detailQuery.refetch()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-rose-300 bg-white text-xs font-semibold text-rose-800 hover:bg-rose-100 cursor-pointer shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </button>
+            </section>
+          ) : (
+            (() => {
+              const badge = getStatusBadgeStyle(activeOrder.status);
+              const totalCount = activeOrder.items.reduce(
+                (sum, i) => sum + i.quantity,
+                0
+              );
+              const canTransition = activeOrder.allowedNextStatuses.length > 0;
 
-              {/* Eyewear Items & Customizations */}
-              <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
-                <h2 className="font-display font-bold text-base text-slate-950 border-b border-slate-100 pb-3">
-                  Customized Eyewear Line Items ({totalCount})
-                </h2>
-
-                <div className="divide-y divide-slate-100">
-                  {activeOrder.items.map((item) => {
-                    const unitPrice = item.unitPrice ?? item.product.price;
-                    const lineTotal = unitPrice * item.quantity;
-                    const key = `${item.product.id}-${item.swatch.id}-${
-                      item.customization?.configKey || item.lensOption
-                    }`;
-
-                    return (
-                      <div
-                        key={key}
-                        className="py-5 first:pt-1 last:pb-0 flex flex-col sm:flex-row gap-4"
-                      >
-                        <div className="w-28 h-20 rounded-xl bg-[#F5F9FA] border border-slate-200/80 p-2.5 flex items-center justify-center shrink-0 overflow-hidden">
-                          {item.product.imageUrl ? (
-                            <img
-                              src={item.product.imageUrl}
-                              alt={item.product.name}
-                              referrerPolicy="no-referrer"
-                              className="w-full h-full object-contain"
-                            />
-                          ) : (
-                            <EyewearFrameSVG
-                              shape={item.product.shape}
-                              swatch={item.swatch}
-                              lensType={getItemPreviewTint(item)}
-                              variant="front"
-                            />
-                          )}
-                        </div>
-
-                        <div className="flex-1 min-w-0 space-y-2.5">
-                          <div className="flex items-start justify-between gap-4">
-                            <div>
-                              <h3 className="font-bold text-base text-slate-950">
-                                {item.product.name}
-                              </h3>
-                              <p className="text-xs text-slate-600 mt-0.5 flex items-center gap-1.5">
-                                <span
-                                  className="inline-block w-2.5 h-2.5 rounded-full border border-slate-300"
-                                  style={{ backgroundColor: item.swatch.hex }}
-                                  aria-hidden="true"
-                                />
-                                <span>
-                                  {item.swatch.name} · Qty {item.quantity} · SKU {item.product.sku}
-                                </span>
-                              </p>
-                            </div>
-
-                            <div className="text-right shrink-0 tabular-nums">
-                              <p className="font-bold text-base text-slate-950">
-                                ${lineTotal.toFixed(2)}
-                              </p>
-                              {item.quantity > 1 && (
-                                <p className="text-[11px] text-slate-500">
-                                  ${unitPrice.toFixed(2)} each
-                                </p>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-xs text-slate-600 bg-slate-50 rounded-xl p-3.5 border border-slate-200/70">
-                            <p>
-                              <strong className="text-slate-900">Lens Type:</strong>{' '}
-                              {item.customization
-                                ? `${item.customization.usageLabel} · ${item.customization.lensTypeLabel}`
-                                : item.lensOption}
-                            </p>
-                            <div>
-                              <strong className="text-slate-900">Prescription Status:</strong>{' '}
-                              {item.customization ? (
-                                <div className="mt-0.5 space-y-0.5">
-                                  {formatStructuredPrescriptionLines(
-                                    item.customization.prescriptionData,
-                                    item.customization.prescriptionSummary
-                                  ).map((line) => (
-                                    <p key={line}>{line}</p>
-                                  ))}
-                                </div>
-                              ) : (
-                                'Non-prescription / Frame Standard'
-                              )}
-                            </div>
-                            <p>
-                              <strong className="text-slate-900">Lens Material:</strong>{' '}
-                              {item.customization
-                                ? item.customization.lensIndexLabel
-                                : '1.57 Standard Mid-Index'}
-                            </p>
-                            <p>
-                              <strong className="text-slate-900">Coatings:</strong>{' '}
-                              {item.customization
-                                ? item.customization.coatingLabel
-                                : 'Anti-Scratch & UV400'}
-                            </p>
-                            {item.customization &&
-                              item.customization.enhancementsSummary.length > 0 && (
-                                <p className="sm:col-span-2">
-                                  <strong className="text-slate-900">Add-Ons &amp; Engraving:</strong>{' '}
-                                  {item.customization.enhancementsSummary.join(' · ')}
-                                </p>
-                              )}
-                          </div>
-
-                          {item.customization && item.customization.breakdown.length > 0 && (
-                            <div className="text-[11px] text-slate-500 flex flex-wrap gap-x-4 gap-y-1">
-                              {item.customization.breakdown.map((b) => (
-                                <span key={b.label} className="tabular-nums">
-                                  {b.label}:{' '}
-                                  <strong className="text-slate-700">
-                                    {b.price === 0 ? 'Included' : `$${b.price.toFixed(2)}`}
-                                  </strong>
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-
-              {/* Customer Shipping & Pricing Breakdown */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
-                  <h2 className="font-display font-bold text-base text-slate-950 flex items-center gap-2 border-b border-slate-100 pb-3">
-                    <MapPin className="w-4 h-4 text-[#054A50]" />
-                    <span>Customer &amp; Shipping Details</span>
-                  </h2>
-                  <div className="text-sm text-slate-700 space-y-1">
-                    <p className="font-bold text-slate-950">
-                      {activeOrder.contact.firstName} {activeOrder.contact.lastName}
-                    </p>
-                    <p className="text-xs text-slate-600">
-                      {activeOrder.contact.email} · {activeOrder.contact.phone}
-                    </p>
-                    <div className="pt-2 space-y-0.5 text-xs">
-                      <p>{activeOrder.address.street}</p>
-                      {activeOrder.address.apartment && <p>{activeOrder.address.apartment}</p>}
-                      <p>
-                        {activeOrder.address.city}, {activeOrder.address.state}{' '}
-                        {activeOrder.address.zipCode}
-                      </p>
-                      <p>{activeOrder.address.country}</p>
-                    </div>
-                  </div>
-
-                  <div className="pt-3 border-t border-slate-100 flex items-start gap-2.5 text-xs">
-                    <Truck className="w-4 h-4 text-[#054A50] shrink-0 mt-0.5" />
+              return (
+                <>
+                  <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                     <div>
-                      <p className="font-bold text-slate-950">
-                        {activeOrder.shippingMethod.label}
-                      </p>
-                      <p className="text-slate-600 mt-0.5">
-                        {activeOrder.shippingMethod.eta}
-                      </p>
-                    </div>
-                  </div>
-                </section>
-
-                <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
-                  <h2 className="font-display font-bold text-base text-slate-950 flex items-center gap-2 border-b border-slate-100 pb-3">
-                    <CreditCard className="w-4 h-4 text-[#054A50]" />
-                    <span>Payment &amp; Pricing Summary</span>
-                  </h2>
-
-                  <div className="space-y-2 text-xs">
-                    <div className="flex items-center justify-between text-slate-600">
-                      <span>Payment Method</span>
-                      <span className="font-semibold text-slate-950">
-                        {activeOrder.paymentSummary.label}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between text-slate-600">
-                      <span>Subtotal</span>
-                      <span className="font-semibold text-slate-950 tabular-nums">
-                        ${activeOrder.pricing.subtotal.toFixed(2)}
-                      </span>
-                    </div>
-                    {activeOrder.pricing.discountAmount > 0 && (
-                      <div className="flex items-center justify-between text-emerald-700">
-                        <span>Discount ({activeOrder.pricing.promoCode})</span>
-                        <span className="font-semibold tabular-nums">
-                          -${activeOrder.pricing.discountAmount.toFixed(2)}
+                      <div className="flex flex-wrap items-center gap-3">
+                        <h1 className="font-display font-extrabold text-2xl text-slate-950">
+                          Order #{activeOrder.orderNumber}
+                        </h1>
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded text-xs font-semibold border ${badge.bg} ${badge.text} ${badge.border}`}
+                        >
+                          {badge.label}
                         </span>
                       </div>
-                    )}
-                    <div className="flex items-center justify-between text-slate-600">
-                      <span>Shipping</span>
-                      <span className="font-semibold text-slate-950 tabular-nums">
-                        {activeOrder.pricing.shippingCost === 0
-                          ? 'FREE'
-                          : `$${activeOrder.pricing.shippingCost.toFixed(2)}`}
-                      </span>
+                      <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                        Placed {formatAdminDateTime(activeOrder.placedAt)} · {totalCount}{' '}
+                        {totalCount === 1 ? 'item' : 'items'} ·{' '}
+                        {activeOrder.contact.firstName} {activeOrder.contact.lastName}
+                      </p>
                     </div>
-                    <div className="pt-3 border-t border-slate-200 flex items-baseline justify-between">
-                      <span className="font-display font-extrabold text-sm text-slate-950">
-                        Order Total (Demo)
-                      </span>
-                      <span className="font-display font-extrabold text-xl text-slate-950 tabular-nums">
-                        ${activeOrder.pricing.total.toFixed(2)}
-                      </span>
+
+                    {/* Validated Status Transition Controls */}
+                    <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5 min-w-[280px]">
+                      {canTransition ? (
+                        <>
+                          <div className="flex items-center gap-2">
+                            <label
+                              htmlFor="admin-order-status-select"
+                              className="text-xs font-semibold text-slate-700 whitespace-nowrap"
+                            >
+                              Transition To:
+                            </label>
+                            <select
+                              id="admin-order-status-select"
+                              value={pendingNextStatus}
+                              onChange={(e) =>
+                                setPendingNextStatus(
+                                  e.target.value as CanonicalOrderStatus | ''
+                                )
+                              }
+                              className="flex-1 h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:outline-none focus:border-[#054A50] cursor-pointer"
+                            >
+                              <option value="">Select next status...</option>
+                              {activeOrder.allowedNextStatuses.map((st) => (
+                                <option key={st} value={st}>
+                                  {st}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <input
+                            type="text"
+                            maxLength={240}
+                            value={statusNote}
+                            onChange={(e) => setStatusNote(e.target.value)}
+                            placeholder="Optional fulfillment note (logged to history)"
+                            className="w-full h-9 px-2.5 rounded-lg border border-slate-200 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#054A50]"
+                          />
+                          <button
+                            type="button"
+                            disabled={
+                              !pendingNextStatus || updateStatusMutation.isPending
+                            }
+                            onClick={() => {
+                              if (!pendingNextStatus) return;
+                              void handleStatusUpdate(
+                                activeOrder.orderNumber,
+                                pendingNextStatus,
+                                statusNote
+                              );
+                            }}
+                            className="w-full h-9 rounded-lg bg-[#054A50] text-white text-xs font-semibold hover:bg-[#03373C] transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            {updateStatusMutation.isPending
+                              ? 'Updating...'
+                              : 'Update Order Status'}
+                          </button>
+                        </>
+                      ) : (
+                        <p className="text-xs text-slate-500">
+                          This order is in a terminal status ({activeOrder.status}) and cannot be transitioned further.
+                        </p>
+                      )}
+                      {statusError && (
+                        <p className="text-[11px] font-medium text-rose-700">
+                          {statusError}
+                        </p>
+                      )}
                     </div>
                   </div>
-                </section>
-              </div>
-            </div>
-          );
-        })()
+
+                  {/* Eyewear Items & Customizations */}
+                  <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
+                    <h2 className="font-display font-bold text-base text-slate-950 border-b border-slate-100 pb-3">
+                      Customized Eyewear Line Items ({totalCount})
+                    </h2>
+
+                    <div className="divide-y divide-slate-100">
+                      {activeOrder.items.map((item) => {
+                        const key = `${item.productId}-${item.swatch.id}-${
+                          item.customization?.configKey || item.lensOption
+                        }`;
+
+                        return (
+                          <div
+                            key={key}
+                            className="py-5 first:pt-1 last:pb-0 flex flex-col sm:flex-row gap-4"
+                          >
+                            <div className="w-28 h-20 rounded-xl bg-[#F5F9FA] border border-slate-200/80 p-2.5 flex items-center justify-center shrink-0 overflow-hidden">
+                              {item.imageUrl ? (
+                                <img
+                                  src={item.imageUrl}
+                                  alt={item.name}
+                                  referrerPolicy="no-referrer"
+                                  className="w-full h-full object-contain"
+                                />
+                              ) : (
+                                <EyewearFrameSVG
+                                  shape={item.shape}
+                                  swatch={item.swatch}
+                                  lensType={item.lensType || 'clear'}
+                                  variant="front"
+                                />
+                              )}
+                            </div>
+
+                            <div className="flex-1 min-w-0 space-y-2.5">
+                              <div className="flex items-start justify-between gap-4">
+                                <div>
+                                  <h3 className="font-bold text-base text-slate-950">
+                                    {item.name}
+                                  </h3>
+                                  <p className="text-xs text-slate-600 mt-0.5 flex items-center gap-1.5">
+                                    <span
+                                      className="inline-block w-2.5 h-2.5 rounded-full border border-slate-300"
+                                      style={{ backgroundColor: item.swatch.hex }}
+                                      aria-hidden="true"
+                                    />
+                                    <span>
+                                      {item.swatch.name} · Qty {item.quantity} · SKU {item.sku}
+                                    </span>
+                                  </p>
+                                </div>
+
+                                <div className="text-right shrink-0 tabular-nums">
+                                  <p className="font-bold text-base text-slate-950">
+                                    ${item.lineTotal.toFixed(2)}
+                                  </p>
+                                  {item.quantity > 1 && (
+                                    <p className="text-[11px] text-slate-500">
+                                      ${item.unitPrice.toFixed(2)} each
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1.5 text-xs text-slate-600 bg-slate-50 rounded-xl p-3.5 border border-slate-200/70">
+                                <p>
+                                  <strong className="text-slate-900">Lens Type:</strong>{' '}
+                                  {item.customization
+                                    ? `${item.customization.usageLabel} · ${item.customization.lensTypeLabel}`
+                                    : item.lensOption}
+                                </p>
+                                <div>
+                                  <strong className="text-slate-900">
+                                    Prescription Status:
+                                  </strong>{' '}
+                                  {item.customization ? (
+                                    <div className="mt-0.5 space-y-0.5">
+                                      {formatStructuredPrescriptionLines(
+                                        item.customization.prescriptionData,
+                                        item.customization.prescriptionSummary
+                                      ).map((line) => (
+                                        <p key={line}>{line}</p>
+                                      ))}
+                                    </div>
+                                  ) : (
+                                    'Non-prescription / Frame Standard'
+                                  )}
+                                </div>
+                                <p>
+                                  <strong className="text-slate-900">Lens Material:</strong>{' '}
+                                  {item.customization
+                                    ? item.customization.lensIndexLabel
+                                    : '1.57 Standard Mid-Index'}
+                                </p>
+                                <p>
+                                  <strong className="text-slate-900">Coatings:</strong>{' '}
+                                  {item.customization
+                                    ? item.customization.coatingLabel
+                                    : 'Anti-Scratch & UV400'}
+                                </p>
+                                {item.customization &&
+                                  item.customization.enhancementsSummary.length > 0 && (
+                                    <p className="sm:col-span-2">
+                                      <strong className="text-slate-900">
+                                        Add-Ons &amp; Engraving:
+                                      </strong>{' '}
+                                      {item.customization.enhancementsSummary.join(' · ')}
+                                    </p>
+                                  )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+
+                  {/* Customer Shipping, Pricing & Status History */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
+                      <h2 className="font-display font-bold text-base text-slate-950 flex items-center gap-2 border-b border-slate-100 pb-3">
+                        <MapPin className="w-4 h-4 text-[#054A50]" />
+                        <span>Customer &amp; Shipping Details</span>
+                      </h2>
+                      <div className="text-sm text-slate-700 space-y-1">
+                        <p className="font-bold text-slate-950">
+                          {activeOrder.contact.firstName} {activeOrder.contact.lastName}
+                        </p>
+                        <p className="text-xs text-slate-600">
+                          {activeOrder.contact.email} · {activeOrder.contact.phone}
+                        </p>
+                        <div className="pt-2 space-y-0.5 text-xs">
+                          <p>{activeOrder.shippingAddress.street}</p>
+                          {activeOrder.shippingAddress.apartment && (
+                            <p>{activeOrder.shippingAddress.apartment}</p>
+                          )}
+                          <p>
+                            {activeOrder.shippingAddress.city},{' '}
+                            {activeOrder.shippingAddress.state}{' '}
+                            {activeOrder.shippingAddress.zipCode}
+                          </p>
+                          <p>{activeOrder.shippingAddress.country}</p>
+                        </div>
+                      </div>
+
+                      <div className="pt-3 border-t border-slate-100 flex items-start gap-2.5 text-xs">
+                        <Truck className="w-4 h-4 text-[#054A50] shrink-0 mt-0.5" />
+                        <div>
+                          <p className="font-bold text-slate-950">
+                            {activeOrder.shippingMethod.label}
+                          </p>
+                          <p className="text-slate-600 mt-0.5">
+                            {activeOrder.shippingMethod.eta}
+                          </p>
+                        </div>
+                      </div>
+                    </section>
+
+                    <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
+                      <h2 className="font-display font-bold text-base text-slate-950 flex items-center gap-2 border-b border-slate-100 pb-3">
+                        <CreditCard className="w-4 h-4 text-[#054A50]" />
+                        <span>Payment &amp; Pricing Summary</span>
+                      </h2>
+
+                      <div className="space-y-2 text-xs">
+                        <div className="flex items-center justify-between text-slate-600">
+                          <span>Payment Method</span>
+                          <span className="font-semibold text-slate-950">
+                            {activeOrder.paymentSummary.label}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-slate-600">
+                          <span>Payment Status</span>
+                          <span className="font-semibold text-slate-950 capitalize">
+                            {activeOrder.paymentSummary.status}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between text-slate-600">
+                          <span>Subtotal</span>
+                          <span className="font-semibold text-slate-950 tabular-nums">
+                            ${activeOrder.pricing.subtotal.toFixed(2)}
+                          </span>
+                        </div>
+                        {activeOrder.pricing.discountAmount > 0 && (
+                          <div className="flex items-center justify-between text-emerald-700">
+                            <span>Discount ({activeOrder.pricing.promoCode})</span>
+                            <span className="font-semibold tabular-nums">
+                              -${activeOrder.pricing.discountAmount.toFixed(2)}
+                            </span>
+                          </div>
+                        )}
+                        <div className="flex items-center justify-between text-slate-600">
+                          <span>Shipping</span>
+                          <span className="font-semibold text-slate-950 tabular-nums">
+                            {activeOrder.pricing.shippingCost === 0
+                              ? 'FREE'
+                              : `$${activeOrder.pricing.shippingCost.toFixed(2)}`}
+                          </span>
+                        </div>
+                        <div className="pt-3 border-t border-slate-200 flex items-baseline justify-between">
+                          <span className="font-display font-extrabold text-sm text-slate-950">
+                            Order Total
+                          </span>
+                          <span className="font-display font-extrabold text-xl text-slate-950 tabular-nums">
+                            ${activeOrder.pricing.total.toFixed(2)}
+                          </span>
+                        </div>
+                      </div>
+                    </section>
+                  </div>
+
+                  {/* Status History Timeline */}
+                  <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
+                    <h2 className="font-display font-bold text-base text-slate-950 flex items-center gap-2 border-b border-slate-100 pb-3">
+                      <Clock className="w-4 h-4 text-[#054A50]" />
+                      <span>Fulfillment Status History</span>
+                    </h2>
+                    <ol className="space-y-3">
+                      {activeOrder.statusHistory.map((entry, idx) => {
+                        const entryBadge = getStatusBadgeStyle(entry.status);
+                        return (
+                          <li
+                            key={`${entry.status}-${entry.timestamp}-${idx}`}
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs pb-3 last:pb-0 border-b last:border-b-0 border-slate-100"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border ${entryBadge.bg} ${entryBadge.text} ${entryBadge.border}`}
+                              >
+                                {entryBadge.label}
+                              </span>
+                              {entry.note && (
+                                <span className="text-slate-600">{entry.note}</span>
+                              )}
+                            </div>
+                            <span className="text-slate-500 whitespace-nowrap tabular-nums">
+                              {formatAdminDateTime(entry.timestamp)}
+                            </span>
+                          </li>
+                        );
+                      })}
+                    </ol>
+                  </section>
+                </>
+              );
+            })()
+          )}
+        </div>
       ) : (
         <div className="space-y-6">
           {/* Header */}
-          <div>
-            <h1 className="font-display font-extrabold text-2xl text-slate-950">
-              Order Management
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              Inspect customized eyewear checkout orders and update demo fulfillment status (synced with customer order history).
-            </p>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h1 className="font-display font-extrabold text-2xl text-slate-950">
+                Order Management
+              </h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+                Inspect persisted eyewear orders and advance fulfillment through validated status transitions.
+              </p>
+            </div>
+            {ordersData && (
+              <div className="text-xs text-slate-500 tabular-nums">
+                {ordersData.statusCounts.total} total ·{' '}
+                {ordersData.statusCounts.confirmed + ordersData.statusCounts.processing}{' '}
+                pending fulfillment
+              </div>
+            )}
           </div>
 
           {/* Filters Toolbar */}
@@ -386,9 +553,9 @@ export function AdminOrdersClient() {
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
                 type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Search by order # or customer name/email..."
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search by order #, customer name/email, or SKU..."
                 className="w-full h-10 pl-9 pr-3 rounded-lg border border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#054A50]"
               />
             </div>
@@ -396,149 +563,190 @@ export function AdminOrdersClient() {
             <div className="flex flex-wrap items-center gap-2.5">
               <select
                 value={statusFilter}
-                onChange={(e) =>
-                  setStatusFilter(e.target.value as 'all' | OrderStatusLabel)
-                }
+                onChange={(e) => {
+                  setStatusFilter(e.target.value as 'all' | CanonicalOrderStatus);
+                  setPage(1);
+                }}
                 aria-label="Filter by order status"
                 className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#054A50] cursor-pointer"
               >
                 <option value="all">All Statuses</option>
                 {ORDER_STATUS_OPTIONS.map((st) => (
                   <option key={st} value={st}>
-                    {st.replace(' (Demo)', '')}
+                    {st}
                   </option>
                 ))}
               </select>
 
               <select
-                value={dateFilter}
-                onChange={(e) => setDateFilter(e.target.value as DateFilter)}
+                value={datePreset}
+                onChange={(e) => {
+                  setDatePreset(e.target.value as DatePreset);
+                  setPage(1);
+                }}
                 aria-label="Filter by date range"
                 className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#054A50] cursor-pointer"
               >
                 <option value="all">All Dates</option>
-                <option value="today">Today</option>
+                <option value="today">Today (UTC)</option>
                 <option value="7d">Last 7 Days</option>
                 <option value="30d">Last 30 Days</option>
               </select>
             </div>
           </section>
 
+          {/* Error State */}
+          {ordersQuery.isError && (
+            <section className="rounded-xl border border-rose-200 bg-rose-50/70 p-5 flex items-center justify-between gap-4">
+              <p className="text-xs font-medium text-rose-800">
+                {ordersQuery.error instanceof Error
+                  ? ordersQuery.error.message
+                  : 'Unable to load orders.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => void ordersQuery.refetch()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-300 bg-white text-xs font-semibold text-rose-800 hover:bg-rose-100 cursor-pointer shrink-0"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Retry</span>
+              </button>
+            </section>
+          )}
+
           {/* Orders Table */}
           <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-            {orders.length === 0 ? (
+            {ordersQuery.isLoading && !ordersData ? (
+              <div className="p-12 text-center text-sm text-slate-500" aria-busy="true">
+                Loading orders...
+              </div>
+            ) : orders.length === 0 ? (
               <div className="p-12 text-center space-y-2.5">
                 <Package className="w-9 h-9 text-slate-300 mx-auto" />
                 <p className="font-display font-bold text-base text-slate-950">
-                  No orders created yet
+                  {hasFilters ? 'No orders match those filters' : 'No orders created yet'}
                 </p>
-                <p className="text-xs text-slate-500 max-w-md mx-auto">
-                  Orders placed through the storefront checkout appear here automatically with full lens, prescription, and add-on details.
-                </p>
-              </div>
-            ) : filteredOrders.length === 0 ? (
-              <div className="p-12 text-center space-y-3">
-                <p className="font-display font-bold text-base text-slate-900">
-                  No orders match those filters
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchQuery('');
-                    setStatusFilter('all');
-                    setDateFilter('all');
-                  }}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
-                >
-                  Reset Filters
-                </button>
+                {hasFilters ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchInput('');
+                      setDebouncedQuery('');
+                      setStatusFilter('all');
+                      setDatePreset('all');
+                      setPage(1);
+                    }}
+                    className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
+                  >
+                    Reset Filters
+                  </button>
+                ) : (
+                  <p className="text-xs text-slate-500 max-w-md mx-auto">
+                    Orders placed through the storefront checkout appear here automatically with full lens, prescription, and fulfillment details.
+                  </p>
+                )}
               </div>
             ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500 font-semibold">
-                      <th className="py-3 px-4">Order</th>
-                      <th className="py-3 px-3">Date</th>
-                      <th className="py-3 px-3">Customer</th>
-                      <th className="py-3 px-3">Eyewear &amp; Rx Summary</th>
-                      <th className="py-3 px-3 text-right">Total</th>
-                      <th className="py-3 px-3">Demo Status</th>
-                      <th className="py-3 px-4 text-right">Action</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {filteredOrders.map((order) => {
-                      const totalQty = order.items.reduce((s, i) => s + i.quantity, 0);
-                      const firstItem = order.items[0];
-                      const resolvedStatus = order.status || 'Confirmed (Demo)';
-                      const badge = getStatusBadgeStyle(resolvedStatus);
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500 font-semibold">
+                        <th className="py-3 px-4">Order</th>
+                        <th className="py-3 px-3">Date</th>
+                        <th className="py-3 px-3">Customer</th>
+                        <th className="py-3 px-3">Eyewear Summary</th>
+                        <th className="py-3 px-3 text-right">Total</th>
+                        <th className="py-3 px-3">Status</th>
+                        <th className="py-3 px-4 text-right">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {orders.map((order) => {
+                        const badge = getStatusBadgeStyle(order.status);
+                        return (
+                          <tr key={order.orderNumber} className="hover:bg-slate-50/80">
+                            <td className="py-3.5 px-4 font-bold text-slate-950 whitespace-nowrap">
+                              #{order.orderNumber}
+                            </td>
+                            <td className="py-3.5 px-3 text-slate-600 whitespace-nowrap">
+                              {formatAdminDate(order.placedAt)}
+                            </td>
+                            <td className="py-3.5 px-3">
+                              <p className="font-semibold text-slate-950 truncate max-w-[160px]">
+                                {order.customerName}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate max-w-[180px]">
+                                {order.customerEmail}
+                              </p>
+                            </td>
+                            <td className="py-3.5 px-3">
+                              <p className="font-medium text-slate-800 truncate max-w-[230px]">
+                                {order.itemCount} {order.itemCount === 1 ? 'pair' : 'pairs'} ·{' '}
+                                {order.firstItemName}
+                                {order.lineItemsCount > 1
+                                  ? ` +${order.lineItemsCount - 1}`
+                                  : ''}
+                              </p>
+                              <p className="text-[11px] text-slate-500 truncate max-w-[230px]">
+                                {order.firstItemSummary}
+                              </p>
+                            </td>
+                            <td className="py-3.5 px-3 text-right font-bold text-slate-950 tabular-nums whitespace-nowrap">
+                              ${order.total.toFixed(2)}
+                            </td>
+                            <td className="py-3.5 px-3 whitespace-nowrap">
+                              <span
+                                className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border ${badge.bg} ${badge.text} ${badge.border}`}
+                              >
+                                {badge.label}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedOrderNumber(order.orderNumber)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:border-[#054A50] hover:text-[#054A50] transition-colors cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>Inspect</span>
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
 
-                      return (
-                        <tr key={order.orderNumber} className="hover:bg-slate-50/80">
-                          <td className="py-3.5 px-4 font-bold text-slate-950 whitespace-nowrap">
-                            #{order.orderNumber}
-                          </td>
-                          <td className="py-3.5 px-3 text-slate-600 whitespace-nowrap">
-                            {order.placedAt}
-                          </td>
-                          <td className="py-3.5 px-3">
-                            <p className="font-semibold text-slate-950 truncate max-w-[160px]">
-                              {order.contact.firstName} {order.contact.lastName}
-                            </p>
-                            <p className="text-[11px] text-slate-500 truncate max-w-[180px]">
-                              {order.contact.email}
-                            </p>
-                          </td>
-                          <td className="py-3.5 px-3">
-                            <p className="font-medium text-slate-800 truncate max-w-[220px]">
-                              {totalQty} {totalQty === 1 ? 'pair' : 'pairs'} · {firstItem?.product.name}
-                              {order.items.length > 1 ? ` +${order.items.length - 1}` : ''}
-                            </p>
-                            <p className="text-[11px] text-slate-500 truncate max-w-[220px]">
-                              {firstItem?.customization
-                                ? `${firstItem.customization.usageLabel} · ${firstItem.customization.prescriptionSummary}`
-                                : firstItem?.lensOption}
-                            </p>
-                          </td>
-                          <td className="py-3.5 px-3 text-right font-bold text-slate-950 tabular-nums whitespace-nowrap">
-                            ${order.pricing.total.toFixed(2)}
-                          </td>
-                          <td className="py-3.5 px-3 whitespace-nowrap">
-                            <select
-                              aria-label={`Update status for order ${order.orderNumber}`}
-                              value={resolvedStatus}
-                              onChange={(e) =>
-                                updateOrderStatus(
-                                  order.orderNumber,
-                                  e.target.value as OrderStatusLabel
-                                )
-                              }
-                              className={`h-8 px-2.5 rounded border text-[11px] font-semibold focus:outline-none cursor-pointer ${badge.bg} ${badge.text} ${badge.border}`}
-                            >
-                              {ORDER_STATUS_OPTIONS.map((opt) => (
-                                <option key={opt} value={opt} className="bg-white text-slate-900">
-                                  {opt.replace(' (Demo)', '')}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedOrderNumber(order.orderNumber)}
-                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-800 hover:border-[#054A50] hover:text-[#054A50] transition-colors cursor-pointer"
-                            >
-                              <Eye className="w-3.5 h-3.5" />
-                              <span>Details</span>
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
+                {/* Pagination */}
+                <div className="px-4 py-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
+                  <span className="tabular-nums">
+                    Page {ordersData?.page ?? page} of {totalPages} ({ordersData?.total ?? 0}{' '}
+                    orders)
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={page <= 1}
+                      onClick={() => setPage((p) => Math.max(1, p - 1))}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>Prev</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={page >= totalPages}
+                      onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <span>Next</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </>
             )}
           </section>
         </div>

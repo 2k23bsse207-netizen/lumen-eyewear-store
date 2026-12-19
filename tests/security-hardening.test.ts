@@ -36,8 +36,11 @@ import {
 } from '@/lib/api/reviewRoutes';
 import type { ReviewStore, StoredReviewRecord } from '@/lib/api/reviewService';
 import {
+  AI_STUDIO_PREVIEW_ORIGINS,
   buildContentSecurityPolicy,
   getGlobalSecurityHeaders,
+  getGlobalSecurityHeadersForEnv,
+  isAiStudioDevPreview,
   NO_STORE_CACHE_CONTROL,
 } from '@/lib/api/securityHeaders';
 import {
@@ -529,36 +532,209 @@ describe('Security Hardening Stage 1: Security headers & API Cache-Control', () 
     assert.match(buildContentSecurityPolicy(false), /'unsafe-eval'/);
   });
 
-  it('wires global security headers and no-store cache headers in next.config.ts', async () => {
+  it('keeps production and normal dev strict while allowing verified AI Studio origins only in dev preview', () => {
+    const devPreviewEnv = {
+      NODE_ENV: 'development',
+      APPLET_ID: 'test-applet-id',
+      APP_URL: 'https://ais-dev-example-123.asia-east1.run.app',
+    };
+    const devPreviewByUrlOnly = {
+      NODE_ENV: 'development',
+      APP_URL: 'https://ais-dev-example-123.asia-east1.run.app',
+    };
+    const normalDevEnv = {
+      NODE_ENV: 'development',
+    };
+    const prodEnv = {
+      NODE_ENV: 'production',
+      APPLET_ID: 'test-applet-id',
+      APP_URL: 'https://ais-dev-example-123.asia-east1.run.app',
+    };
+    const testEnv = {
+      NODE_ENV: 'test',
+      APPLET_ID: 'test-applet-id',
+      APP_URL: 'https://ais-dev-example-123.asia-east1.run.app',
+    };
+
+    assert.equal(isAiStudioDevPreview(devPreviewEnv), true);
+    assert.equal(isAiStudioDevPreview(devPreviewByUrlOnly), true);
+    assert.equal(isAiStudioDevPreview(normalDevEnv), false);
+    assert.equal(
+      isAiStudioDevPreview({
+        NODE_ENV: 'development',
+        APP_URL: 'https://ais-dev-evil.example.com',
+      }),
+      false
+    );
+    assert.equal(
+      isAiStudioDevPreview({
+        NODE_ENV: 'development',
+        APP_URL: 'http://ais-dev-example-123.asia-east1.run.app',
+      }),
+      false
+    );
+    assert.equal(isAiStudioDevPreview(prodEnv), false);
+    assert.equal(isAiStudioDevPreview(testEnv), false);
+    assert.equal(isAiStudioDevPreview({ APPLET_ID: 'test-applet-id' }), false);
+
+    // Production ignores allowAiStudioPreview even if explicitly passed
+    const forcedProdMap = new Map(
+      getGlobalSecurityHeaders(true, { allowAiStudioPreview: true }).map((h) => [
+        h.key,
+        h.value,
+      ])
+    );
+    const envProdMap = new Map(
+      getGlobalSecurityHeadersForEnv(prodEnv).map((h) => [h.key, h.value])
+    );
+    for (const prodMap of [forcedProdMap, envProdMap]) {
+      assert.equal(prodMap.get('X-Frame-Options'), 'DENY');
+      assert.equal(prodMap.get('X-Content-Type-Options'), 'nosniff');
+      assert.equal(prodMap.get('Referrer-Policy'), 'strict-origin-when-cross-origin');
+      assert.match(prodMap.get('Permissions-Policy') ?? '', /camera=\(\)/);
+      assert.match(prodMap.get('Strict-Transport-Security') ?? '', /max-age=63072000/);
+      const csp = prodMap.get('Content-Security-Policy') ?? '';
+      assert.match(csp, /frame-ancestors 'none'/);
+      assert.ok(!csp.includes('aistudio.google.com'));
+      assert.ok(!csp.includes("'unsafe-eval'"));
+    }
+
+    // Normal development stays locked down
+    const normalDevMap = new Map(
+      getGlobalSecurityHeadersForEnv(normalDevEnv).map((h) => [h.key, h.value])
+    );
+    assert.equal(normalDevMap.get('X-Frame-Options'), 'DENY');
+    assert.equal(normalDevMap.get('X-Content-Type-Options'), 'nosniff');
+    assert.equal(normalDevMap.get('Referrer-Policy'), 'strict-origin-when-cross-origin');
+    assert.match(normalDevMap.get('Permissions-Policy') ?? '', /camera=\(\)/);
+    assert.equal(normalDevMap.has('Strict-Transport-Security'), false);
+    assert.match(
+      normalDevMap.get('Content-Security-Policy') ?? '',
+      /frame-ancestors 'none'/
+    );
+
+    // AI Studio dev preview omits X-Frame-Options and allows only verified origins
+    const previewMap = new Map(
+      getGlobalSecurityHeadersForEnv(devPreviewEnv).map((h) => [h.key, h.value])
+    );
+    assert.equal(previewMap.has('X-Frame-Options'), false);
+    assert.equal(previewMap.get('X-Content-Type-Options'), 'nosniff');
+    assert.equal(previewMap.get('Referrer-Policy'), 'strict-origin-when-cross-origin');
+    assert.match(previewMap.get('Permissions-Policy') ?? '', /camera=\(\)/);
+    assert.equal(previewMap.has('Strict-Transport-Security'), false);
+
+    const previewCsp = previewMap.get('Content-Security-Policy') ?? '';
+    const expectedAncestors = `frame-ancestors 'self' ${AI_STUDIO_PREVIEW_ORIGINS.join(' ')}`;
+    assert.ok(previewCsp.includes(expectedAncestors));
+    assert.ok(!previewCsp.includes("frame-ancestors 'none'"));
+    assert.ok(!previewCsp.includes('frame-ancestors *'));
+    assert.ok(!previewCsp.includes('*'));
+
+    // Every non-frame-ancestors CSP directive is preserved verbatim in dev preview
+    const stripFrameAncestors = (csp: string) =>
+      csp
+        .split('; ')
+        .filter((d) => !d.startsWith('frame-ancestors '))
+        .join('; ');
+    assert.equal(
+      stripFrameAncestors(previewCsp),
+      stripFrameAncestors(normalDevMap.get('Content-Security-Policy') ?? '')
+    );
+  });
+
+  it('wires global security headers and no-store cache headers in next.config.ts across environments', async () => {
     assert.equal(typeof nextConfig.headers, 'function');
-    const rules = await nextConfig.headers!();
 
-    const globalRule = rules.find((r) => r.source === '/:path*');
-    assert.ok(globalRule);
-    const globalKeys = new Set(globalRule.headers.map((h) => h.key));
-    assert.ok(globalKeys.has('Content-Security-Policy'));
-    assert.ok(globalKeys.has('X-Frame-Options'));
-    assert.ok(globalKeys.has('X-Content-Type-Options'));
-    assert.ok(globalKeys.has('Referrer-Policy'));
-    assert.ok(globalKeys.has('Permissions-Policy'));
+    const envKeys = ['NODE_ENV', 'APPLET_ID', 'APP_URL'] as const;
+    const savedEnv = new Map<string, string | undefined>(
+      envKeys.map((k) => [k, process.env[k]])
+    );
+    const mutableEnv = process.env as Record<string, string | undefined>;
+    const applyEnv = (nextEnv: Record<string, string | undefined>) => {
+      for (const k of envKeys) {
+        if (nextEnv[k] === undefined) {
+          delete mutableEnv[k];
+        } else {
+          mutableEnv[k] = nextEnv[k];
+        }
+      }
+    };
 
-    for (const expectedApiSource of [
-      '/api/auth/:path*',
-      '/api/account/:path*',
-      '/api/addresses/:path*',
-      '/api/cart/:path*',
-      '/api/checkout/:path*',
-      '/api/favorites/:path*',
-      '/api/orders/:path*',
-      '/api/promo/:path*',
-      '/api/reviews/:path*',
-      '/api/products/:slug/reviews',
-    ]) {
-      const rule = rules.find((r) => r.source === expectedApiSource);
-      assert.ok(rule, `Expected no-store rule for ${expectedApiSource}`);
-      assert.deepEqual(rule.headers, [
-        { key: 'Cache-Control', value: NO_STORE_CACHE_CONTROL },
-      ]);
+    try {
+      // Production: always DENY + frame-ancestors 'none', even with AI Studio vars set
+      applyEnv({
+        NODE_ENV: 'production',
+        APPLET_ID: 'prod-test-id',
+        APP_URL: 'https://ais-dev-example-123.asia-east1.run.app',
+      });
+      const prodRules = await nextConfig.headers!();
+      const prodGlobal = prodRules.find((r) => r.source === '/:path*');
+      assert.ok(prodGlobal);
+      const prodMap = new Map(prodGlobal.headers.map((h) => [h.key, h.value]));
+      assert.equal(prodMap.get('X-Frame-Options'), 'DENY');
+      assert.match(prodMap.get('Content-Security-Policy') ?? '', /frame-ancestors 'none'/);
+      assert.match(prodMap.get('Strict-Transport-Security') ?? '', /max-age=63072000/);
+
+      // Normal development: DENY + frame-ancestors 'none'
+      applyEnv({ NODE_ENV: 'development', APPLET_ID: undefined, APP_URL: undefined });
+      const normalDevRules = await nextConfig.headers!();
+      const normalDevGlobal = normalDevRules.find((r) => r.source === '/:path*');
+      assert.ok(normalDevGlobal);
+      const normalDevMap = new Map(normalDevGlobal.headers.map((h) => [h.key, h.value]));
+      assert.equal(normalDevMap.get('X-Frame-Options'), 'DENY');
+      assert.match(
+        normalDevMap.get('Content-Security-Policy') ?? '',
+        /frame-ancestors 'none'/
+      );
+
+      // AI Studio development preview: omit X-Frame-Options, allow verified parent origins
+      applyEnv({
+        NODE_ENV: 'development',
+        APPLET_ID: 'dev-test-id',
+        APP_URL: 'https://ais-dev-example-123.asia-east1.run.app',
+      });
+      const previewRules = await nextConfig.headers!();
+      const previewGlobal = previewRules.find((r) => r.source === '/:path*');
+      assert.ok(previewGlobal);
+      const previewMap = new Map(previewGlobal.headers.map((h) => [h.key, h.value]));
+      assert.equal(previewMap.has('X-Frame-Options'), false);
+      assert.ok(
+        (previewMap.get('Content-Security-Policy') ?? '').includes(
+          `frame-ancestors 'self' ${AI_STUDIO_PREVIEW_ORIGINS.join(' ')}`
+        )
+      );
+      assert.ok(previewMap.has('X-Content-Type-Options'));
+      assert.ok(previewMap.has('Referrer-Policy'));
+      assert.ok(previewMap.has('Permissions-Policy'));
+
+      for (const expectedApiSource of [
+        '/api/admin/:path*',
+        '/api/auth/:path*',
+        '/api/account/:path*',
+        '/api/addresses/:path*',
+        '/api/cart/:path*',
+        '/api/checkout/:path*',
+        '/api/favorites/:path*',
+        '/api/orders/:path*',
+        '/api/promo/:path*',
+        '/api/reviews/:path*',
+        '/api/products/:slug/reviews',
+      ]) {
+        const rule = previewRules.find((r) => r.source === expectedApiSource);
+        assert.ok(rule, `Expected no-store rule for ${expectedApiSource}`);
+        assert.deepEqual(rule.headers, [
+          { key: 'Cache-Control', value: NO_STORE_CACHE_CONTROL },
+        ]);
+      }
+    } finally {
+      for (const k of envKeys) {
+        const prev = savedEnv.get(k);
+        if (prev === undefined) {
+          delete mutableEnv[k];
+        } else {
+          mutableEnv[k] = prev;
+        }
+      }
     }
   });
 

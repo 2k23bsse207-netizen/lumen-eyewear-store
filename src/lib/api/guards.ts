@@ -117,7 +117,11 @@ export async function requireAdmin(
     throw new ApiError('Authentication required.', 401);
   }
   const user = await deps.findUser(ctx.session.userId);
-  if (!user || user.role !== 'admin' || user.status !== 'active') {
+  if (!user || user.status !== 'active') {
+    await deps.sessionStore.revokeAllForUser(ctx.session.userId, new Date());
+    throw new ApiError('Administrator access required.', 403);
+  }
+  if (user.role !== 'admin') {
     throw new ApiError('Administrator access required.', 403);
   }
 }

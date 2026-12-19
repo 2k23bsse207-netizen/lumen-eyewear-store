@@ -75,6 +75,27 @@ export const ORDER_LOOKUP_RULE: RateLimitRule = {
   lockMs: 60 * 1000,
 };
 
+/** Admin product write operations (create/update/delete/status/restock). */
+export const ADMIN_PRODUCT_MUTATION_RULE: RateLimitRule = {
+  maxAttempts: 120,
+  windowMs: 60 * 1000,
+  lockMs: 60 * 1000,
+};
+
+/** Admin order status transitions. */
+export const ADMIN_ORDER_MUTATION_RULE: RateLimitRule = {
+  maxAttempts: 60,
+  windowMs: 60 * 1000,
+  lockMs: 60 * 1000,
+};
+
+/** Admin read endpoints (orders, analytics, customers, audit log). */
+export const ADMIN_READ_RULE: RateLimitRule = {
+  maxAttempts: 180,
+  windowMs: 60 * 1000,
+  lockMs: 60 * 1000,
+};
+
 interface Bucket {
   failures: number[];
   lockedUntil: number | null;
@@ -232,3 +253,4 @@ export const reviewRateLimiter = new RateLimiter();
 export const cartRateLimiter = new RateLimiter();
 export const orderRateLimiter = new RateLimiter();
 export const promoRateLimiter = new RateLimiter();
+export const adminRateLimiter = new RateLimiter();

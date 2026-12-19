@@ -1,0 +1,591 @@
+import { z } from 'zod';
+import { ApiError } from '@/lib/api/response';
+import { firstIssueMessage } from '@/lib/api/validation';
+import { MAX_LIMIT, paginationSchema } from '@/lib/api/pagination';
+import { sanitizeImageUrl } from '@/lib/urlSafety';
+import { SLUG_REGEX } from '@/models/Product';
+import {
+  EYEWEAR_IMAGE_ANGLE_ENUM,
+  FRAME_SHAPE_ENUM,
+  FRAME_SIZE_LABEL_ENUM,
+  HEX_COLOR_REGEX,
+  LENS_TINT_ENUM,
+  SWATCH_PATTERN_ENUM,
+} from '@/models/subschemas';
+import {
+  ADMIN_LOW_STOCK_THRESHOLD,
+  type AdminProductSort,
+  type AdminProductStatusFilter,
+} from '@/lib/adminProductShared';
+
+export const ADMIN_PRODUCT_DEFAULT_LIMIT = 20;
+export const ADMIN_MAX_SEARCH_LENGTH = 100;
+export const ADMIN_MAX_PRICE = 100_000;
+export const ADMIN_MAX_STOCK = 1_000_000;
+export const ADMIN_MAX_RESTOCK_DELTA = 100_000;
+export const ADMIN_MAX_GALLERY_IMAGES = 24;
+export const ADMIN_MAX_SWATCHES = 24;
+export const ADMIN_MAX_TAGS = 30;
+export const ADMIN_MAX_FEATURES = 20;
+
+export const ADMIN_PRODUCT_STATUS_FILTERS: readonly AdminProductStatusFilter[] = [
+  'all',
+  'active',
+  'inactive',
+  'low-stock',
+];
+
+export const ADMIN_PRODUCT_SORTS: readonly AdminProductSort[] = [
+  'name-asc',
+  'price-asc',
+  'price-desc',
+  'stock-asc',
+  'updated-desc',
+  'created-desc',
+];
+
+export { ADMIN_LOW_STOCK_THRESHOLD };
+
+const TAG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const PRODUCT_ID_REGEX = /^[a-zA-Z0-9_-]{1,120}$/;
+
+function roundCurrency(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/** Validates and normalizes `http(s)` or root-relative `/` image URLs. */
+export const safeImageUrlSchema = z
+  .string()
+  .trim()
+  .min(1, { message: 'Image URL cannot be empty.' })
+  .max(2048, { message: 'Image URL is too long.' })
+  .transform((value, ctx) => {
+    const sanitized = sanitizeImageUrl(value);
+    if (!sanitized) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Image URL must be a valid http(s) URL or root-relative / path.',
+      });
+      return z.NEVER;
+    }
+    return sanitized;
+  });
+
+/** Strict eyewear product image asset (never accepts internal `storageKey`). */
+export const productImageAssetInputSchema = z
+  .object({
+    id: z
+      .string()
+      .trim()
+      .min(1, { message: 'Image asset id is required.' })
+      .max(120, { message: 'Image asset id is too long.' }),
+    url: safeImageUrlSchema,
+    alt: z
+      .string()
+      .trim()
+      .max(240, { message: 'Image alt text must be 240 characters or fewer.' })
+      .optional(),
+    angle: z
+      .enum(
+        EYEWEAR_IMAGE_ANGLE_ENUM as [
+          (typeof EYEWEAR_IMAGE_ANGLE_ENUM)[number],
+          ...(typeof EYEWEAR_IMAGE_ANGLE_ENUM)[number][],
+        ]
+      )
+      .optional(),
+    sortOrder: z
+      .number()
+      .int({ message: 'Image sortOrder must be a whole integer.' })
+      .min(0, { message: 'Image sortOrder cannot be negative.' })
+      .max(10_000, { message: 'Image sortOrder is too large.' })
+      .default(0),
+    width: z
+      .number()
+      .int({ message: 'Image width must be a whole integer.' })
+      .min(1, { message: 'Image width must be greater than zero.' })
+      .max(20_000, { message: 'Image width is too large.' })
+      .optional(),
+    height: z
+      .number()
+      .int({ message: 'Image height must be a whole integer.' })
+      .min(1, { message: 'Image height must be greater than zero.' })
+      .max(20_000, { message: 'Image height is too large.' })
+      .optional(),
+  })
+  .strict();
+
+function validateImageCollection(
+  images: Array<{ id: string }> | undefined,
+  coverImageId: string | null | undefined,
+  ctx: z.RefinementCtx,
+  label: string
+): void {
+  const list = images ?? [];
+  const seen = new Set<string>();
+  for (let i = 0; i < list.length; i += 1) {
+    const id = list[i]!.id;
+    if (seen.has(id)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: `Duplicate image asset id "${id}" in ${label}.`,
+        path: [i, 'id'],
+      });
+    }
+    seen.add(id);
+  }
+  if (typeof coverImageId === 'string' && coverImageId.length > 0 && !seen.has(coverImageId)) {
+    ctx.addIssue({
+      code: 'custom',
+      message: `coverImageId "${coverImageId}" must reference an image in ${label}.`,
+    });
+  }
+}
+
+export const frameSwatchInputSchema = z
+  .object({
+    id: z
+      .string()
+      .trim()
+      .min(1, { message: 'Swatch id is required.' })
+      .max(100, { message: 'Swatch id is too long.' }),
+    name: z
+      .string()
+      .trim()
+      .min(1, { message: 'Swatch name is required.' })
+      .max(100, { message: 'Swatch name is too long.' }),
+    hex: z
+      .string()
+      .trim()
+      .regex(HEX_COLOR_REGEX, { message: 'Swatch hex must be a valid 6-digit hex color.' }),
+    secondaryHex: z
+      .string()
+      .trim()
+      .regex(HEX_COLOR_REGEX, { message: 'Secondary hex must be a valid 6-digit hex color.' })
+      .optional(),
+    pattern: z
+      .enum(
+        SWATCH_PATTERN_ENUM as [
+          (typeof SWATCH_PATTERN_ENUM)[number],
+          ...(typeof SWATCH_PATTERN_ENUM)[number][],
+        ]
+      )
+      .default('solid'),
+    images: z
+      .array(productImageAssetInputSchema)
+      .max(ADMIN_MAX_GALLERY_IMAGES, {
+        message: `At most ${ADMIN_MAX_GALLERY_IMAGES} images are allowed per swatch.`,
+      })
+      .optional(),
+    coverImageId: z
+      .string()
+      .trim()
+      .min(1, { message: 'Swatch coverImageId cannot be empty.' })
+      .max(120, { message: 'Swatch coverImageId is too long.' })
+      .optional(),
+    coverImageUrl: safeImageUrlSchema.optional(),
+  })
+  .strict()
+  .superRefine((swatch, ctx) => {
+    validateImageCollection(
+      swatch.images,
+      swatch.coverImageId,
+      ctx,
+      `swatch "${swatch.id}"`
+    );
+  });
+
+export const frameSpecificationsInputSchema = z
+  .object({
+    frameWidthMm: z
+      .number()
+      .finite()
+      .min(80, { message: 'Frame width must be between 80 and 200 mm.' })
+      .max(200, { message: 'Frame width must be between 80 and 200 mm.' }),
+    lensWidthMm: z
+      .number()
+      .finite()
+      .min(30, { message: 'Lens width must be between 30 and 90 mm.' })
+      .max(90, { message: 'Lens width must be between 30 and 90 mm.' }),
+    bridgeWidthMm: z
+      .number()
+      .finite()
+      .min(10, { message: 'Bridge width must be between 10 and 35 mm.' })
+      .max(35, { message: 'Bridge width must be between 10 and 35 mm.' }),
+    templeLengthMm: z
+      .number()
+      .finite()
+      .min(100, { message: 'Temple length must be between 100 and 180 mm.' })
+      .max(180, { message: 'Temple length must be between 100 and 180 mm.' }),
+    lensHeightMm: z
+      .number()
+      .finite()
+      .min(20, { message: 'Lens height must be between 20 and 80 mm.' })
+      .max(80, { message: 'Lens height must be between 20 and 80 mm.' }),
+    weightGrams: z
+      .number()
+      .finite()
+      .min(1, { message: 'Frame weight must be between 1 and 150 grams.' })
+      .max(150, { message: 'Frame weight must be between 1 and 150 grams.' }),
+    sizeLabel: z.enum(
+      FRAME_SIZE_LABEL_ENUM as [
+        (typeof FRAME_SIZE_LABEL_ENUM)[number],
+        ...(typeof FRAME_SIZE_LABEL_ENUM)[number][],
+      ]
+    ),
+    material: z
+      .string()
+      .trim()
+      .min(1, { message: 'Frame material is required.' })
+      .max(120, { message: 'Frame material is too long.' }),
+    rimType: z
+      .string()
+      .trim()
+      .min(1, { message: 'Rim type is required.' })
+      .max(120, { message: 'Rim type is too long.' }),
+    nosePads: z
+      .string()
+      .trim()
+      .min(1, { message: 'Nose pads description is required.' })
+      .max(120, { message: 'Nose pads description is too long.' }),
+    springHinges: z.boolean(),
+    pdRange: z
+      .string()
+      .trim()
+      .min(1, { message: 'PD range is required.' })
+      .max(60, { message: 'PD range is too long.' }),
+  })
+  .strict();
+
+const categoryTagSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1, { message: 'Category tag cannot be empty.' })
+  .max(60, { message: 'Category tag is too long.' })
+  .regex(TAG_REGEX, {
+    message: 'Category tags must be lowercase alphanumeric words separated by hyphens.',
+  });
+
+const priceSchema = z
+  .number()
+  .finite()
+  .min(0.01, { message: 'Product price must be greater than zero.' })
+  .max(ADMIN_MAX_PRICE, { message: `Product price cannot exceed $${ADMIN_MAX_PRICE}.` })
+  .transform(roundCurrency);
+
+const nullableOriginalPriceSchema = priceSchema.nullable().optional();
+
+const stockSchema = z
+  .number()
+  .int({ message: 'Product stock must be a whole integer.' })
+  .min(0, { message: 'Product stock cannot be negative.' })
+  .max(ADMIN_MAX_STOCK, { message: `Product stock cannot exceed ${ADMIN_MAX_STOCK}.` });
+
+const slugSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(1, { message: 'Product slug is required.' })
+  .max(160, { message: 'Product slug is too long.' })
+  .regex(SLUG_REGEX, {
+    message: 'Product slug must be URL-safe lowercase alphanumeric/hyphens.',
+  });
+
+const swatchesArraySchema = z
+  .array(frameSwatchInputSchema)
+  .min(1, { message: 'Product must include at least one frame color swatch.' })
+  .max(ADMIN_MAX_SWATCHES, {
+    message: `At most ${ADMIN_MAX_SWATCHES} frame color swatches are allowed.`,
+  })
+  .superRefine((swatches, ctx) => {
+    const seen = new Set<string>();
+    for (let i = 0; i < swatches.length; i += 1) {
+      const id = swatches[i]!.id;
+      if (seen.has(id)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `Duplicate swatch id "${id}".`,
+          path: [i, 'id'],
+        });
+      }
+      seen.add(id);
+    }
+  });
+
+const categoryTagsArraySchema = z
+  .array(categoryTagSchema)
+  .min(1, { message: 'Product must include at least one category tag.' })
+  .max(ADMIN_MAX_TAGS, { message: `At most ${ADMIN_MAX_TAGS} category tags are allowed.` })
+  .transform((tags) => Array.from(new Set(tags)));
+
+const featuresArraySchema = z
+  .array(
+    z
+      .string()
+      .trim()
+      .min(1, { message: 'Feature entries cannot be empty.' })
+      .max(300, { message: 'Feature entry is too long.' })
+  )
+  .max(ADMIN_MAX_FEATURES, { message: `At most ${ADMIN_MAX_FEATURES} features are allowed.` });
+
+const galleryImagesArraySchema = z
+  .array(productImageAssetInputSchema)
+  .max(ADMIN_MAX_GALLERY_IMAGES, {
+    message: `At most ${ADMIN_MAX_GALLERY_IMAGES} gallery images are allowed.`,
+  });
+
+const baseEditableFields = {
+  name: z
+    .string()
+    .trim()
+    .min(1, { message: 'Product name is required.' })
+    .max(160, { message: 'Product name must be 160 characters or fewer.' }),
+  slug: slugSchema,
+  sku: z
+    .string()
+    .trim()
+    .min(1, { message: 'Product SKU is required.' })
+    .max(80, { message: 'Product SKU must be 80 characters or fewer.' }),
+  brandLine: z
+    .string()
+    .trim()
+    .min(1, { message: 'Brand line is required.' })
+    .max(120, { message: 'Brand line is too long.' }),
+  description: z
+    .string()
+    .trim()
+    .min(1, { message: 'Product description is required.' })
+    .max(4000, { message: 'Product description must be 4000 characters or fewer.' }),
+  price: priceSchema,
+  originalPrice: nullableOriginalPriceSchema,
+  stock: stockSchema,
+  status: z.enum(['active', 'inactive']),
+  categoryTags: categoryTagsArraySchema,
+  shape: z.enum(
+    FRAME_SHAPE_ENUM as [
+      (typeof FRAME_SHAPE_ENUM)[number],
+      ...(typeof FRAME_SHAPE_ENUM)[number][],
+    ]
+  ),
+  lensType: z.enum(
+    LENS_TINT_ENUM as [
+      (typeof LENS_TINT_ENUM)[number],
+      ...(typeof LENS_TINT_ENUM)[number][],
+    ]
+  ),
+  badge: z
+    .string()
+    .trim()
+    .max(60, { message: 'Badge label must be 60 characters or fewer.' })
+    .nullable()
+    .optional(),
+  deliveryNote: z
+    .string()
+    .trim()
+    .min(1, { message: 'Delivery note is required.' })
+    .max(200, { message: 'Delivery note must be 200 characters or fewer.' }),
+  imageUrl: safeImageUrlSchema.nullable().optional(),
+  coverImageId: z
+    .string()
+    .trim()
+    .min(1, { message: 'coverImageId cannot be empty.' })
+    .max(120, { message: 'coverImageId is too long.' })
+    .nullable()
+    .optional(),
+  galleryImages: galleryImagesArraySchema.optional(),
+  features: featuresArraySchema,
+  specifications: frameSpecificationsInputSchema,
+  swatches: swatchesArraySchema,
+};
+
+/**
+ * Strict creation schema: rejects unknown/privileged fields (`role`, `rating`,
+ * `reviewCount`, `sourceId`, `_id`, legacy `images`, apparel fields).
+ */
+export const adminProductCreateSchema = z
+  .object({
+    ...baseEditableFields,
+    brandLine: baseEditableFields.brandLine.default('Lumen Studio'),
+    stock: baseEditableFields.stock.default(25),
+    status: baseEditableFields.status.default('active'),
+    lensType: baseEditableFields.lensType.default('clear'),
+    deliveryNote: baseEditableFields.deliveryNote.default('Ships in 48 hours'),
+    features: baseEditableFields.features.default([]),
+    galleryImages: baseEditableFields.galleryImages.default([]),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (
+      typeof data.originalPrice === 'number' &&
+      data.originalPrice <= data.price
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Original price must be greater than active price.',
+        path: ['originalPrice'],
+      });
+    }
+    validateImageCollection(
+      data.galleryImages,
+      data.coverImageId,
+      ctx,
+      'galleryImages'
+    );
+  });
+
+export type AdminProductCreateParsed = z.infer<typeof adminProductCreateSchema>;
+
+/**
+ * Strict update schema: partial editable eyewear fields. Disallows modifying
+ * `sourceId`, `_id`, `rating`, `reviewCount`, or role/authorization fields.
+ */
+export const adminProductUpdateSchema = z
+  .object({
+    name: baseEditableFields.name.optional(),
+    slug: baseEditableFields.slug.optional(),
+    sku: baseEditableFields.sku.optional(),
+    brandLine: baseEditableFields.brandLine.optional(),
+    description: baseEditableFields.description.optional(),
+    price: baseEditableFields.price.optional(),
+    originalPrice: baseEditableFields.originalPrice,
+    stock: baseEditableFields.stock.optional(),
+    status: baseEditableFields.status.optional(),
+    categoryTags: baseEditableFields.categoryTags.optional(),
+    shape: baseEditableFields.shape.optional(),
+    lensType: baseEditableFields.lensType.optional(),
+    badge: baseEditableFields.badge,
+    deliveryNote: baseEditableFields.deliveryNote.optional(),
+    imageUrl: baseEditableFields.imageUrl,
+    coverImageId: baseEditableFields.coverImageId,
+    galleryImages: baseEditableFields.galleryImages,
+    features: baseEditableFields.features.optional(),
+    specifications: baseEditableFields.specifications.optional(),
+    swatches: baseEditableFields.swatches.optional(),
+  })
+  .strict()
+  .superRefine((data, ctx) => {
+    if (Object.keys(data).length === 0) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Provide at least one field to update.',
+      });
+      return;
+    }
+    if (
+      typeof data.price === 'number' &&
+      typeof data.originalPrice === 'number' &&
+      data.originalPrice <= data.price
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'Original price must be greater than active price.',
+        path: ['originalPrice'],
+      });
+    }
+    if (data.galleryImages !== undefined) {
+      validateImageCollection(
+        data.galleryImages,
+        data.coverImageId,
+        ctx,
+        'galleryImages'
+      );
+    }
+  });
+
+export type AdminProductUpdateParsed = z.infer<typeof adminProductUpdateSchema>;
+
+export const adminProductStatusSchema = z
+  .object({
+    status: z.enum(['active', 'inactive']),
+  })
+  .strict();
+
+export type AdminProductStatusParsed = z.infer<typeof adminProductStatusSchema>;
+
+export const adminProductRestockSchema = z.union([
+  z
+    .object({
+      delta: z
+        .number()
+        .int({ message: 'Stock adjustment delta must be a whole integer.' })
+        .min(-ADMIN_MAX_RESTOCK_DELTA, {
+          message: `Stock adjustment cannot decrease by more than ${ADMIN_MAX_RESTOCK_DELTA}.`,
+        })
+        .max(ADMIN_MAX_RESTOCK_DELTA, {
+          message: `Stock adjustment cannot increase by more than ${ADMIN_MAX_RESTOCK_DELTA}.`,
+        })
+        .refine((val) => val !== 0, {
+          message: 'Stock adjustment delta cannot be zero.',
+        }),
+    })
+    .strict(),
+  z
+    .object({
+      stock: stockSchema,
+    })
+    .strict(),
+]);
+
+export type AdminProductRestockParsed = z.infer<typeof adminProductRestockSchema>;
+
+export const adminProductQuerySchema = z.object({
+  q: z
+    .string()
+    .trim()
+    .min(1)
+    .max(ADMIN_MAX_SEARCH_LENGTH, { message: 'Search query is too long.' })
+    .optional(),
+  category: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .min(1)
+    .max(60, { message: 'Category filter is too long.' })
+    .optional(),
+  status: z
+    .enum(
+      ADMIN_PRODUCT_STATUS_FILTERS as [
+        AdminProductStatusFilter,
+        ...AdminProductStatusFilter[],
+      ]
+    )
+    .default('all'),
+  sort: z
+    .enum(ADMIN_PRODUCT_SORTS as [AdminProductSort, ...AdminProductSort[]])
+    .default('name-asc'),
+  ...paginationSchema.extend({
+    limit: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_LIMIT)
+      .default(ADMIN_PRODUCT_DEFAULT_LIMIT),
+  }).shape,
+});
+
+export type AdminProductQueryParsed = z.infer<typeof adminProductQuerySchema>;
+
+/** Safely decodes and validates a product path param (supports legacy `sourceId` and Mongo ObjectId). */
+export function parseProductIdParam(raw: unknown): string {
+  if (typeof raw !== 'string' || raw.length === 0) {
+    throw new ApiError('Invalid product id.', 400);
+  }
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw).trim();
+  } catch {
+    throw new ApiError('Invalid product id encoding.', 400);
+  }
+  if (!PRODUCT_ID_REGEX.test(decoded)) {
+    throw new ApiError('Invalid product id format.', 400);
+  }
+  return decoded;
+}
+
+export function parseAdminBody<S extends z.ZodType>(schema: S, body: unknown): z.infer<S> {
+  const result = schema.safeParse(body);
+  if (!result.success) {
+    throw new ApiError(firstIssueMessage(result.error), 400);
+  }
+  return result.data;
+}

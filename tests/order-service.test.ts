@@ -118,6 +118,11 @@ describe('Phase 7 order schema & helpers', () => {
     assert.equal(parseOrderNumberParam('#zn-123456'), 'ZN-123456');
     assert.equal(parseOrderNumberParam('zn-998877'), 'ZN-998877');
     assert.throws(() => parseOrderNumberParam('bad/order$number'));
+    assert.throws(
+      () => parseOrderNumberParam('%E0%A4%A'),
+      (err: unknown) =>
+        err instanceof Error && 'status' in err && (err as { status: number }).status === 400
+    );
 
     assert.equal(
       resolveIdempotencyKey('ord_abc_12345', 'ord_abc_12345'),

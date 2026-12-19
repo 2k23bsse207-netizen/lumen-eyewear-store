@@ -17,7 +17,7 @@ import {
   TRENDING_NOW_PRODUCTS,
 } from '@/lib/data';
 import { filterCatalogProducts } from '@/lib/catalogFilter';
-import { ApiClientError, apiGet } from '@/lib/api/client';
+import { ApiClientError, apiFetch } from '@/lib/api/client';
 import type { Paginated } from '@/lib/api/pagination';
 import {
   clearExplicitGuestFavorites,
@@ -67,7 +67,6 @@ import type {
   FrameShape,
   FrameSwatch,
   LensCustomizationSummary,
-  OrderStatusLabel,
 } from '@/types/eyewear';
 import type { AppliedPromoRule } from '@/lib/checkout';
 import type { ProviderHydrationState } from '@/types';
@@ -80,6 +79,48 @@ export type CatalogStatus = 'loading' | 'ready' | 'error';
 /** shortcut: the client catalog is one `GET /api/products` page (MAX_LIMIT = 100);
  * paginate here if the catalog ever outgrows 100 products. */
 const CATALOG_PAGE_LIMIT = 100;
+export const CATALOG_RETRY_DELAYS_MS = [600, 1500] as const;
+
+function waitWithAbort(ms: number, signal?: AbortSignal): Promise<boolean> {
+  if (signal?.aborted) return Promise.resolve(false);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve(true);
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+export async function fetchCatalogWithRetry(
+  signal?: AbortSignal,
+  retryDelaysMs: readonly number[] = CATALOG_RETRY_DELAYS_MS
+): Promise<Paginated<EyewearProduct>> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+    try {
+      return await apiFetch<Paginated<EyewearProduct>>(
+        `/api/products?limit=${CATALOG_PAGE_LIMIT}`,
+        { cache: 'no-store', signal }
+      );
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      if (error instanceof ApiClientError && error.status < 500) {
+        throw error;
+      }
+      lastError = error;
+      const delayMs = retryDelaysMs[attempt];
+      if (delayMs === undefined) break;
+      const shouldContinue = await waitWithAbort(delayMs, signal);
+      if (!shouldContinue) throw error;
+    }
+  }
+  throw lastError;
+}
 
 export interface QuickViewState {
   product: EyewearProduct;
@@ -163,11 +204,7 @@ export interface StoreActionsContextValue {
   clearAllFilters: () => void;
   placeOrder: (input: PlaceOrderInput) => Promise<PlaceOrderResult>;
   refreshCatalog: () => Promise<void>;
-  saveAdminProduct: (saved: EyewearProduct, isNew: boolean) => void;
-  deleteAdminProduct: (productId: string) => void;
-  toggleAdminProductStatus: (productId: string) => void;
-  quickRestockProduct: (productId: string, delta: number) => void;
-  updateOrderStatus: (orderNumber: string, status: OrderStatusLabel) => void;
+  retryCatalog: () => Promise<void>;
 }
 
 export interface StoreContextValue
@@ -223,6 +260,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const d6ImportStartedRef = useRef(false);
   const previousScopeRef = useRef<string | null>(null);
   const mutationQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const catalogReqIdRef = useRef(0);
 
   const activeUserIdRef = useRef<string | null>(activeUserId);
   activeUserIdRef.current = activeUserId;
@@ -273,8 +311,9 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const refreshCatalog = useCallback(async () => {
     try {
-      const page = await apiGet<Paginated<EyewearProduct>>(
-        `/api/products?limit=${CATALOG_PAGE_LIMIT}`
+      const page = await apiFetch<Paginated<EyewearProduct>>(
+        `/api/products?limit=${CATALOG_PAGE_LIMIT}`,
+        { cache: 'no-store' }
       );
       setCatalogProducts(page.items);
       setCatalogStatus('ready');
@@ -283,23 +322,39 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  // Hydrate catalog from API once on mount
+  const retryCatalog = useCallback(async () => {
+    const reqId = ++catalogReqIdRef.current;
+    setCatalogStatus('loading');
+    try {
+      const page = await fetchCatalogWithRetry();
+      if (reqId !== catalogReqIdRef.current) return;
+      setCatalogProducts(page.items);
+      setCatalogStatus('ready');
+    } catch (error) {
+      if (reqId !== catalogReqIdRef.current) return;
+      console.error('[catalog] failed to load products:', error);
+      setCatalogStatus('error');
+    }
+  }, []);
+
+  // Hydrate catalog from API once on mount (with transient retry)
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
+    const reqId = ++catalogReqIdRef.current;
     (async () => {
       try {
-        const page = await apiGet<Paginated<EyewearProduct>>(
-          `/api/products?limit=${CATALOG_PAGE_LIMIT}`
-        );
-        if (cancelled) return;
+        const page = await fetchCatalogWithRetry(controller.signal);
+        if (controller.signal.aborted || reqId !== catalogReqIdRef.current) return;
         setCatalogProducts(page.items);
         setCatalogStatus('ready');
-      } catch {
-        if (!cancelled) setCatalogStatus('error');
+      } catch (error) {
+        if (controller.signal.aborted || reqId !== catalogReqIdRef.current) return;
+        console.error('[catalog] failed to load products:', error);
+        setCatalogStatus('error');
       }
     })();
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, []);
 
@@ -741,64 +796,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [enqueueCartTask, queryClient, setCartPromoMutation]
   );
 
-  const saveAdminProduct = useCallback(
-    (saved: EyewearProduct, isNew: boolean) => {
-      setCatalogProducts((prev) => {
-        if (isNew) return [saved, ...prev];
-        return prev.map((p) => (p.id === saved.id ? saved : p));
-      });
-      showToast(isNew ? `Created ${saved.name}` : `Updated ${saved.name}`);
-    },
-    [showToast]
-  );
-
-  const deleteAdminProduct = useCallback(
-    (productId: string) => {
-      setCatalogProducts((prev) => prev.filter((p) => p.id !== productId));
-      showToast('Product removed from catalog');
-    },
-    [showToast]
-  );
-
-  const toggleAdminProductStatus = useCallback(
-    (productId: string) => {
-      setCatalogProducts((prev) =>
-        prev.map((p) =>
-          p.id === productId
-            ? { ...p, status: p.status === 'inactive' ? 'active' : 'inactive' }
-            : p
-        )
-      );
-      showToast('Product status updated');
-    },
-    [showToast]
-  );
-
-  const quickRestockProduct = useCallback(
-    (productId: string, delta: number) => {
-      setCatalogProducts((prev) =>
-        prev.map((p) =>
-          p.id === productId ? { ...p, stock: (p.stock ?? 0) + delta } : p
-        )
-      );
-      showToast(`Added +${delta} units to stock`);
-    },
-    [showToast]
-  );
-
-  const updateOrderStatus = useCallback(
-    (orderNumber: string, status: OrderStatusLabel) => {
-      setAdminOrders((prev) => {
-        const base = prev.length > 0 ? prev : orderHistory;
-        return base.map((order) =>
-          order.orderNumber === orderNumber ? { ...order, status } : order
-        );
-      });
-      showToast(`Order #${orderNumber} updated to ${status.replace(' (Demo)', '')}`);
-    },
-    [orderHistory, showToast]
-  );
-
   const cartCount = useMemo(
     () => cartItems.reduce((sum, item) => sum + item.quantity, 0),
     [cartItems]
@@ -887,11 +884,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearAllFilters,
       placeOrder,
       refreshCatalog,
-      saveAdminProduct,
-      deleteAdminProduct,
-      toggleAdminProductStatus,
-      quickRestockProduct,
-      updateOrderStatus,
+      retryCatalog,
     }),
     [
       setPromoCode,
@@ -904,11 +897,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       clearAllFilters,
       placeOrder,
       refreshCatalog,
-      saveAdminProduct,
-      deleteAdminProduct,
-      toggleAdminProductStatus,
-      quickRestockProduct,
-      updateOrderStatus,
+      retryCatalog,
     ]
   );
 

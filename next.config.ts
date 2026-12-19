@@ -1,11 +1,12 @@
 import path from 'node:path';
 import type { NextConfig } from 'next';
 import {
-  getGlobalSecurityHeaders,
+  getGlobalSecurityHeadersForEnv,
   NO_STORE_CACHE_CONTROL,
 } from './src/lib/api/securityHeaders';
 
 const NO_STORE_API_SOURCES = [
+  '/api/admin/:path*',
   '/api/auth/:path*',
   '/api/account/:path*',
   '/api/addresses/:path*',
@@ -23,11 +24,16 @@ const nextConfig: NextConfig = {
   images: {
     formats: ['image/avif', 'image/webp'],
   },
+  // Keep dev chunks resident so preview/API hits don't evict active storefront chunks.
+  onDemandEntries: {
+    maxInactiveAge: 60 * 60 * 1000,
+    pagesBufferLength: 20,
+  },
   async headers() {
     return [
       {
         source: '/:path*',
-        headers: getGlobalSecurityHeaders(),
+        headers: getGlobalSecurityHeadersForEnv(process.env),
       },
       ...NO_STORE_API_SOURCES.map((source) => ({
         source,

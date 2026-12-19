@@ -18,6 +18,38 @@ export const ORDER_STATUS_TO_LABEL = {
 
 export type CanonicalOrderStatus = keyof typeof ORDER_STATUS_TO_LABEL;
 
+export const CANONICAL_ORDER_STATUSES: readonly CanonicalOrderStatus[] = [
+  'Confirmed',
+  'Processing Optical Lab',
+  'Shipped',
+  'Delivered',
+  'Cancelled',
+];
+
+export const VALID_ORDER_STATUS_TRANSITIONS: Record<
+  CanonicalOrderStatus,
+  readonly CanonicalOrderStatus[]
+> = {
+  Confirmed: ['Processing Optical Lab', 'Cancelled'],
+  'Processing Optical Lab': ['Shipped', 'Cancelled'],
+  Shipped: ['Delivered'],
+  Delivered: [],
+  Cancelled: [],
+};
+
+export function getAllowedNextOrderStatuses(
+  current: CanonicalOrderStatus
+): readonly CanonicalOrderStatus[] {
+  return VALID_ORDER_STATUS_TRANSITIONS[current] ?? [];
+}
+
+export function isValidOrderStatusTransition(
+  from: CanonicalOrderStatus,
+  to: CanonicalOrderStatus
+): boolean {
+  return getAllowedNextOrderStatuses(from).includes(to);
+}
+
 export function toOrderStatusLabel(status: CanonicalOrderStatus): OrderStatusLabel {
   return ORDER_STATUS_TO_LABEL[status];
 }

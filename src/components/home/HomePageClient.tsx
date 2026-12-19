@@ -244,7 +244,7 @@ const TrustStripSlot = memo(function TrustStripSlot() {
 });
 
 export function HomePageClient() {
-  const { setInfoModal } = useStoreActions();
+  const { setInfoModal, retryCatalog } = useStoreActions();
   const { catalogStatus } = useStoreCatalog();
 
   const handleHolidayLearnMore = useCallback(() => {
@@ -280,9 +280,16 @@ export function HomePageClient() {
       {catalogStatus === 'error' && (
         <div
           role="alert"
-          className="bg-[#FDECEC] border-b border-[#F3C2C2] text-[#8A1F1F] text-center text-xs sm:text-sm font-semibold py-2.5 px-4"
+          className="bg-[#FDECEC] border-b border-[#F3C2C2] text-[#8A1F1F] text-center text-xs sm:text-sm font-semibold py-2.5 px-4 flex flex-wrap items-center justify-center gap-3"
         >
-          We couldn&apos;t load the frame catalog. Please refresh the page to try again.
+          <span>We couldn&apos;t load the frame catalog. Please try again.</span>
+          <button
+            type="button"
+            onClick={() => void retryCatalog()}
+            className="inline-flex items-center px-3 py-1 rounded-full border border-[#8A1F1F]/30 bg-white text-[#8A1F1F] text-xs font-bold hover:bg-[#8A1F1F] hover:text-white transition-colors cursor-pointer"
+          >
+            Retry
+          </button>
         </div>
       )}
 

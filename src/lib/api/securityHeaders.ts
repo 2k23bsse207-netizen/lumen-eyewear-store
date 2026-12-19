@@ -5,14 +5,65 @@ export interface SecurityHeaderEntry {
   value: string;
 }
 
+export interface SecurityHeaderOptions {
+  /**
+   * Permits embedding only by AI_STUDIO_PREVIEW_ORIGINS.
+   * Ignored unconditionally when `isProd` is true.
+   */
+  allowAiStudioPreview?: boolean;
+}
+
+/**
+ * Verified public Google AI Studio parent origins allowed to embed the app
+ * only inside the explicit AI Studio development/preview environment.
+ * Source: /etc/nginx/nginx.conf line 129 (frame-ancestors directive).
+ */
+export const AI_STUDIO_PREVIEW_ORIGINS = [
+  'https://aistudio.google.com',
+  'https://makersuite.google.com',
+] as const;
+
+const AI_STUDIO_DEV_APP_HOST_RE = /^ais-dev-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/;
+
+function isAiStudioDevAppUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return (
+      parsed.protocol === 'https:' &&
+      AI_STUDIO_DEV_APP_HOST_RE.test(parsed.hostname)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Explicit, fail-closed detection for the Google AI Studio dev/preview runtime.
+ * Returns false for production, test, staging, unset NODE_ENV, or normal local dev.
+ */
+export function isAiStudioDevPreview(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  if (env.NODE_ENV !== 'development') {
+    return false;
+  }
+  return Boolean(env.APPLET_ID?.trim()) || isAiStudioDevAppUrl(env.APP_URL);
+}
+
 /**
  * Pragmatic baseline CSP compatible with Next.js App Router static/hybrid rendering
  * and React/Tailwind inline style attributes (without nonce middleware that would
  * force all static routes dynamic).
  */
 export function buildContentSecurityPolicy(
-  isProd: boolean = process.env.NODE_ENV === 'production'
+  isProd: boolean = process.env.NODE_ENV === 'production',
+  options?: SecurityHeaderOptions
 ): string {
+  const allowPreview = !isProd && Boolean(options?.allowAiStudioPreview);
+  const frameAncestors = allowPreview
+    ? `frame-ancestors 'self' ${AI_STUDIO_PREVIEW_ORIGINS.join(' ')}`
+    : "frame-ancestors 'none'";
   const scriptSrc = isProd
     ? "script-src 'self' 'unsafe-inline'"
     : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
@@ -21,7 +72,7 @@ export function buildContentSecurityPolicy(
     "default-src 'self'",
     "base-uri 'self'",
     "form-action 'self'",
-    "frame-ancestors 'none'",
+    frameAncestors,
     "object-src 'none'",
     "img-src 'self' data: blob: https:",
     "font-src 'self' data:",
@@ -32,18 +83,31 @@ export function buildContentSecurityPolicy(
 }
 
 export function getGlobalSecurityHeaders(
-  isProd: boolean = process.env.NODE_ENV === 'production'
+  isProd: boolean = process.env.NODE_ENV === 'production',
+  options?: SecurityHeaderOptions
 ): SecurityHeaderEntry[] {
+  const allowPreview = !isProd && Boolean(options?.allowAiStudioPreview);
   const headers: SecurityHeaderEntry[] = [
-    { key: 'Content-Security-Policy', value: buildContentSecurityPolicy(isProd) },
-    { key: 'X-Frame-Options', value: 'DENY' },
+    {
+      key: 'Content-Security-Policy',
+      value: buildContentSecurityPolicy(isProd, {
+        allowAiStudioPreview: allowPreview,
+      }),
+    },
+  ];
+
+  if (!allowPreview) {
+    headers.push({ key: 'X-Frame-Options', value: 'DENY' });
+  }
+
+  headers.push(
     { key: 'X-Content-Type-Options', value: 'nosniff' },
     { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
     {
       key: 'Permissions-Policy',
       value: 'camera=(), microphone=(), geolocation=(), browsing-topics=()',
-    },
-  ];
+    }
+  );
 
   if (isProd) {
     headers.push({
@@ -53,6 +117,15 @@ export function getGlobalSecurityHeaders(
   }
 
   return headers;
+}
+
+export function getGlobalSecurityHeadersForEnv(
+  env: Record<string, string | undefined> = process.env
+): SecurityHeaderEntry[] {
+  const isProd = env.NODE_ENV === 'production';
+  return getGlobalSecurityHeaders(isProd, {
+    allowAiStudioPreview: !isProd && isAiStudioDevPreview(env),
+  });
 }
 
 export function applyNoStoreHeaders<T extends Response>(response: T): T {

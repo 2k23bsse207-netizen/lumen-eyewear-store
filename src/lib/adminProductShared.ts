@@ -1,0 +1,90 @@
+import type {
+  EyewearProduct,
+  FrameShape,
+  FrameSpecifications,
+  FrameSwatch,
+  LensTintType,
+  ProductImageAsset,
+} from '@/types/eyewear';
+import type { Paginated } from '@/lib/api/pagination';
+
+export type AdminProductStatus = 'active' | 'inactive';
+export type AdminProductStatusFilter = 'all' | 'active' | 'inactive' | 'low-stock';
+export type AdminProductSort =
+  | 'name-asc'
+  | 'price-asc'
+  | 'price-desc'
+  | 'stock-asc'
+  | 'updated-desc'
+  | 'created-desc';
+
+export const ADMIN_LOW_STOCK_THRESHOLD = 10;
+
+export interface AdminProductQueryParams {
+  q?: string;
+  category?: string;
+  status?: AdminProductStatusFilter;
+  sort?: AdminProductSort;
+  page?: number;
+  limit?: number;
+}
+
+export interface AdminProductSummaryCounts {
+  total: number;
+  active: number;
+  inactive: number;
+  lowStock: number;
+}
+
+export interface AdminProductListPayload extends Paginated<EyewearProduct> {
+  summary: AdminProductSummaryCounts;
+}
+
+export interface AdminProductPayload {
+  product: EyewearProduct;
+}
+
+export interface AdminProductDeletePayload {
+  deleted: boolean;
+  id: string;
+}
+
+export interface AdminProductSwatchInput {
+  id: string;
+  name: string;
+  hex: string;
+  secondaryHex?: string;
+  pattern?: FrameSwatch['pattern'];
+  images?: ProductImageAsset[];
+  coverImageId?: string;
+  coverImageUrl?: string;
+}
+
+export interface AdminProductWriteInput {
+  name: string;
+  slug: string;
+  sku: string;
+  brandLine: string;
+  description: string;
+  price: number;
+  originalPrice?: number | null;
+  stock: number;
+  status: AdminProductStatus;
+  categoryTags: string[];
+  shape: FrameShape;
+  lensType: LensTintType;
+  badge?: string | null;
+  deliveryNote: string;
+  imageUrl?: string | null;
+  coverImageId?: string | null;
+  galleryImages?: ProductImageAsset[];
+  features: string[];
+  specifications: FrameSpecifications;
+  swatches: AdminProductSwatchInput[];
+}
+
+export type AdminProductUpdateInput = Partial<AdminProductWriteInput>;
+
+export type AdminProductRestockInput =
+  | { delta: number; stock?: never }
+  | { stock: number; delta?: never };

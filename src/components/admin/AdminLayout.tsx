@@ -15,11 +15,12 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   ShoppingBag,
+  Users,
   X,
 } from 'lucide-react';
 import type { AdminUser } from '@/types/eyewear';
 
-export type AdminNavTab = 'dashboard' | 'products' | 'orders';
+export type AdminNavTab = 'dashboard' | 'products' | 'orders' | 'customers';
 
 export interface AdminNotificationItem {
   id: string;
@@ -50,11 +51,13 @@ const NAV_ITEMS: {
   { id: 'dashboard', href: '/admin', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'products', href: '/admin/products', label: 'Products', icon: Glasses },
   { id: 'orders', href: '/admin/orders', label: 'Orders', icon: ShoppingBag },
+  { id: 'customers', href: '/admin/customers', label: 'Customers', icon: Users },
 ];
 
 export function tabToHref(tab: AdminNavTab): string {
   if (tab === 'products') return '/admin/products';
   if (tab === 'orders') return '/admin/orders';
+  if (tab === 'customers') return '/admin/customers';
   return '/admin';
 }
 

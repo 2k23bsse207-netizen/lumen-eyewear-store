@@ -201,7 +201,13 @@ export function resolveIdempotencyKey(
 }
 
 export function parseOrderNumberParam(raw: string): string {
-  const normalized = decodeURIComponent(raw).replace(/^#/, '').trim().toUpperCase();
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(raw);
+  } catch {
+    throw new ApiError('Invalid order number format.', 400);
+  }
+  const normalized = decoded.replace(/^#/, '').trim().toUpperCase();
   if (!normalized || !ORDER_NUMBER_PARAM_REGEX.test(normalized)) {
     throw new ApiError('Invalid order number format.', 400);
   }
