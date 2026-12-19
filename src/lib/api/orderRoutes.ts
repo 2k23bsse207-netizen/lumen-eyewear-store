@@ -16,6 +16,7 @@ import {
 import {
   getClientIp,
   ORDER_CREATE_RULE,
+  ORDER_LOOKUP_RULE,
   orderRateLimiter,
 } from '@/lib/api/rateLimit';
 import { ApiError, apiOk } from '@/lib/api/response';
@@ -80,6 +81,23 @@ async function resolveOrderNumberParam(
   return parseOrderNumberParam(raw);
 }
 
+/** Caps per-owner order lookups so order numbers cannot be enumerated. */
+function consumeOrderLookupRateLimit(
+  ctx: SessionContext,
+  request: Request,
+  deps: OrderDeps
+): void {
+  const now = deps.now?.() ?? new Date();
+  // Anonymous callers key on IP only: guest scope ids are minted per request
+  // when the cookie is absent, so they would let callers rotate past the limit.
+  const owner = ctx.session ? `user:${ctx.session.userId}` : 'anon';
+  deps.rateLimiter.consumeAttempt(
+    `order:lookup:${owner}:${getClientIp(request)}`,
+    ORDER_LOOKUP_RULE,
+    now
+  );
+}
+
 export function makePlaceOrderHandler(deps: OrderDeps = defaultOrderDeps) {
   return withSession(async (ctx, request) => {
     const owner = await resolveVerifiedOrderOwner(ctx, request, deps);
@@ -120,6 +138,7 @@ export function makeGetOrderDetailHandler(
 ): (request: Request, context: RouteContextWithOrderNumber) => Promise<Response> {
   return withSession<RouteContextWithOrderNumber>(
     async (ctx, request, routeContext) => {
+      consumeOrderLookupRateLimit(ctx, request, deps);
       const owner = await resolveVerifiedOrderOwner(ctx, request, deps);
       const orderNumber = await resolveOrderNumberParam(routeContext);
       const order = await deps.orderStore.findOwnedOrder(owner, orderNumber);
@@ -133,6 +152,7 @@ export function makeGetOrderDetailHandler(
 
 export function makeGetLastOrderHandler(deps: OrderDeps = defaultOrderDeps) {
   return withSession(async (ctx, request) => {
+    consumeOrderLookupRateLimit(ctx, request, deps);
     const owner = await resolveVerifiedOrderOwner(ctx, request, deps);
     const order = await deps.orderStore.findLastOrder(owner);
     const response = apiOk({ order });

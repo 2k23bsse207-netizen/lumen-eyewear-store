@@ -46,7 +46,10 @@ export const mongoPromotionStore: PromotionPricingStore = {
       orConditions.push({ _id: { $in: objectIds } });
     }
 
-    const docs = await ProductModel.find({ $or: orConditions }).lean();
+    const docs = await ProductModel.find({
+      status: 'active',
+      $or: orConditions,
+    }).lean();
     for (const raw of docs) {
       const record = raw as unknown as ProductRecord;
       const dto = toProductDto(record);

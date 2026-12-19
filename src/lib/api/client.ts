@@ -32,6 +32,7 @@ import type {
 import type {
   CheckoutDraft,
   CustomerAccountSettings,
+  AdminUser,
   DemoUser,
   SavedAddress,
 } from '@/types/eyewear';
@@ -152,6 +153,26 @@ export function apiLogin(input: {
 
 export function apiLogout(): Promise<{ loggedOut: boolean; user: null }> {
   return apiPost<{ loggedOut: boolean; user: null }>('/api/auth/logout');
+}
+
+/** Session hydration payload of `GET /api/admin/auth/session`. */
+export interface AdminSessionPayload {
+  admin: AdminUser | null;
+}
+
+export function fetchAdminSession(): Promise<AdminSessionPayload> {
+  return apiGet<AdminSessionPayload>('/api/admin/auth/session');
+}
+
+export function adminLogin(input: {
+  email: string;
+  password: string;
+}): Promise<AdminSessionPayload> {
+  return apiPost<AdminSessionPayload>('/api/admin/auth/login', input);
+}
+
+export function adminLogout(): Promise<{ loggedOut: boolean; admin: null }> {
+  return apiPost<{ loggedOut: boolean; admin: null }>('/api/admin/auth/logout');
 }
 
 export function apiUpdateProfile(input: {

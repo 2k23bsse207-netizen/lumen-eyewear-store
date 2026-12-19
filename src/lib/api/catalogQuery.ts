@@ -26,6 +26,33 @@ const booleanParam = z
   .union([z.boolean(), z.enum(['true', 'false'])])
   .transform((value) => value === true || value === 'true');
 
+/**
+ * Query-size bounds for the catalog search endpoints. They keep a single
+ * request from building unbounded regexes, `$in` lists, or URL payloads.
+ */
+export const MAX_SEARCH_QUERY_LENGTH = 100;
+export const MAX_FILTER_VALUE_LENGTH = 100;
+export const MAX_FILTER_LIST_COUNT = 20;
+export const MAX_IDS_VALUE_LENGTH = 4096;
+export const MAX_IDS_COUNT = 100;
+
+const FILTER_TOO_LONG = 'Filter value is too long.';
+const FILTER_TOO_MANY = 'Too many filter values.';
+
+/** Trims, bounds the raw length, and caps how many comma-separated values it expands to. */
+function boundedList(maxCount: number, message: string) {
+  return z
+    .string()
+    .trim()
+    .min(1)
+    .max(MAX_FILTER_VALUE_LENGTH, { message: FILTER_TOO_LONG })
+    .superRefine((value, ctx) => {
+      if (splitList(value).length > maxCount) {
+        ctx.addIssue({ code: 'custom', message });
+      }
+    });
+}
+
 function splitList(value: string): string[] {
   return value
     .split(',')
@@ -54,13 +81,28 @@ export function parseSlugParam(raw: string): string {
 
 /** `GET /api/products` query contract (Phase 1 pagination defaults). */
 export const productQuerySchema = z.object({
-  q: z.string().trim().min(1).optional(),
-  tag: z.string().trim().min(1).optional(),
-  shape: z.string().trim().min(1).optional(),
+  q: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MAX_SEARCH_QUERY_LENGTH, { message: 'Search query is too long.' })
+    .optional(),
+  tag: z.string().trim().min(1).max(MAX_FILTER_VALUE_LENGTH, { message: FILTER_TOO_LONG }).optional(),
+  shape: boundedList(MAX_FILTER_LIST_COUNT, FILTER_TOO_MANY).optional(),
   maxPrice: z.coerce.number().min(0).optional(),
   sort: z.enum(PRODUCT_SORTS).default('relevance'),
   favoritesOnly: booleanParam.optional(),
-  ids: z.string().trim().min(1).optional(),
+  ids: z
+    .string()
+    .trim()
+    .min(1)
+    .max(MAX_IDS_VALUE_LENGTH, { message: 'Product id list is too long.' })
+    .superRefine((value, ctx) => {
+      if (splitList(value).length > MAX_IDS_COUNT) {
+        ctx.addIssue({ code: 'custom', message: `At most ${MAX_IDS_COUNT} product ids are allowed.` });
+      }
+    })
+    .optional(),
   ...paginationSchema.shape,
 });
 export type ProductQuery = z.infer<typeof productQuerySchema>;
@@ -72,16 +114,22 @@ const collectionPaginationSchema = paginationSchema.extend({
 
 /** `GET /api/collections/:slug/products` query contract (base rules + sidebar sub-filters). */
 export const collectionQuerySchema = z.object({
-  shape: z.string().trim().min(1).optional(),
+  shape: boundedList(MAX_FILTER_LIST_COUNT, FILTER_TOO_MANY).optional(),
   size: z
     .string()
     .trim()
     .min(1)
+    .max(MAX_FILTER_VALUE_LENGTH, { message: FILTER_TOO_LONG })
+    .superRefine((value, ctx) => {
+      const list = splitList(value);
+      if (list.length > FRAME_SIZES.length) {
+        ctx.addIssue({ code: 'custom', message: 'Invalid frame size list.' });
+      }
+      if (!list.every((size) => (FRAME_SIZES as readonly string[]).includes(size))) {
+        ctx.addIssue({ code: 'custom', message: 'Invalid frame size.' });
+      }
+    })
     .transform(splitList)
-    .refine(
-      (list) => list.every((size) => (FRAME_SIZES as readonly string[]).includes(size)),
-      { message: 'Invalid frame size.' }
-    )
     .optional(),
   price: z.enum(PRICE_BUCKETS).default('all'),
   onSale: booleanParam.optional(),

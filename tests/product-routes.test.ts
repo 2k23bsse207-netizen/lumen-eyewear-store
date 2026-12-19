@@ -7,6 +7,11 @@ import {
   createRelatedProductsHandler,
 } from '@/lib/api/catalogRoutes';
 import {
+  MAX_FILTER_LIST_COUNT,
+  MAX_FILTER_VALUE_LENGTH,
+  MAX_IDS_COUNT,
+  MAX_IDS_VALUE_LENGTH,
+  MAX_SEARCH_QUERY_LENGTH,
   buildCollectionFilter,
   buildProductFilter,
   scoreRelatedProducts,
@@ -109,6 +114,9 @@ const ALLOWED_PRODUCT_KEYS = [
   'stock',
   'status',
   'imageUrl',
+  // Product media (Sub-Phase A): optional, present only when the source has assets.
+  'coverImageId',
+  'galleryImages',
 ];
 
 function assertCleanProductShape(item: Record<string, unknown>): void {
@@ -413,5 +421,54 @@ describe('GET /api/collections/:slug/products', () => {
       )
     );
     assert.equal(badSize.status, 400);
+  });
+});
+
+// Stage 2 hardening: catalog query bounds. Without these, a crafted `ids`
+// or filter list could drive oversized Mongo $in / $regex operations.
+describe('catalog query limits', () => {
+  it('rejects an over-long search query', async () => {
+    const res = await listHandler(
+      new Request(`http://localhost/api/products?q=${'a'.repeat(MAX_SEARCH_QUERY_LENGTH + 1)}`)
+    );
+    assert.equal(res.status, 400);
+  });
+
+  it('rejects an over-long filter value', async () => {
+    const res = await listHandler(
+      new Request(`http://localhost/api/products?shape=${'a'.repeat(MAX_FILTER_VALUE_LENGTH + 1)}`)
+    );
+    assert.equal(res.status, 400);
+  });
+
+  it('accepts ids up to MAX_IDS_COUNT but rejects more', async () => {
+    const many = Array.from({ length: MAX_IDS_COUNT + 1 }, (_, i) => `sku-${i}`).join(',');
+    const tooMany = await listHandler(new Request(`http://localhost/api/products?ids=${many}`));
+    assert.equal(tooMany.status, 400);
+
+    const boundary = Array.from({ length: MAX_IDS_COUNT }, (_, i) => `sku-${i}`).join(',');
+    const ok = await listHandler(new Request(`http://localhost/api/products?ids=${boundary}`));
+    assert.equal(ok.status, 200);
+  });
+
+  it('rejects an ids payload over the byte cap', async () => {
+    const res = await listHandler(
+      new Request(`http://localhost/api/products?ids=${'x'.repeat(MAX_IDS_VALUE_LENGTH + 1)}`)
+    );
+    assert.equal(res.status, 400);
+  });
+
+  it('rejects a filter list longer than MAX_FILTER_LIST_COUNT', async () => {
+    const shapes = Array.from({ length: MAX_FILTER_LIST_COUNT + 1 }, (_, i) => `shape-${i}`).join(',');
+    const res = await listHandler(new Request(`http://localhost/api/products?shape=${shapes}`));
+    assert.equal(res.status, 400);
+  });
+
+  it('caps a collection size list at the allowed frame sizes', async () => {
+    const res = await collectionHandler(
+      new Request('http://localhost/api/collections/sunglasses/products?size=Narrow,Medium,Wide,Huge'),
+      slugCtx('sunglasses')
+    );
+    assert.equal(res.status, 400);
   });
 });

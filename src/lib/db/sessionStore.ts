@@ -38,4 +38,14 @@ export const mongoSessionStore: SessionStore = {
     await connectToDatabase();
     await SessionModel.updateOne({ sessionId }, { $set: { revokedAt: at } });
   },
+
+  async revokeAllForUser(userId: string, at: Date): Promise<void> {
+    // Reject malformed ids up front: a cast error would otherwise surface as 500.
+    if (!/^[0-9a-fA-F]{24}$/.test(userId)) return;
+    await connectToDatabase();
+    await SessionModel.updateMany(
+      { userId: new Types.ObjectId(userId), revokedAt: null },
+      { $set: { revokedAt: at } }
+    );
+  },
 };

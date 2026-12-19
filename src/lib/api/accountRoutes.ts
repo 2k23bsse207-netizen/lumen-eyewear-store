@@ -12,11 +12,10 @@ import {
   settingsUpdateSchema,
 } from '@/lib/api/authSchema';
 import { hashPassword, verifyPassword } from '@/lib/api/password';
-import { getClientIp, PASSWORD_CHANGE_RULE } from '@/lib/api/rateLimit';
+import { PASSWORD_CHANGE_RULE } from '@/lib/api/rateLimit';
 import { ApiError, apiOk } from '@/lib/api/response';
 import {
   createSession,
-  revokeSession,
   SESSION_COOKIE_NAME,
   sessionCookieAttributes,
   SESSION_TTL_MS,
@@ -174,7 +173,7 @@ export function makeChangePasswordHandler(deps: AccountDeps) {
   return withSession(async (ctx, request) => {
     const now = deps.now?.() ?? new Date();
     const account = await requireActiveUser(ctx, deps);
-    const pwKey = `pw:${account.user.id}:${getClientIp(request)}`;
+    const pwKey = `pw:user:${account.user.id}`;
     deps.rateLimiter.assertAllowed(pwKey, PASSWORD_CHANGE_RULE, now);
 
     const rawBody = await parseJsonBody(request);
@@ -205,9 +204,9 @@ export function makeChangePasswordHandler(deps: AccountDeps) {
       throw new ApiError('Authentication required.', 401);
     }
 
-    if (ctx.session) {
-      await revokeSession(deps.sessionStore, ctx.session.sessionId, now);
-    }
+    // Password change invalidates every existing session (other devices too);
+    // this device immediately gets a fresh one below.
+    await deps.sessionStore.revokeAllForUser(account.user.id, now);
     const nextSession = await createSession(deps.sessionStore, {
       userId: account.user.id,
       now,

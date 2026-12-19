@@ -7,7 +7,6 @@ import {
 } from '@/lib/api/guards';
 import { parseSlugParam } from '@/lib/api/catalogQuery';
 import {
-  getClientIp,
   HELPFUL_VOTE_RULE,
   REVIEW_CREATE_RULE,
   reviewRateLimiter,
@@ -83,7 +82,7 @@ export function makeCreateProductReviewHandler(
   return withSession<SlugRouteContext>(async (ctx, request, routeContext) => {
     const now = deps.now?.() ?? new Date();
     const account = await requireActiveUser(ctx, deps);
-    const rateKey = `review:${account.user.id}:${getClientIp(request)}`;
+    const rateKey = `review:user:${account.user.id}`;
     deps.rateLimiter.consumeAttempt(rateKey, REVIEW_CREATE_RULE, now);
 
     const slug = await readSlugParam(routeContext);
@@ -103,10 +102,10 @@ export function makeCreateProductReviewHandler(
 export function makeToggleHelpfulVoteHandler(
   deps: ReviewDeps = defaultReviewDeps
 ): (request: Request, context: ReviewIdRouteContext) => Promise<Response> {
-  return withSession<ReviewIdRouteContext>(async (ctx, request, routeContext) => {
+  return withSession<ReviewIdRouteContext>(async (ctx, _request, routeContext) => {
     const now = deps.now?.() ?? new Date();
     const account = await requireActiveUser(ctx, deps);
-    const rateKey = `helpful:${account.user.id}:${getClientIp(request)}`;
+    const rateKey = `helpful:user:${account.user.id}`;
     deps.rateLimiter.consumeAttempt(rateKey, HELPFUL_VOTE_RULE, now);
 
     const reviewId = await readReviewIdParam(routeContext);

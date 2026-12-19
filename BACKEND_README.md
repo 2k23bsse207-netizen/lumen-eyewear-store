@@ -93,7 +93,7 @@ variable, `MONGODB_URI`. Its value is intentionally not reproduced anywhere in t
 **Verified live (read-only, no writes):**
 
 - `GET http://localhost:3000/api/health/db` → `HTTP 200`
-  `{"ok":true,"status":"connected","database":"mongodb","readyState":1,"timestamp":"..."}`
+  `{"ok":true}` (the body is deliberately minimal — no database name, ready state, or timestamp)
 - Direct connection inspection reported `DB NAME: lumen_eyewear` and listed six collections
   (details in §3 and §9).
 
@@ -202,12 +202,13 @@ actions. Everything else in `src/app/**` is a UI page.
 
 | Response | Status | Body |
 | --- | --- | --- |
-| Connected + ping OK | `200` | `{"ok":true,"status":"connected","database":"mongodb","readyState":1,"timestamp":"<ISO>"}` |
-| `readyState !== 1` | `503` | `{"ok":false,"status":"disconnected","message":"MongoDB connection is not ready."}` |
-| `MONGODB_URI` missing/invalid | `503` | `{"ok":false,"status":"misconfigured","message":"Database configuration is missing or invalid."}` |
-| Any other connection failure | `503` | `{"ok":false,"status":"disconnected","message":"Unable to connect to MongoDB database."}` |
+| Connected + ping OK | `200` | `{"ok":true}` |
+| `readyState !== 1` | `503` | `{"ok":false}` |
+| `MONGODB_URI` missing/invalid | `503` | `{"ok":false}` |
+| Any other connection failure | `503` | `{"ok":false}` |
 
-No error path includes the connection string, credentials, or raw driver errors.
+The success body carries no database name, ready state, or timestamp; the failure bodies carry no
+status/message detail. No error path includes the connection string, credentials, or raw driver errors.
 
 **Endpoints that do NOT exist yet:** product listing/detail, cart CRUD, checkout/order placement,
 review submission, promotion validation, account registration/login, admin product/order management,
@@ -241,8 +242,8 @@ wishlist. See §13.
 - `connectToDatabase()` resets both cache fields on failure so a transient error can be retried on the
   next call, then throws `DatabaseConnectionError` with a generic message (no URI, no driver detail).
   The underlying driver message is logged to the terminal, not returned to callers.
-- The health route maps `ServerEnvConfigError` → `misconfigured` and everything else →
-  `disconnected`, both as `503` JSON with fixed messages.
+- The health route maps every failure (`ServerEnvConfigError` and others) to `503` with the same
+  fixed `{"ok":false}` body, so no internal detail is exposed.
 - Order snapshots deliberately exclude payment PAN/CVV — asserted by `tests/models.test.ts`.
 
 **Known gap:** most domain helpers (`src/lib/checkout.ts`, `cartStock.ts`, `quickViewPricing.ts`,
@@ -254,28 +255,24 @@ there are no request bodies to validate.
 
 ## 7. Authentication and Authorization
 
-### Implemented today — **frontend demo only, not real auth**
+### Implemented — real server-side auth
 
-| Module | What it does | Storage | Server-side? |
+| Area | What it does | Routes | Server-side? |
 | --- | --- | --- | --- |
-| `src/lib/demoAuth.ts` | Customer demo sign-in / sign-up / sign-out / preset profile / password-reset *message*, address & settings helpers | browser `localStorage` | **No** |
-| `src/lib/adminAuth.ts` | Demo admin sign-in (preset email, or any valid email with a ≥ 6 character password), sign-out | browser `localStorage` | **No** |
+| Customer auth | scrypt hashing against `User.passwordHash`, register/login/logout/session, httpOnly `lumen_session` cookie, same-origin CSRF checks, IP + account rate limits with lockout | `/api/auth/*`, `/api/account/*` | **Yes** |
+| Admin auth | same session architecture, gated on `role === 'admin'` **and** `status === 'active'`; unknown email / wrong password / inactive account all return the same generic 401 (timing-guard dummy hash); the distinct 403 is only reachable after the password is proven; dedicated `adminlogin:*` rate-limit keys | `/api/admin/auth/login`, `/api/admin/auth/logout`, `/api/admin/auth/session` | **Yes** |
+| Authorization | `requireAdmin(ctx, deps)` — 401 anonymous, 403 non-admin/suspended/unknown — reused by every protected admin handler, by `isAuthorizedAdminSession()` for server-component page gating (`src/lib/adminPageAuth.ts`, called from the `/admin` pages), and (client-side, UX only) by `AdminGuardLayout` | — | **Yes** |
 
-Both files state in their headers that they are frontend-only demo boundaries. `demoSignIn()`
-ignores the password parameter entirely (`_password`), and `demoAdminSignIn()` accepts any syntactically
-valid email with a ≥ 6 character password — this is intentional demo behaviour and must not be
-presented as authentication.
+**Admin setup:** the app ships **no default admin credentials and no admin-seeding step**. To grant
+someone admin access, promote an existing User document (`role: 'admin'`) directly in MongoDB —
+this is a deliberate, approval-required operation and is never performed by application code.
+`NEXT_PUBLIC_DEMO_ADMIN_EMAIL` was removed; nothing client-side can grant admin anymore.
 
 ### Not implemented (pending)
 
-- No login/register/logout **API routes**, no session or JWT issuance, no cookies, no CSRF protection.
-- No server-side password hashing or verification (the `User.passwordHash` field exists, is
-  `select: false`, and is never written by application code).
-- No RBAC middleware or route protection for `/admin/**` or `/account/**` — those pages are guarded
-  only by client-side demo state.
-- No rate limiting, account lockout, email verification, or real password reset.
-- `NEXT_PUBLIC_DEMO_ADMIN_EMAIL` / `NEXT_PUBLIC_DEMO_CUSTOMER_EMAIL` configure the demo identities
-  only.
+- Email verification and a real password reset flow.
+- Product/order management APIs — Stage 2 will wrap them in `requireAdmin`.
+- `NEXT_PUBLIC_DEMO_CUSTOMER_EMAIL` configures the preset demo customer display identity only.
 
 ---
 
@@ -366,7 +363,7 @@ Run on 2026-12-16 with `bun test` (bun v1.4.0) and `bun run typecheck` (tsc 5.8.
 
 **Additional live verification (read-only)**
 
-- `GET /api/health/db` → `HTTP 200` with `status: "connected"`, `readyState: 1`.
+- `GET /api/health/db` → `HTTP 200` with body `{"ok":true}`.
 - Direct Mongo connection (list collections, count documents, list indexes) confirmed database
   `lumen_eyewear`, six collections, counts `14 / 21 / 1 / 0 / 0 / 0`, and the indexes listed in §9.
 - **No document was inserted, updated, or deleted; no seed was run.**
@@ -389,7 +386,6 @@ Run on 2026-12-16 with `bun test` (bun v1.4.0) and `bun run typecheck` (tsc 5.8.
 | `NEXT_PUBLIC_APP_URL` | Base URL of the deployment |
 | `NEXT_PUBLIC_SUPPORT_EMAIL` | Customer support email shown in the UI |
 | `NEXT_PUBLIC_SUPPORT_PHONE` | Customer support phone shown in the UI |
-| `NEXT_PUBLIC_DEMO_ADMIN_EMAIL` | Preset demo admin identity |
 | `NEXT_PUBLIC_DEMO_CUSTOMER_EMAIL` | Preset demo customer identity |
 
 All `NEXT_PUBLIC_*` values have hard-coded defaults in `src/config/env.ts`, so the app runs without
@@ -413,8 +409,8 @@ repository.**
 6. **Idempotent seed pipeline** — payload mapping, full pre-write schema validation, index
    bootstrap, skip-if-exists upserts that preserve admin edits, JSON CLI report, clean disconnect;
    seeded state (14 products / 21 reviews / 1 promotion) verified by read-only counts.
-7. **Health endpoint** — `GET /api/health/db` with distinct `200` / `503` responses for connected,
-   disconnected, and misconfigured states.
+7. **Health endpoint** — `GET /api/health/db` returning a minimal `{"ok":true}` / `{"ok":false}`
+   body for connected vs. any failure state, with no database details leaked.
 8. **Customer isolation helpers** — scoped storage, order ownership checks, and safe legacy
    migration, all covered by tests.
 9. **Verification tooling** — 49 passing tests across 6 suites and a clean `tsc --noEmit`.
@@ -434,10 +430,11 @@ repository.**
    helpful-vote endpoint.
 5. **Promotion API** — validate/redemption endpoints with `usageCount` increment and window checks.
 6. **Real authentication** — register/login/logout routes, server-side password hashing against
-   `User.passwordHash`, session/JWT management, CSRF protection, and replacement of the two demo
-   auth modules.
-7. **Authorization / RBAC** — server-side role checks (`customer`/`admin`) protecting `/admin` and
-   account routes; the demo admin module explicitly documents that real RBAC will replace it.
+   `User.passwordHash`, session management, CSRF protection, and removal of both demo auth modules.
+   Remaining: email verification and a real password reset flow.
+7. **Authorization / RBAC** — `requireAdmin` server-side role checks (`customer`/`admin`) gate the
+   admin session/login/logout routes and every `/admin` page render; admin product/order management
+   endpoints are still pending (Stage 2).
 8. **Server-side customer isolation** — ownership checks in every route (the schema constraints in
    §9 already support this).
 9. **Wiring the storefront to the database** — pages and contexts still read `src/lib/data.ts`

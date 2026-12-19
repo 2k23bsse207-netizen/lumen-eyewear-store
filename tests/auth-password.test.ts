@@ -120,10 +120,26 @@ describe('RateLimiter: sliding window & lockout', () => {
     limiter.recordFailure('k', rule, t0);
     limiter.assertAllowed('k', rule, t0);
 
-    const req = new Request('http://localhost/api/auth/login', {
-      headers: { 'x-forwarded-for': '203.0.113.10, 10.0.0.1' },
+    const untrustedReq = new Request('http://localhost/api/auth/login', {
+      headers: {
+        'x-forwarded-for': '203.0.113.10, 10.0.0.1',
+        'x-real-ip': '203.0.113.11',
+        'x-vercel-forwarded-for': '203.0.113.12',
+      },
     });
-    assert.equal(getClientIp(req), '203.0.113.10');
+    assert.equal(getClientIp(untrustedReq, {}), 'unknown');
+
+    // Vercel runtime trusts edge-injected x-vercel-forwarded-for (not client x-forwarded-for)
+    assert.equal(getClientIp(untrustedReq, { VERCEL: '1' }), '203.0.113.12');
+
+    // Explicit trusted single-proxy mode uses x-real-ip or rightmost x-forwarded-for
+    const trustedProxyReq = new Request('http://localhost/api/auth/login', {
+      headers: { 'x-forwarded-for': '198.51.100.99, 203.0.113.10' },
+    });
+    assert.equal(
+      getClientIp(trustedProxyReq, { TRUST_PROXY: 'true' }),
+      '203.0.113.10'
+    );
   });
 });
 

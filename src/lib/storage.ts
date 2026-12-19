@@ -20,7 +20,6 @@ import {
 import type {
   CartItem,
   CompletedOrder,
-  DemoAdminSession,
   EyewearProduct,
   OrderStatusLabel,
 } from '@/types/eyewear';
@@ -28,7 +27,6 @@ import type {
 export { filterOrdersForUser };
 
 const ADMIN_PRODUCTS_STORAGE_KEY = 'zenni_eyewear_admin_products_v1';
-const DEMO_ADMIN_STORAGE_KEY = 'zenni_eyewear_demo_admin_v1';
 
 export interface LegacyGuestImportData {
   guestCartItems: CartItem[];
@@ -223,31 +221,6 @@ export function saveProductsToStorage(products: EyewearProduct[]): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(ADMIN_PRODUCTS_STORAGE_KEY, JSON.stringify(products));
-  } catch {
-    // Ignore storage quota errors
-  }
-}
-
-export function loadDemoAdminFromStorage(): DemoAdminSession | null {
-  if (typeof window === 'undefined') return null;
-  try {
-    const raw = window.localStorage.getItem(DEMO_ADMIN_STORAGE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    return {
-      isAuthenticated: Boolean(parsed.isAuthenticated),
-      admin: parsed.admin || null,
-    };
-  } catch {
-    return null;
-  }
-}
-
-export function saveDemoAdminToStorage(session: DemoAdminSession): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.setItem(DEMO_ADMIN_STORAGE_KEY, JSON.stringify(session));
   } catch {
     // Ignore storage quota errors
   }

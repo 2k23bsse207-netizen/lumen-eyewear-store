@@ -29,6 +29,9 @@ import {
 } from '@/lib/api/guards';
 import {
   createOpaqueId,
+  ensureGuestScopeId,
+  signGuestScopeId,
+  verifyGuestScopeToken,
   type SessionRecord,
   type SessionStore,
 } from '@/lib/api/session';
@@ -55,6 +58,11 @@ function fakeStore(records: SessionRecord[] = []): {
         const record = map.get(sessionId);
         if (record) record.revokedAt = at;
       },
+      async revokeAllForUser(userId, at) {
+        for (const record of map.values()) {
+          if (record.userId === userId) record.revokedAt = at;
+        }
+      },
     },
     findCalls: () => calls,
   };
@@ -73,7 +81,7 @@ function activeSession(overrides: Partial<SessionRecord> = {}): SessionRecord {
 }
 
 function ctx(session: SessionRecord | null): SessionContext {
-  return { session, guestScope: { id: createOpaqueId(), changed: false } };
+  return { session, guestScope: ensureGuestScopeId(undefined) };
 }
 
 describe('API conventions: response envelope', () => {
@@ -243,32 +251,59 @@ describe('API conventions: CSRF same-origin check', () => {
   const request = (method: string, headers: Record<string, string>) =>
     new Request('http://localhost:3000/api/items', { method, headers });
 
-  it('allows safe methods and same-origin/no-origin mutations', () => {
+  it('allows safe methods regardless of origin information', () => {
+    assert.doesNotThrow(() => assertSameOrigin(request('GET', {})));
     assert.doesNotThrow(() =>
       assertSameOrigin(request('GET', { origin: 'http://evil.com', host: 'localhost:3000' }))
     );
+    assert.doesNotThrow(() => assertSameOrigin(request('HEAD', {})));
+    assert.doesNotThrow(() => assertSameOrigin(request('OPTIONS', { 'sec-fetch-site': 'cross-site' })));
+  });
+
+  it('allows same-origin mutations from browsers', () => {
+    // Browser POST: Origin matches the URL authority (Host header optional).
     assert.doesNotThrow(() =>
       assertSameOrigin(request('POST', { origin: 'http://localhost:3000', host: 'localhost:3000' }))
     );
-    assert.doesNotThrow(() => assertSameOrigin(request('POST', { host: 'localhost:3000' })));
+    assert.doesNotThrow(() =>
+      assertSameOrigin(request('POST', { origin: 'http://localhost:3000' }))
+    );
+    // Browsers that omit Origin still send unforgeable fetch metadata.
     assert.doesNotThrow(() =>
       assertSameOrigin(request('DELETE', { host: 'localhost:3000', 'sec-fetch-site': 'same-origin' }))
     );
+    assert.doesNotThrow(() =>
+      assertSameOrigin(request('PATCH', { 'sec-fetch-site': 'same-origin' }))
+    );
   });
 
-  it('rejects cross-origin mutations with 403', () => {
-    assert.throws(
-      () => assertSameOrigin(request('POST', { origin: 'http://evil.com', host: 'localhost:3000' })),
-      (err: unknown) => err instanceof ApiError && err.status === 403
-    );
-    assert.throws(
-      () => assertSameOrigin(request('POST', { host: 'localhost:3000', 'sec-fetch-site': 'cross-site' })),
-      (err: unknown) => err instanceof ApiError && err.status === 403
-    );
-    assert.throws(
-      () => assertSameOrigin(request('PATCH', { origin: 'not-a-url', host: 'localhost:3000' })),
-      (err: unknown) => err instanceof ApiError && err.status === 403
-    );
+  it('rejects mutations whose origin, fetch metadata, or host is missing or invalid', () => {
+    const cases: Array<[string, string, Record<string, string>]> = [
+      ['no Origin and no Sec-Fetch-Site', 'POST', {}],
+      ['Host header only', 'POST', { host: 'localhost:3000' }],
+      ['cross-origin Origin', 'POST', { origin: 'http://evil.com', host: 'localhost:3000' }],
+      ['cross-origin Origin without Host', 'POST', { origin: 'http://evil.com' }],
+      [
+        'Host header disagreeing with the request URL',
+        'POST',
+        { origin: 'http://localhost:3000', host: 'evil.example' },
+      ],
+      ['unparsable Origin', 'PATCH', { origin: 'not-a-url', host: 'localhost:3000' }],
+      ['opaque "null" Origin', 'POST', { origin: 'null', host: 'localhost:3000' }],
+      ['non-HTTP Origin scheme', 'POST', { origin: 'ftp://localhost:3000' }],
+      ['cross-site fetch metadata', 'POST', { host: 'localhost:3000', 'sec-fetch-site': 'cross-site' }],
+      ['same-site fetch metadata', 'POST', { 'sec-fetch-site': 'same-site' }],
+      ['navigation fetch metadata', 'POST', { 'sec-fetch-site': 'none' }],
+      ['missing Origin on DELETE', 'DELETE', { host: 'localhost:3000' }],
+    ];
+
+    for (const [label, method, headers] of cases) {
+      assert.throws(
+        () => assertSameOrigin(request(method, headers)),
+        (err: unknown) => err instanceof ApiError && err.status === 403,
+        label
+      );
+    }
   });
 });
 
@@ -292,15 +327,26 @@ describe('API conventions: withSession', () => {
     assert.equal(last().guestScope.changed, true);
     assert.match(last().guestScope.id, /^[A-Za-z0-9_-]{16,64}$/);
 
-    // Valid guest cookie is read server-side and kept as-is.
+    // Valid signed guest cookie is read server-side and kept as-is.
     const guestId = createOpaqueId();
+    const guestToken = signGuestScopeId(guestId);
     await handler(
       new Request('http://localhost/api/x', {
-        headers: { cookie: `lumen_guest_scope=${guestId}` },
+        headers: { cookie: `lumen_guest_scope=${guestToken}` },
       })
     );
     assert.equal(last().guestScope.id, guestId);
     assert.equal(last().guestScope.changed, false);
+
+    // Unsigned/forged scope cookies are replaced instead of trusted.
+    await handler(
+      new Request('http://localhost/api/x', {
+        headers: { cookie: `lumen_guest_scope=${createOpaqueId()}` },
+      })
+    );
+    assert.equal(last().guestScope.changed, true);
+    assert.notEqual(last().guestScope.id, guestId);
+    assert.equal(last().guestScope.token.startsWith(`${last().guestScope.id}.`), true);
 
     // Valid session cookie resolves the stored record.
     await handler(
@@ -434,15 +480,28 @@ describe('GET /api/auth/session (proof endpoint)', () => {
     assert.match(setCookie, /Max-Age=2592000/);
   });
 
-  it('does not reissue the scope cookie when a valid one already exists', async () => {
+  it('does not reissue the scope cookie when a valid signed one already exists', async () => {
     const guestId = createOpaqueId();
     const response = await getSession(
       new Request('http://localhost/api/auth/session', {
-        headers: { cookie: `lumen_guest_scope=${guestId}` },
+        headers: { cookie: `lumen_guest_scope=${signGuestScopeId(guestId)}` },
       })
     );
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('set-cookie'), null);
+  });
+
+  it('replaces a forged scope cookie with a freshly signed one', async () => {
+    const response = await getSession(
+      new Request('http://localhost/api/auth/session', {
+        headers: { cookie: `lumen_guest_scope=${createOpaqueId()}` },
+      })
+    );
+    assert.equal(response.status, 200);
+    const setCookie = response.headers.get('set-cookie') ?? '';
+    const issued = /lumen_guest_scope=([^;]+)/.exec(setCookie)?.[1] ?? '';
+    assert.equal(issued.split('.').length, 2, 'cookie value must carry a signature');
+    assert.equal(verifyGuestScopeToken(issued) !== null, true);
   });
 
   it('treats a malformed session cookie as anonymous without a DB connection', async () => {

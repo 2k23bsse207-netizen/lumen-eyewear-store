@@ -80,7 +80,6 @@ into the browser bundle.
 | `NEXT_PUBLIC_APP_URL` | Base URL used for `metadataBase` |
 | `NEXT_PUBLIC_SUPPORT_EMAIL` | Support email shown in the footer |
 | `NEXT_PUBLIC_SUPPORT_PHONE` | Support phone shown in the footer |
-| `NEXT_PUBLIC_DEMO_ADMIN_EMAIL` | Prefill for the demo admin login |
 | `NEXT_PUBLIC_DEMO_CUSTOMER_EMAIL` | Prefill for the demo customer login |
 
 The app builds and runs with **zero** configuration — every variable has a fallback.

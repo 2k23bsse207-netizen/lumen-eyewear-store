@@ -28,7 +28,7 @@ async function registerTestUser(
   const res = await makeRegisterHandler(env.deps)(
     new Request('http://localhost:3000/api/auth/register', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json' },
       body: JSON.stringify({
         firstName,
         lastName: 'Tester',
@@ -61,7 +61,7 @@ describe('Account routes: unauthenticated & CSRF matrix', () => {
           makePatchProfileHandler(env.deps)(
             new Request('http://localhost:3000/api/account/profile', {
               method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 firstName: 'A',
                 lastName: 'B',
@@ -77,7 +77,7 @@ describe('Account routes: unauthenticated & CSRF matrix', () => {
           makePostAddressHandler(env.deps)(
             new Request('http://localhost:3000/api/addresses', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json' },
               body: JSON.stringify({}),
             })
           ),
@@ -88,7 +88,7 @@ describe('Account routes: unauthenticated & CSRF matrix', () => {
           makePutAddressHandler(env.deps)(
             new Request('http://localhost:3000/api/addresses/addr1', {
               method: 'PUT',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json' },
               body: JSON.stringify({}),
             }),
             idCtx('addr1')
@@ -100,6 +100,7 @@ describe('Account routes: unauthenticated & CSRF matrix', () => {
           makeDeleteAddressHandler(env.deps)(
             new Request('http://localhost:3000/api/addresses/addr1', {
               method: 'DELETE',
+              headers: { 'sec-fetch-site': 'same-origin' },
             }),
             idCtx('addr1')
           ),
@@ -110,6 +111,7 @@ describe('Account routes: unauthenticated & CSRF matrix', () => {
           makeSetDefaultAddressHandler(env.deps)(
             new Request('http://localhost:3000/api/addresses/addr1/default', {
               method: 'POST',
+              headers: { 'sec-fetch-site': 'same-origin' },
             }),
             idCtx('addr1')
           ),
@@ -121,7 +123,7 @@ describe('Account routes: unauthenticated & CSRF matrix', () => {
           makePatchSettingsHandler(env.deps)(
             new Request('http://localhost:3000/api/account/settings', {
               method: 'PATCH',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json' },
               body: JSON.stringify({}),
             })
           ),
@@ -132,7 +134,7 @@ describe('Account routes: unauthenticated & CSRF matrix', () => {
           makeChangePasswordHandler(env.deps)(
             new Request('http://localhost:3000/api/account/password', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json' },
               body: JSON.stringify({}),
             })
           ),
@@ -225,7 +227,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const okRes = await patchProfile(
       new Request('http://localhost:3000/api/account/profile', {
         method: 'PATCH',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           'Content-Type': 'application/json',
           cookie: `${SESSION_COOKIE_NAME}=${userA.token}`,
         },
@@ -247,7 +249,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const dupRes = await patchProfile(
       new Request('http://localhost:3000/api/account/profile', {
         method: 'PATCH',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           'Content-Type': 'application/json',
           cookie: `${SESSION_COOKIE_NAME}=${userA.token}`,
         },
@@ -288,7 +290,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const add1 = await addAddr(
       new Request('http://localhost:3000/api/addresses', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           'Content-Type': 'application/json',
           cookie: `${SESSION_COOKIE_NAME}=${userA.token}`,
         },
@@ -303,7 +305,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const add2 = await addAddr(
       new Request('http://localhost:3000/api/addresses', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           'Content-Type': 'application/json',
           cookie: `${SESSION_COOKIE_NAME}=${userA.token}`,
         },
@@ -322,7 +324,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const crossUpdate = await putAddr(
       new Request(`http://localhost:3000/api/addresses/${addr1.id}`, {
         method: 'PUT',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           'Content-Type': 'application/json',
           cookie: `${SESSION_COOKIE_NAME}=${userB.token}`,
         },
@@ -335,7 +337,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const crossDefault = await setDefault(
       new Request(`http://localhost:3000/api/addresses/${addr1.id}/default`, {
         method: 'POST',
-        headers: { cookie: `${SESSION_COOKIE_NAME}=${userB.token}` },
+        headers: { 'sec-fetch-site': 'same-origin', cookie: `${SESSION_COOKIE_NAME}=${userB.token}` },
       }),
       idCtx(addr1.id)
     );
@@ -344,7 +346,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const crossDelete = await delAddr(
       new Request(`http://localhost:3000/api/addresses/${addr1.id}`, {
         method: 'DELETE',
-        headers: { cookie: `${SESSION_COOKIE_NAME}=${userB.token}` },
+        headers: { 'sec-fetch-site': 'same-origin', cookie: `${SESSION_COOKIE_NAME}=${userB.token}` },
       }),
       idCtx(addr1.id)
     );
@@ -354,7 +356,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const delRes = await delAddr(
       new Request(`http://localhost:3000/api/addresses/${addr2.id}`, {
         method: 'DELETE',
-        headers: { cookie: `${SESSION_COOKIE_NAME}=${userA.token}` },
+        headers: { 'sec-fetch-site': 'same-origin', cookie: `${SESSION_COOKIE_NAME}=${userA.token}` },
       }),
       idCtx(addr2.id)
     );
@@ -375,7 +377,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const badSettings = await patchSettings(
       new Request('http://localhost:3000/api/account/settings', {
         method: 'PATCH',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           'Content-Type': 'application/json',
           cookie: `${SESSION_COOKIE_NAME}=${token}`,
         },
@@ -389,7 +391,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const okSettings = await patchSettings(
       new Request('http://localhost:3000/api/account/settings', {
         method: 'PATCH',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           'Content-Type': 'application/json',
           cookie: `${SESSION_COOKIE_NAME}=${token}`,
         },
@@ -414,7 +416,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const wrongCurrent = await changePw(
       new Request('http://localhost:3000/api/account/password', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           'Content-Type': 'application/json',
           cookie: `${SESSION_COOKIE_NAME}=${token}`,
         },
@@ -430,7 +432,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const samePw = await changePw(
       new Request('http://localhost:3000/api/account/password', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           'Content-Type': 'application/json',
           cookie: `${SESSION_COOKIE_NAME}=${token}`,
         },
@@ -446,7 +448,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const okPw = await changePw(
       new Request('http://localhost:3000/api/account/password', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           'Content-Type': 'application/json',
           cookie: `${SESSION_COOKIE_NAME}=${token}`,
         },
@@ -466,7 +468,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const oldLogin = await login(
       new Request('http://localhost:3000/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: 'sec@example.com',
           password: 'InitialPassword123',
@@ -478,7 +480,7 @@ describe('Account routes: profile, addresses, settings & cross-user isolation', 
     const newLogin = await login(
       new Request('http://localhost:3000/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: 'sec@example.com',
           password: 'BrandNewPassword123',

@@ -8,15 +8,8 @@ import {
   Eye,
   EyeOff,
   Glasses,
-  Info,
   Lock,
-  Sparkles,
 } from 'lucide-react';
-import {
-  DEMO_ADMIN_USER,
-  demoAdminSignIn,
-  demoAdminSignInPreset,
-} from '@/lib/adminAuth';
 import { useAuth } from '@/context/AuthContext';
 import { useAdmin } from '@/context/AdminContext';
 
@@ -26,7 +19,7 @@ export function AdminLoginClient() {
   const {
     adminRedirectPath,
     setAdminRedirectPath,
-    authenticateAdminSession,
+    signInAdmin,
   } = useAdmin();
 
   const [email, setEmail] = useState('');
@@ -35,33 +28,24 @@ export function AdminLoginClient() {
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setError(null);
+    setSubmitting(true);
 
-    const result = demoAdminSignIn(email, password);
-    if (result.error || !result.session) {
-      setError(result.error || 'Unable to sign in.');
+    const signInError = await signInAdmin(email.trim(), password);
+    setSubmitting(false);
+    if (signInError) {
+      setError(signInError);
       return;
     }
 
-    setSubmitting(true);
-    authenticateAdminSession(result.session);
     const nextRoute = adminRedirectPath && adminRedirectPath !== '/admin/login'
       ? adminRedirectPath
       : '/admin';
     setAdminRedirectPath(null);
     router.push(nextRoute);
-  };
-
-  const handleContinueAsDemoAdmin = () => {
-    if (submitting) return;
-    setError(null);
-    const session = demoAdminSignInPreset();
-    authenticateAdminSession(session);
-    setAdminRedirectPath(null);
-    router.push('/admin');
   };
 
   return (
@@ -118,16 +102,6 @@ export function AdminLoginClient() {
             </div>
           )}
 
-          <div className="rounded-xl border border-sky-200 bg-sky-50/90 px-3.5 py-3 flex items-start gap-2.5 text-xs text-slate-800">
-            <Info className="w-4 h-4 text-sky-700 shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-slate-950">Demo-Only Admin Authentication</p>
-              <p className="mt-0.5 text-slate-700 leading-relaxed">
-                Frontend demonstration access only. Server-side role-based authorization will be connected in a future phase.
-              </p>
-            </div>
-          </div>
-
           {error && (
             <div
               role="alert"
@@ -151,7 +125,7 @@ export function AdminLoginClient() {
                 autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder={DEMO_ADMIN_USER.email}
+                placeholder="Enter admin email"
                 className="w-full h-11 px-3.5 rounded-lg border border-slate-300 text-sm text-slate-950 focus:outline-none focus:border-[#054A50] focus:ring-2 focus:ring-[#054A50]/15"
               />
             </div>
@@ -170,7 +144,7 @@ export function AdminLoginClient() {
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter 6+ characters for demo sign-in"
+                  placeholder="Enter your password"
                   className="w-full h-11 pl-3.5 pr-10 rounded-lg border border-slate-300 text-sm text-slate-950 focus:outline-none focus:border-[#054A50] focus:ring-2 focus:ring-[#054A50]/15"
                 />
                 <button
@@ -192,32 +166,6 @@ export function AdminLoginClient() {
               {submitting ? 'Signing In...' : 'Sign In to Admin'}
             </button>
           </form>
-
-          <div className="relative flex items-center pt-1">
-            <div className="flex-1 border-t border-slate-200" />
-            <span className="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Or instant demo access
-            </span>
-            <div className="flex-1 border-t border-slate-200" />
-          </div>
-
-          <div className="space-y-2">
-            <button
-              type="button"
-              onClick={handleContinueAsDemoAdmin}
-              disabled={submitting}
-              className="w-full py-3 px-4 rounded-full border-2 border-[#054A50] bg-[#F2F9FA] text-[#054A50] text-sm font-bold hover:bg-[#E3F2F6] disabled:opacity-60 transition-colors inline-flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Sparkles className="w-4 h-4 shrink-0" />
-              <span>Continue as Demo Admin</span>
-            </button>
-            <p className="text-[11px] text-center text-slate-600 leading-relaxed">
-              Demo access only — signs in immediately as {DEMO_ADMIN_USER.name} without email or password (not secure production auth).
-            </p>
-            <p className="text-[11px] text-center text-slate-500">
-              Demo mode: enter any valid email &amp; 6+ char password, or click Continue as Demo Admin.
-            </p>
-          </div>
         </div>
       </main>
     </div>

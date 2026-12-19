@@ -11,64 +11,88 @@ import {
   useState,
 } from 'react';
 import {
-  createInitialDemoAdminSession,
-  demoAdminSignOut,
-} from '@/lib/adminAuth';
-import {
-  loadDemoAdminFromStorage,
-  saveDemoAdminToStorage,
-} from '@/lib/storage';
+  adminLogin,
+  adminLogout,
+  ApiClientError,
+  fetchAdminSession,
+} from '@/lib/api/client';
 import { useShowToast } from '@/context/ToastContext';
-import type { DemoAdminSession, DemoAdminUser } from '@/types/eyewear';
+import type { AdminSession, AdminUser } from '@/types/eyewear';
 import type { ProviderHydrationState } from '@/types';
 
 export interface AdminContextValue extends ProviderHydrationState {
-  adminSession: DemoAdminSession;
-  currentAdmin: DemoAdminUser | null;
+  adminSession: AdminSession;
+  currentAdmin: AdminUser | null;
   isAdminAuthenticated: boolean;
   inspectOrderNumber: string | null;
   adminRedirectPath: string | null;
   setInspectOrderNumber: (orderNumber: string | null) => void;
   setAdminRedirectPath: (path: string | null) => void;
   consumeAdminRedirectSuppression: () => boolean;
-  authenticateAdminSession: (session: DemoAdminSession) => void;
-  signOutAdmin: () => void;
+  /** Server-side sign-in; resolves to an error message, or null on success. */
+  signInAdmin: (email: string, password: string) => Promise<string | null>;
+  /** Revokes the server session; resolves false when the revoke failed. */
+  signOutAdmin: () => Promise<boolean>;
 }
 
 const AdminContext = createContext<AdminContextValue | undefined>(undefined);
 
+const INITIAL_ADMIN_SESSION: AdminSession = {
+  isAuthenticated: false,
+  admin: null,
+};
+
 export function AdminProvider({ children }: { children: ReactNode }) {
   const showToast = useShowToast();
   const [hasHydrated, setHasHydrated] = useState(false);
-  const [adminSession, setAdminSession] = useState<DemoAdminSession>(() =>
-    createInitialDemoAdminSession()
+  const [adminSession, setAdminSession] = useState<AdminSession>(
+    INITIAL_ADMIN_SESSION
   );
   const [inspectOrderNumber, setInspectOrderNumber] = useState<string | null>(null);
   const [adminRedirectPath, setAdminRedirectPath] = useState<string | null>(null);
   const suppressAdminRedirectRef = useRef(false);
 
+  // The httpOnly server session is authoritative; there is no localStorage
+  // admin state anymore. A failed session check fails closed (signed out).
   useEffect(() => {
-    const stored = loadDemoAdminFromStorage();
-    if (stored) {
-      setAdminSession(stored);
-    }
-    setHasHydrated(true);
+    let cancelled = false;
+    fetchAdminSession()
+      .then((payload) => {
+        if (cancelled) return;
+        setAdminSession(
+          payload.admin
+            ? { isAuthenticated: true, admin: payload.admin }
+            : INITIAL_ADMIN_SESSION
+        );
+      })
+      .catch(() => {
+        // Network/server error: treat as signed out and let the guard redirect.
+      })
+      .finally(() => {
+        if (!cancelled) setHasHydrated(true);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, []);
-
-  useEffect(() => {
-    if (!hasHydrated) return;
-    saveDemoAdminToStorage(adminSession);
-  }, [adminSession, hasHydrated]);
 
   const currentAdmin =
     adminSession.isAuthenticated && adminSession.admin ? adminSession.admin : null;
   const isAdminAuthenticated = Boolean(currentAdmin);
 
-  const authenticateAdminSession = useCallback(
-    (nextSession: DemoAdminSession) => {
-      saveDemoAdminToStorage(nextSession);
-      setAdminSession(nextSession);
-      showToast(`Signed in to Admin as ${nextSession.admin?.name || 'Admin'}`);
+  const signInAdmin = useCallback(
+    async (email: string, password: string): Promise<string | null> => {
+      try {
+        const payload = await adminLogin({ email, password });
+        if (!payload.admin) return 'Administrator access required.';
+        setAdminSession({ isAuthenticated: true, admin: payload.admin });
+        showToast(`Signed in to Admin as ${payload.admin.name}`);
+        return null;
+      } catch (error) {
+        return error instanceof ApiClientError
+          ? error.message
+          : 'Unable to sign in. Please try again.';
+      }
     },
     [showToast]
   );
@@ -79,14 +103,20 @@ export function AdminProvider({ children }: { children: ReactNode }) {
     return true;
   }, []);
 
-  const signOutAdmin = useCallback(() => {
+  const signOutAdmin = useCallback(async (): Promise<boolean> => {
+    try {
+      await adminLogout();
+    } catch {
+      // The server session would survive, so keep the UI signed in and say why.
+      showToast('Unable to sign out. Please try again.');
+      return false;
+    }
     suppressAdminRedirectRef.current = true;
     setAdminRedirectPath(null);
-    const signedOut = demoAdminSignOut();
-    saveDemoAdminToStorage(signedOut);
-    setAdminSession(signedOut);
+    setAdminSession(INITIAL_ADMIN_SESSION);
     setInspectOrderNumber(null);
     showToast('Signed out of Admin Portal');
+    return true;
   }, [showToast]);
 
   const value = useMemo<AdminContextValue>(
@@ -100,7 +130,7 @@ export function AdminProvider({ children }: { children: ReactNode }) {
       setInspectOrderNumber,
       setAdminRedirectPath,
       consumeAdminRedirectSuppression,
-      authenticateAdminSession,
+      signInAdmin,
       signOutAdmin,
     }),
     [
@@ -111,7 +141,7 @@ export function AdminProvider({ children }: { children: ReactNode }) {
       inspectOrderNumber,
       adminRedirectPath,
       consumeAdminRedirectSuppression,
-      authenticateAdminSession,
+      signInAdmin,
       signOutAdmin,
     ]
   );

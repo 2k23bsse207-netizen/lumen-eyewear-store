@@ -1,9 +1,78 @@
-import { randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { ServerEnvConfigError } from '@/config/serverEnv';
 
 export const SESSION_COOKIE_NAME = 'lumen_session';
 export const GUEST_SCOPE_COOKIE_NAME = 'lumen_guest_scope';
 export const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 export const GUEST_SCOPE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+
+/** Server-side HMAC key for the guest scope cookie; never a client-visible value. */
+export const GUEST_SCOPE_SECRET_ENV = 'GUEST_SCOPE_SECRET';
+const MIN_GUEST_SCOPE_SECRET_LENGTH = 32;
+
+/**
+ * Per-process key used only outside production so the app runs without extra
+ * configuration: guest scope cookies then reset on restart instead of being
+ * forgeable. Production fails closed until `GUEST_SCOPE_SECRET` is configured.
+ */
+let ephemeralGuestScopeSecret: string | null = null;
+
+export function resolveGuestScopeSecret(
+  env: Record<string, string | undefined> = process.env
+): string {
+  const provided = env[GUEST_SCOPE_SECRET_ENV]?.trim();
+  if (provided) {
+    if (provided.length < MIN_GUEST_SCOPE_SECRET_LENGTH) {
+      throw new ServerEnvConfigError(
+        `${GUEST_SCOPE_SECRET_ENV} must be at least ${MIN_GUEST_SCOPE_SECRET_LENGTH} characters.`
+      );
+    }
+    return provided;
+  }
+  if (env.NODE_ENV === 'production') {
+    throw new ServerEnvConfigError(
+      `${GUEST_SCOPE_SECRET_ENV} is required in production.`
+    );
+  }
+  ephemeralGuestScopeSecret ??= randomBytes(32).toString('base64url');
+  return ephemeralGuestScopeSecret;
+}
+
+function guestScopeSignature(id: string, secret: string): string {
+  return createHmac('sha256', secret).update(id).digest('base64url');
+}
+
+/** Cookie value form: `<opaqueId>.<base64url hmac-sha256>`. */
+export function signGuestScopeId(
+  id: string,
+  env: Record<string, string | undefined> = process.env
+): string {
+  return `${id}.${guestScopeSignature(id, resolveGuestScopeSecret(env))}`;
+}
+
+/**
+ * Verifies the cookie signature before trusting the embedded id, so a client
+ * cannot mint or tamper with a scope identifier. Returns null for anything
+ * unsigned, truncated, or re-signed with a different id.
+ */
+export function verifyGuestScopeToken(
+  token: unknown,
+  env: Record<string, string | undefined> = process.env
+): string | null {
+  if (typeof token !== 'string' || token.length > 160) return null;
+  const separator = token.lastIndexOf('.');
+  if (separator <= 0) return null;
+
+  const id = token.slice(0, separator);
+  const signature = token.slice(separator + 1);
+  if (!isValidOpaqueId(id)) return null;
+
+  const expected = guestScopeSignature(id, resolveGuestScopeSecret(env));
+  const provided = Buffer.from(signature);
+  const wanted = Buffer.from(expected);
+  if (provided.length !== wanted.length) return null;
+  return timingSafeEqual(provided, wanted) ? id : null;
+}
 
 /** Opaque, database-backed session record (D3). Never serialized to clients. */
 export interface SessionRecord {
@@ -19,6 +88,8 @@ export interface SessionStore {
   create(record: SessionRecord): Promise<void>;
   find(sessionId: string): Promise<SessionRecord | null>;
   revoke(sessionId: string, at: Date): Promise<void>;
+  /** Revokes every session of one user (password change / disabled account). */
+  revokeAllForUser(userId: string, at: Date): Promise<void>;
 }
 
 export function createOpaqueId(): string {
@@ -112,13 +183,20 @@ export function readCookie(request: Request, name: string): string | null {
 }
 
 /**
- * Reuses the anonymous scope id when it is well-formed, otherwise mints a new
- * one. `changed` tells the route whether the cookie must be (re)issued.
+ * Verifies the incoming cookie before reusing its scope id, otherwise mints a
+ * fresh id together with a signed cookie value. `token` is what must be written
+ * to the cookie; `id` is the server-side owner key (never client-controlled
+ * without a valid signature); `changed` tells the route the cookie must be
+ * (re)issued.
  */
-export function ensureGuestScopeId(current: unknown): {
-  id: string;
-  changed: boolean;
-} {
-  if (isValidOpaqueId(current)) return { id: current, changed: false };
-  return { id: createOpaqueId(), changed: true };
+export function ensureGuestScopeId(
+  current: unknown,
+  env: Record<string, string | undefined> = process.env
+): { id: string; token: string; changed: boolean } {
+  const verified = verifyGuestScopeToken(current, env);
+  if (verified) {
+    return { id: verified, token: signGuestScopeId(verified, env), changed: false };
+  }
+  const id = createOpaqueId();
+  return { id, token: signGuestScopeId(id, env), changed: true };
 }

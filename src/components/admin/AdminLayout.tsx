@@ -17,7 +17,7 @@ import {
   ShoppingBag,
   X,
 } from 'lucide-react';
-import type { DemoAdminUser } from '@/types/eyewear';
+import type { AdminUser } from '@/types/eyewear';
 
 export type AdminNavTab = 'dashboard' | 'products' | 'orders';
 
@@ -29,7 +29,7 @@ export interface AdminNotificationItem {
 }
 
 interface AdminLayoutProps {
-  admin: DemoAdminUser;
+  admin: AdminUser;
   activeTab: AdminNavTab;
   pageTitle: string;
   pageSubtitle?: string;
@@ -434,7 +434,7 @@ export function AdminLayout({
                   <div className="px-4 py-2 border-b border-slate-100">
                     <p className="text-xs font-bold text-slate-950 truncate">{admin.name}</p>
                     <p className="text-[11px] text-slate-500 truncate">{admin.email}</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">Demo Admin Session</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">Admin Session</p>
                   </div>
 
                   <Link

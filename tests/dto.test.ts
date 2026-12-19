@@ -115,6 +115,7 @@ describe('DTO: product mapper (D1 sourceId)', () => {
       'deliveryNote',
       'description',
       'features',
+      'galleryImages',
       'id',
       'imageUrl',
       'lensType',

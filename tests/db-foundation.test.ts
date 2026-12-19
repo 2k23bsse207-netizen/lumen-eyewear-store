@@ -44,7 +44,7 @@ describe('Backend foundation: server environment validation', () => {
 });
 
 describe('Backend foundation: /api/health/db route', () => {
-  it('returns 503 misconfigured without leaking credentials when MONGODB_URI is unset', async () => {
+  it('returns a minimal 503 without leaking configuration details when MONGODB_URI is unset', async () => {
     const previous = process.env.MONGODB_URI;
     delete process.env.MONGODB_URI;
 
@@ -53,10 +53,10 @@ describe('Backend foundation: /api/health/db route', () => {
       assert.equal(response.status, 503);
 
       const body = (await response.json()) as Record<string, unknown>;
-      assert.equal(body.ok, false);
-      assert.equal(body.status, 'misconfigured');
-      assert.equal(typeof body.message, 'string');
-      assert.ok(!(body.message as string).includes('mongodb'));
+      assert.deepEqual(body, { ok: false });
+      const serialized = JSON.stringify(body);
+      assert.ok(!serialized.includes('mongodb'));
+      assert.ok(!serialized.includes('MONGODB_URI'));
     } finally {
       if (previous !== undefined) {
         process.env.MONGODB_URI = previous;
@@ -66,7 +66,7 @@ describe('Backend foundation: /api/health/db route', () => {
     }
   });
 
-  it('returns the actual connected database name instead of a hardcoded string', async () => {
+  it('reports only reachability on success — no database name, ready state, or timestamp', async () => {
     const cache = globalThis.__lumenMongooseCache;
     assert.ok(cache, 'Expected global Mongoose cache to be initialized');
 
@@ -97,13 +97,47 @@ describe('Backend foundation: /api/health/db route', () => {
       assert.equal(pingCalled, true);
 
       const body = (await response.json()) as Record<string, unknown>;
-      assert.equal(body.ok, true);
-      assert.equal(body.status, 'connected');
-      assert.equal(body.database, 'lumen_eyewear');
-      assert.equal(body.readyState, 1);
+      assert.deepEqual(body, { ok: true });
+      for (const leaked of ['database', 'readyState', 'timestamp', 'status', 'message']) {
+        assert.equal(leaked in body, false, `${leaked} must not be public`);
+      }
     } finally {
       cache.conn = previousConn;
       cache.promise = previousPromise;
+    }
+  });
+
+  it('does not distinguish failure reasons in the response body', async () => {
+    const cache = globalThis.__lumenMongooseCache;
+    assert.ok(cache, 'Expected global Mongoose cache to be initialized');
+
+    const previousConn = cache.conn;
+    const previousPromise = cache.promise;
+    const previousUri = process.env.MONGODB_URI;
+    // Env is only set so config validation passes; the cached promise below
+    // resolves to the disconnected handle, so no connection is ever attempted.
+    process.env.MONGODB_URI = 'mongodb://127.0.0.1:27017/lumen_eyewear_test';
+
+    // A cached-but-disconnected handle reaches the readyState branch without
+    // any network I/O, so the 503 body stays identical to the failure case.
+    const disconnected = {
+      connection: { readyState: 0, db: undefined },
+    } as unknown as typeof cache.conn;
+    cache.conn = disconnected;
+    cache.promise = Promise.resolve(disconnected) as typeof cache.promise;
+
+    try {
+      const response = await getDbHealth();
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), { ok: false });
+    } finally {
+      cache.conn = previousConn;
+      cache.promise = previousPromise;
+      if (previousUri === undefined) {
+        delete process.env.MONGODB_URI;
+      } else {
+        process.env.MONGODB_URI = previousUri;
+      }
     }
   });
 });

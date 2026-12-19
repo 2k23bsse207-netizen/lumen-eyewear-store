@@ -45,6 +45,11 @@ export function createMemoryAuthDeps(initialNow = new Date('2026-12-17T10:00:00.
       const rec = sessions.get(sessionId);
       if (rec) rec.revokedAt = at;
     },
+    async revokeAllForUser(userId, at) {
+      for (const rec of sessions.values()) {
+        if (rec.userId === userId) rec.revokedAt = at;
+      }
+    },
   };
 
   const userStore: AccountUserStore = {
@@ -336,7 +341,7 @@ describe('Auth routes: registration, login, session & logout', () => {
     const weakRes = await register(
       new Request('http://localhost:3000/api/auth/register', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json' },
         body: JSON.stringify({
           firstName: 'Short',
           lastName: 'Pass',
@@ -356,7 +361,7 @@ describe('Auth routes: registration, login, session & logout', () => {
     await register(
       new Request('http://localhost:3000/api/auth/register', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json' },
         body: JSON.stringify({
           firstName: 'Jordan',
           lastName: 'Taylor',
@@ -370,7 +375,7 @@ describe('Auth routes: registration, login, session & logout', () => {
     const unknownRes = await login(
       new Request('http://localhost:3000/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.1' },
+        headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.1' },
         body: JSON.stringify({ email: 'nobody@example.com', password: 'ValidPassword123' }),
       })
     );
@@ -380,7 +385,7 @@ describe('Auth routes: registration, login, session & logout', () => {
     const wrongPwRes = await login(
       new Request('http://localhost:3000/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.2' },
+        headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.2' },
         body: JSON.stringify({ email: 'jordan@example.com', password: 'WrongPassword123' }),
       })
     );
@@ -393,7 +398,7 @@ describe('Auth routes: registration, login, session & logout', () => {
       const failRes = await login(
         new Request('http://localhost:3000/api/auth/login', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.2' },
+          headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.2' },
           body: JSON.stringify({ email: 'jordan@example.com', password: 'WrongPassword123' }),
         })
       );
@@ -403,7 +408,7 @@ describe('Auth routes: registration, login, session & logout', () => {
     const lockedRes = await login(
       new Request('http://localhost:3000/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.2' },
+        headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.2' },
         body: JSON.stringify({ email: 'jordan@example.com', password: 'ValidPassword123' }),
       })
     );
@@ -415,7 +420,7 @@ describe('Auth routes: registration, login, session & logout', () => {
     const okRes = await login(
       new Request('http://localhost:3000/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.2' },
+        headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.2' },
         body: JSON.stringify({ email: 'jordan@example.com', password: 'ValidPassword123' }),
       })
     );
@@ -430,7 +435,7 @@ describe('Auth routes: registration, login, session & logout', () => {
     const suspendedLogin = await login(
       new Request('http://localhost:3000/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.9' },
+        headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json', 'x-forwarded-for': '198.51.100.9' },
         body: JSON.stringify({ email: 'jordan@example.com', password: 'ValidPassword123' }),
       })
     );
@@ -459,7 +464,7 @@ describe('Auth routes: registration, login, session & logout', () => {
     const regRes = await register(
       new Request('http://localhost:3000/api/auth/register', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json' },
         body: JSON.stringify({
           firstName: 'Alex',
           lastName: 'Morgan',
@@ -512,7 +517,7 @@ describe('Auth routes: registration, login, session & logout', () => {
     const loginRes = await makeLoginHandler(env.deps)(
       new Request('http://localhost:3000/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: 'alex@example.com',
           password: 'PasswordWithLength10',
@@ -549,7 +554,7 @@ describe('Auth routes: registration, login, session & logout', () => {
     const loginRes = await makeLoginHandler(failingDeps)(
       new Request('http://localhost:3000/api/auth/login', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'sec-fetch-site': 'same-origin', 'Content-Type': 'application/json' },
         body: JSON.stringify({
           email: 'jordan@example.com',
           password: 'ValidPassword123',

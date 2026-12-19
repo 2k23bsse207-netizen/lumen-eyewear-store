@@ -24,10 +24,6 @@ export const appConfig = {
     process.env.NEXT_PUBLIC_SUPPORT_PHONE,
     '+1 (800) 555-0199'
   ),
-  demoAdminEmail: readEnv(
-    process.env.NEXT_PUBLIC_DEMO_ADMIN_EMAIL,
-    'admin@lumeneyewear.example'
-  ),
   demoCustomerEmail: readEnv(
     process.env.NEXT_PUBLIC_DEMO_CUSTOMER_EMAIL,
     'jordan.taylor@example.com'

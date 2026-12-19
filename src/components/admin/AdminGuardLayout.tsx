@@ -108,8 +108,9 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
       notifications={notifications}
       onClearInspectOrder={() => setInspectOrderNumber(null)}
       onSignOut={() => {
-        signOutAdmin();
-        router.push('/admin/login');
+        void signOutAdmin().then((signedOut) => {
+          if (signedOut) router.push('/admin/login');
+        });
       }}
     >
       {children}

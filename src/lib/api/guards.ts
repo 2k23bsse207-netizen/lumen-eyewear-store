@@ -1,5 +1,6 @@
 import { ApiError, errorToResponse } from '@/lib/api/response';
 import { assertSameOrigin } from '@/lib/api/security';
+import { applyNoStoreHeaders } from '@/lib/api/securityHeaders';
 import {
   ensureGuestScopeId,
   GUEST_SCOPE_COOKIE_NAME,
@@ -11,6 +12,7 @@ import {
   type SessionRecord,
   type SessionStore,
 } from '@/lib/api/session';
+import { connectToDatabase } from '@/lib/db/mongoose';
 import { mongoSessionStore } from '@/lib/db/sessionStore';
 import {
   mongoUserStore,
@@ -26,7 +28,7 @@ import type { NextResponse } from 'next/server';
 export interface SessionContext {
   session: SessionRecord | null;
   /** Anonymous scope id (guest cart foundation); `changed` = must set cookie. */
-  guestScope: { id: string; changed: boolean };
+  guestScope: { id: string; token: string; changed: boolean };
 }
 
 export interface SessionDeps {
@@ -74,26 +76,30 @@ export function withSession<RouteContext = unknown>(
     try {
       assertSameOrigin(request);
       const ctx = await resolveSessionContext(request, deps);
-      return await handler(ctx, request, routeContext);
+      const response = await handler(ctx, request, routeContext);
+      return applyNoStoreHeaders(response);
     } catch (error) {
-      return errorToResponse(error);
+      return applyNoStoreHeaders(errorToResponse(error));
     }
   };
 }
 
 /**
  * Server-side customer check: requires an active DB session mapped to an active
- * User document. Rejects anonymous, missing, inactive, or suspended users with 401.
+ * User document. Rejects anonymous, missing, inactive, or suspended users with 401
+ * and revokes every session of that user so a disabled account cannot keep using
+ * sessions issued before the status change.
  */
 export async function requireActiveUser(
   ctx: SessionContext,
-  deps: Pick<AccountDeps, 'userStore'>
+  deps: Pick<AccountDeps, 'userStore' | 'sessionStore'>
 ): Promise<AccountRecord> {
   if (!ctx.session) {
     throw new ApiError('Authentication required.', 401);
   }
   const account = await deps.userStore.findById(ctx.session.userId);
   if (!account || account.status !== 'active') {
+    await deps.sessionStore.revokeAllForUser(ctx.session.userId, new Date());
     throw new ApiError('Authentication required.', 401);
   }
   return account;
@@ -116,6 +122,31 @@ export async function requireAdmin(
   }
 }
 
+/**
+ * Session-id-level admin check for server components (admin pages): resolves
+ * the cookie session and reuses `requireAdmin`'s role logic so pages and API
+ * handlers enforce the exact same rules. Non-admin outcomes (anonymous,
+ * customer, suspended) resolve to `false`; infrastructure errors propagate.
+ */
+export async function isAuthorizedAdminSession(
+  sessionId: unknown,
+  deps: Pick<AuthDeps, 'sessionStore' | 'findUser' | 'now'>
+): Promise<boolean> {
+  const now = deps.now?.() ?? new Date();
+  const session = await resolveSession(deps.sessionStore, sessionId, now);
+  const ctx: SessionContext = {
+    session,
+    guestScope: { id: '', token: '', changed: false },
+  };
+  try {
+    await requireAdmin(ctx, deps);
+    return true;
+  } catch (error) {
+    if (error instanceof ApiError) return false;
+    throw error;
+  }
+}
+
 export function attachGuestScopeCookie(
   response: NextResponse,
   ctx: SessionContext
@@ -123,7 +154,7 @@ export function attachGuestScopeCookie(
   if (ctx.guestScope.changed) {
     response.cookies.set(
       GUEST_SCOPE_COOKIE_NAME,
-      ctx.guestScope.id,
+      ctx.guestScope.token,
       sessionCookieAttributes(GUEST_SCOPE_TTL_MS)
     );
   }
@@ -143,6 +174,7 @@ async function mongoFindUser(
   userId: string
 ): Promise<{ role: UserRole; status: UserAccountStatus } | null> {
   if (!OBJECT_ID_HEX.test(userId)) return null;
+  await connectToDatabase();
   const user = await UserModel.findById(userId).select('role status').lean();
   if (!user) return null;
   return { role: user.role, status: user.status };

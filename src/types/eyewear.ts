@@ -402,14 +402,14 @@ export interface DemoAccountSession {
   addresses?: SavedAddress[];
 }
 
-export interface DemoAdminUser {
+export interface AdminUser {
   id: string;
   name: string;
   email: string;
   roleTitle: string;
 }
 
-export interface DemoAdminSession {
+export interface AdminSession {
   isAuthenticated: boolean;
-  admin: DemoAdminUser | null;
+  admin: AdminUser | null;
 }

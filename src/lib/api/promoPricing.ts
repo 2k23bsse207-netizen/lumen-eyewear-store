@@ -434,7 +434,7 @@ function validateServerItemsAndStock(
 
   for (const item of items) {
     const product = productMap.get(item.productId);
-    if (!product) {
+    if (!product || product.status === 'inactive') {
       stockErrors.push('One or more frames in your bag are no longer available.');
       continue;
     }

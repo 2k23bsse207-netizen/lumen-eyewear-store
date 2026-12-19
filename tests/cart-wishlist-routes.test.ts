@@ -370,7 +370,7 @@ describe('Phase 6 Cart, Draft & Favorites Routes: guest flow, merge, logout & sy
     const addDirectRes = await addItem(
       new Request('http://localhost:3000/api/cart/items', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           Cookie: `${GUEST_SCOPE_COOKIE_NAME}=${guestId}`,
@@ -390,7 +390,7 @@ describe('Phase 6 Cart, Draft & Favorites Routes: guest flow, merge, logout & sy
     const addCustomRes = await addItem(
       new Request('http://localhost:3000/api/cart/items', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           Cookie: `${GUEST_SCOPE_COOKIE_NAME}=${guestId}`,
@@ -425,7 +425,7 @@ describe('Phase 6 Cart, Draft & Favorites Routes: guest flow, merge, logout & sy
     await setPromo(
       new Request('http://localhost:3000/api/cart/promo', {
         method: 'PUT',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           Cookie: `${GUEST_SCOPE_COOKIE_NAME}=${guestId}`,
@@ -455,7 +455,7 @@ describe('Phase 6 Cart, Draft & Favorites Routes: guest flow, merge, logout & sy
     const draftSaveRes = await saveDraft(
       new Request('http://localhost:3000/api/checkout/draft', {
         method: 'PUT',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           Cookie: `${GUEST_SCOPE_COOKIE_NAME}=${guestId}`,
@@ -470,7 +470,7 @@ describe('Phase 6 Cart, Draft & Favorites Routes: guest flow, merge, logout & sy
     const regRes = await register(
       new Request('http://localhost:3000/api/auth/register', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           Cookie: `${GUEST_SCOPE_COOKIE_NAME}=${guestId}`,
@@ -545,7 +545,7 @@ describe('Phase 6 Cart, Draft & Favorites Routes: guest flow, merge, logout & sy
     const logoutRes = await logout(
       new Request('http://localhost:3000/api/auth/logout', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           Cookie: `${SESSION_COOKIE_NAME}=${sessionId}; ${GUEST_SCOPE_COOKIE_NAME}=${guestId}`,
@@ -586,7 +586,7 @@ describe('Phase 6 Cart, Draft & Favorites Routes: guest flow, merge, logout & sy
     const r1 = await register(
       new Request('http://localhost:3000/api/auth/register', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           'Content-Type': 'application/json',
@@ -605,7 +605,7 @@ describe('Phase 6 Cart, Draft & Favorites Routes: guest flow, merge, logout & sy
     await addItem(
       new Request('http://localhost:3000/api/cart/items', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           Cookie: `${SESSION_COOKIE_NAME}=${sessionDevice1}`,
@@ -623,7 +623,7 @@ describe('Phase 6 Cart, Draft & Favorites Routes: guest flow, merge, logout & sy
     await toggleFav(
       new Request(`http://localhost:3000/api/favorites/${productB.id}`, {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           Cookie: `${SESSION_COOKIE_NAME}=${sessionDevice1}`,
@@ -646,7 +646,7 @@ describe('Phase 6 Cart, Draft & Favorites Routes: guest flow, merge, logout & sy
     await addItem(
       new Request('http://localhost:3000/api/cart/items', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           Cookie: `${GUEST_SCOPE_COOKIE_NAME}=${device2GuestId}`,
@@ -665,7 +665,7 @@ describe('Phase 6 Cart, Draft & Favorites Routes: guest flow, merge, logout & sy
     const loginRes = await login(
       new Request('http://localhost:3000/api/auth/login', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           Cookie: `${GUEST_SCOPE_COOKIE_NAME}=${device2GuestId}`,
@@ -713,7 +713,7 @@ describe('Phase 6 Cart, Draft & Favorites Routes: guest flow, merge, logout & sy
     const cleared = await clearCart(
       new Request('http://localhost:3000/api/cart', {
         method: 'DELETE',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           Cookie: `${SESSION_COOKIE_NAME}=${sessionDevice2}`,
@@ -745,7 +745,7 @@ describe('Phase 6 Security Matrix: table-driven cross-session 401/403/404, CSRF,
     const regA = await register(
       new Request('http://localhost:3000/api/auth/register', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           'Content-Type': 'application/json',
@@ -764,7 +764,7 @@ describe('Phase 6 Security Matrix: table-driven cross-session 401/403/404, CSRF,
     const regB = await register(
       new Request('http://localhost:3000/api/auth/register', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           'Content-Type': 'application/json',
@@ -783,7 +783,7 @@ describe('Phase 6 Security Matrix: table-driven cross-session 401/403/404, CSRF,
     const addResA = await addItem(
       new Request('http://localhost:3000/api/cart/items', {
         method: 'POST',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           Cookie: `${SESSION_COOKIE_NAME}=${sessionA}`,
@@ -814,7 +814,7 @@ describe('Phase 6 Security Matrix: table-driven cross-session 401/403/404, CSRF,
           toggleFav(
             new Request(`http://localhost:3000/api/favorites/${productA.id}`, {
               method: 'POST',
-              headers: { Host: 'localhost:3000', Origin: 'http://localhost:3000' },
+              headers: { 'sec-fetch-site': 'same-origin', Host: 'localhost:3000', Origin: 'http://localhost:3000' },
             }),
             { params: Promise.resolve({ productId: productA.id }) }
           ),
@@ -826,7 +826,7 @@ describe('Phase 6 Security Matrix: table-driven cross-session 401/403/404, CSRF,
           mergeFavs(
             new Request('http://localhost:3000/api/favorites/merge', {
               method: 'POST',
-              headers: {
+              headers: { 'sec-fetch-site': 'same-origin',
                 Host: 'localhost:3000',
                 Origin: 'http://localhost:3000',
                 'Content-Type': 'application/json',
@@ -866,7 +866,7 @@ describe('Phase 6 Security Matrix: table-driven cross-session 401/403/404, CSRF,
           updateItem(
             new Request(`http://localhost:3000/api/cart/items/${userALineId}`, {
               method: 'PATCH',
-              headers: {
+              headers: { 'sec-fetch-site': 'same-origin',
                 Host: 'localhost:3000',
                 Origin: 'http://localhost:3000',
                 Cookie: `${SESSION_COOKIE_NAME}=${sessionB}`,
@@ -884,7 +884,7 @@ describe('Phase 6 Security Matrix: table-driven cross-session 401/403/404, CSRF,
           removeItem(
             new Request(`http://localhost:3000/api/cart/items/${userALineId}`, {
               method: 'DELETE',
-              headers: {
+              headers: { 'sec-fetch-site': 'same-origin',
                 Host: 'localhost:3000',
                 Origin: 'http://localhost:3000',
                 Cookie: `${SESSION_COOKIE_NAME}=${sessionB}`,
@@ -900,7 +900,7 @@ describe('Phase 6 Security Matrix: table-driven cross-session 401/403/404, CSRF,
           importCart(
             new Request('http://localhost:3000/api/cart/merge', {
               method: 'POST',
-              headers: {
+              headers: { 'sec-fetch-site': 'same-origin',
                 Host: 'localhost:3000',
                 Origin: 'https://attacker.invalid',
                 Cookie: `${SESSION_COOKIE_NAME}=${sessionA}`,
@@ -917,7 +917,7 @@ describe('Phase 6 Security Matrix: table-driven cross-session 401/403/404, CSRF,
           toggleFav(
             new Request(`http://localhost:3000/api/favorites/${inactiveProd.id}`, {
               method: 'POST',
-              headers: {
+              headers: { 'sec-fetch-site': 'same-origin',
                 Host: 'localhost:3000',
                 Origin: 'http://localhost:3000',
                 Cookie: `${SESSION_COOKIE_NAME}=${sessionA}`,
@@ -940,7 +940,7 @@ describe('Phase 6 Security Matrix: table-driven cross-session 401/403/404, CSRF,
     const badDraftRes = await saveDraft(
       new Request('http://localhost:3000/api/checkout/draft', {
         method: 'PUT',
-        headers: {
+        headers: { 'sec-fetch-site': 'same-origin',
           Host: 'localhost:3000',
           Origin: 'http://localhost:3000',
           Cookie: `${SESSION_COOKIE_NAME}=${sessionA}`,

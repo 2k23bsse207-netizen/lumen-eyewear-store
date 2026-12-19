@@ -160,6 +160,13 @@ function makeFakeDeps(accounts: AccountRecord[]): {
         found.revokedAt = at;
       }
     },
+    async revokeAllForUser(userId, at) {
+      for (const found of sessions.values()) {
+        if (found.userId === userId && !found.revokedAt) {
+          found.revokedAt = at;
+        }
+      }
+    },
   };
 
   const userStore = {
@@ -259,7 +266,7 @@ function jsonPostRequest(
 ): Request {
   return new Request(`http://localhost:3000${path}`, {
     method: 'POST',
-    headers: {
+    headers: { 'sec-fetch-site': 'same-origin',
       'Content-Type': 'application/json',
       Host: 'localhost:3000',
       Origin: 'http://localhost:3000',

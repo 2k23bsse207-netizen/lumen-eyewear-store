@@ -8,15 +8,19 @@ import {
   createOpaqueId,
   createSession,
   ensureGuestScopeId,
+  GUEST_SCOPE_SECRET_ENV,
   GUEST_SCOPE_TTL_MS,
   isSessionActive,
   isValidOpaqueId,
   readCookie,
+  resolveGuestScopeSecret,
   resolveSession,
   revokeSession,
   sessionCookieAttributes,
   SESSION_COOKIE_NAME,
   SESSION_TTL_MS,
+  signGuestScopeId,
+  verifyGuestScopeToken,
   type SessionRecord,
   type SessionStore,
 } from '@/lib/api/session';
@@ -25,10 +29,12 @@ function fakeStore(records: SessionRecord[] = []): {
   store: SessionStore;
   findCalls: () => number;
   revokeCalls: () => number;
+  revokeAllCalls: () => number;
 } {
   const map = new Map(records.map((r) => [r.sessionId, r]));
   let finds = 0;
   let revokes = 0;
+  let revokeAlls = 0;
   return {
     store: {
       async create(record) {
@@ -43,9 +49,16 @@ function fakeStore(records: SessionRecord[] = []): {
         const record = map.get(sessionId);
         if (record) record.revokedAt = at;
       },
+      async revokeAllForUser(userId, at) {
+        revokeAlls += 1;
+        for (const record of map.values()) {
+          if (record.userId === userId) record.revokedAt = at;
+        }
+      },
     },
     findCalls: () => finds,
     revokeCalls: () => revokes,
+    revokeAllCalls: () => revokeAlls,
   };
 }
 
@@ -190,16 +203,71 @@ describe('Session: cookies', () => {
     assert.equal(readCookie(request, `${SESSION_COOKIE_NAME}_x`), null);
   });
 
-  it('ensureGuestScopeId reuses valid ids and replaces invalid ones', () => {
-    const valid = createOpaqueId();
-    assert.deepEqual(ensureGuestScopeId(valid), { id: valid, changed: false });
+  it('ensureGuestScopeId issues signed tokens and only reuses valid signatures', () => {
+    const first = ensureGuestScopeId(undefined);
+    assert.equal(first.changed, true);
+    assert.equal(isValidOpaqueId(first.id), true);
+    assert.equal(first.token, signGuestScopeId(first.id));
+    assert.match(first.token, /^[A-Za-z0-9_-]{32}\.[A-Za-z0-9_-]{43}$/);
 
-    for (const bad of ['', 'short', 'x'.repeat(65), null, 7]) {
+    // A correctly signed cookie keeps its scope id and is not reissued.
+    assert.deepEqual(ensureGuestScopeId(first.token), {
+      id: first.id,
+      token: first.token,
+      changed: false,
+    });
+
+    const foreignSignature = first.token.slice(first.token.indexOf('.') + 1);
+    const rejected: unknown[] = [
+      createOpaqueId(), // unsigned (client-chosen) id
+      `${first.id}.forged-signature`,
+      `${createOpaqueId()}.${foreignSignature}`, // signature from another id
+      `${first.id}.`,
+      '',
+      'short',
+      null,
+      7,
+      'x'.repeat(200),
+    ];
+    for (const bad of rejected) {
       const result = ensureGuestScopeId(bad);
-      assert.equal(result.changed, true, `${String(bad)} should be replaced`);
-      assert.equal(isValidOpaqueId(result.id), true);
-      assert.notEqual(result.id, valid);
+      assert.equal(result.changed, true, `${String(bad)} must be replaced`);
+      assert.notEqual(result.id, first.id);
+      assert.equal(result.token.startsWith(`${result.id}.`), true);
     }
+  });
+
+  it('verifies guest scope tokens against an explicit secret and fails closed in production', () => {
+    const env = { NODE_ENV: 'production', GUEST_SCOPE_SECRET: 'a'.repeat(48) };
+    const id = createOpaqueId();
+    const token = signGuestScopeId(id, env);
+
+    assert.equal(verifyGuestScopeToken(token, env), id);
+    assert.equal(verifyGuestScopeToken(`${id}.deadbeef`, env), null);
+    assert.equal(verifyGuestScopeToken(token.slice(0, -1), env), null);
+    assert.equal(verifyGuestScopeToken(createOpaqueId(), env), null);
+
+    // Production without a configured secret must refuse to sign or verify
+    // instead of falling back to a guessable or hardcoded key.
+    assert.throws(
+      () => signGuestScopeId(id, { NODE_ENV: 'production' }),
+      (err: unknown) =>
+        err instanceof ServerEnvConfigError &&
+        err.message.includes('GUEST_SCOPE_SECRET') &&
+        !err.message.includes('a'.repeat(48))
+    );
+    assert.throws(
+      () => verifyGuestScopeToken(token, { NODE_ENV: 'production' }),
+      (err: unknown) => err instanceof ServerEnvConfigError
+    );
+
+    // Too-short secrets are rejected rather than used as a weak key.
+    assert.throws(
+      () => signGuestScopeId(id, { NODE_ENV: 'production', GUEST_SCOPE_SECRET: 'short' }),
+      (err: unknown) => err instanceof ServerEnvConfigError
+    );
+    assert.equal(typeof resolveGuestScopeSecret({}), 'string');
+    assert.equal(GUEST_SCOPE_SECRET_ENV, 'GUEST_SCOPE_SECRET');
   });
 });
 
@@ -243,6 +311,11 @@ describe('mongoSessionStore: connection initialization', () => {
         () => mongoSessionStore.revoke(record.sessionId, now),
         (err: unknown) => err instanceof ServerEnvConfigError,
         'revoke must connect before updating'
+      );
+      await assert.rejects(
+        () => mongoSessionStore.revokeAllForUser(record.userId, now),
+        (err: unknown) => err instanceof ServerEnvConfigError,
+        'revokeAllForUser must connect before updating'
       );
     } finally {
       if (previousUri === undefined) {

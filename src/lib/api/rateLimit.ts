@@ -54,6 +54,27 @@ export const ORDER_CREATE_RULE: RateLimitRule = {
   lockMs: 5 * 60 * 1000,
 };
 
+/** Promo code validation (DB lookup per attempt). */
+export const PROMO_VALIDATE_RULE: RateLimitRule = {
+  maxAttempts: 30,
+  windowMs: 5 * 60 * 1000,
+  lockMs: 5 * 60 * 1000,
+};
+
+/** Order preview (promo + product reads per attempt). */
+export const ORDER_PREVIEW_RULE: RateLimitRule = {
+  maxAttempts: 30,
+  windowMs: 5 * 60 * 1000,
+  lockMs: 5 * 60 * 1000,
+};
+
+/** Order number lookups (protects against order-number enumeration). */
+export const ORDER_LOOKUP_RULE: RateLimitRule = {
+  maxAttempts: 60,
+  windowMs: 60 * 1000,
+  lockMs: 60 * 1000,
+};
+
 interface Bucket {
   failures: number[];
   lockedUntil: number | null;
@@ -142,14 +163,67 @@ export class RateLimiter {
   }
 }
 
-export function getClientIp(request: Request): string {
-  const forwarded = request.headers.get('x-forwarded-for');
-  if (forwarded) {
-    const first = forwarded.split(',')[0]?.trim();
-    if (first) return first.slice(0, 64);
+const IP_CANDIDATE_REGEX = /^[0-9a-fA-F:.%]{3,64}$/;
+
+function normalizeIpCandidate(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64) return null;
+  // Strip optional IPv4 :port suffix while leaving IPv6 literals intact.
+  const withoutPort = /^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(trimmed)
+    ? trimmed.slice(0, trimmed.indexOf(':'))
+    : trimmed;
+  if (!IP_CANDIDATE_REGEX.test(withoutPort)) return null;
+  return withoutPort;
+}
+
+/**
+ * Resolves the client IP only from deployment-verified sources:
+ * - On Vercel (`VERCEL === '1'`), reads `x-vercel-forwarded-for` (overwritten at
+ *   Vercel's edge) or `x-real-ip`.
+ * - With `TRUST_PROXY === '1' | 'true'`, reads `x-real-ip` or the rightmost
+ *   entry in `x-forwarded-for` (appended by the trusted proxy, never the
+ *   client-spoofable leftmost entry).
+ * - Otherwise, ignores untrusted `X-Forwarded-For` / `X-Real-IP` headers so
+ *   clients cannot bypass rate limits by rotating forwarding headers.
+ */
+export function getClientIp(
+  request: Request,
+  env: Record<string, string | undefined> = process.env
+): string {
+  const rawRuntimeIp = (request as Request & { ip?: unknown }).ip;
+  const runtimeIp =
+    typeof rawRuntimeIp === 'string' ? normalizeIpCandidate(rawRuntimeIp) : null;
+  if (runtimeIp) return runtimeIp;
+
+  if (env.VERCEL === '1') {
+    const vercelForwarded = request.headers.get('x-vercel-forwarded-for');
+    if (vercelForwarded) {
+      const parts = vercelForwarded
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      const rightmost = normalizeIpCandidate(parts[parts.length - 1]);
+      if (rightmost) return rightmost;
+    }
+    const vercelRealIp = normalizeIpCandidate(request.headers.get('x-real-ip'));
+    if (vercelRealIp) return vercelRealIp;
   }
-  const realIp = request.headers.get('x-real-ip')?.trim();
-  if (realIp) return realIp.slice(0, 64);
+
+  if (env.TRUST_PROXY === '1' || env.TRUST_PROXY === 'true') {
+    const realIp = normalizeIpCandidate(request.headers.get('x-real-ip'));
+    if (realIp) return realIp;
+    const forwarded = request.headers.get('x-forwarded-for');
+    if (forwarded) {
+      const parts = forwarded
+        .split(',')
+        .map((part) => part.trim())
+        .filter(Boolean);
+      const rightmost = normalizeIpCandidate(parts[parts.length - 1]);
+      if (rightmost) return rightmost;
+    }
+  }
+
   return 'unknown';
 }
 
@@ -157,3 +231,4 @@ export const authRateLimiter = new RateLimiter();
 export const reviewRateLimiter = new RateLimiter();
 export const cartRateLimiter = new RateLimiter();
 export const orderRateLimiter = new RateLimiter();
+export const promoRateLimiter = new RateLimiter();
