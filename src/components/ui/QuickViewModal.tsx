@@ -4,6 +4,11 @@ import { useEffect, useState } from 'react';
 import { Box, Check, RotateCcw, ShoppingBag, Star, X } from 'lucide-react';
 import { CartItem, EyewearProduct, FrameSwatch } from '@/types/eyewear';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
+import {
+  resolveSwatchFramePrice,
+  resolveVariantSku,
+} from '@/lib/productVariants';
 import {
   QUICK_VIEW_LENS_OPTIONS,
   calculateQuickViewUnitPrice,
@@ -11,7 +16,7 @@ import {
 } from '@/lib/quickViewPricing';
 import {
   getRemainingStockForProduct,
-  resolveProductStock,
+  resolveSwatchStock,
 } from '@/lib/cartStock';
 
 interface QuickViewModalProps {
@@ -55,9 +60,16 @@ export function QuickViewModal({
 
   const activeSwatch = selectedSwatch || product.swatches[0];
   const activeLens = getQuickViewLensOption(selectedLensId);
-  const totalPrice = calculateQuickViewUnitPrice(product.price, selectedLensId);
-  const availableStock = resolveProductStock(product);
-  const remainingStock = getRemainingStockForProduct(cartItems, product);
+  const framePrice = resolveSwatchFramePrice(product.price, activeSwatch);
+  const variantSku = resolveVariantSku(product.sku, activeSwatch);
+  const totalPrice = calculateQuickViewUnitPrice(framePrice, selectedLensId);
+  const availableStock = resolveSwatchStock(product, activeSwatch);
+  const remainingStock = getRemainingStockForProduct(
+    cartItems,
+    product,
+    undefined,
+    activeSwatch
+  );
   const isOutOfStock = availableStock <= 0;
   const canAddToCart = !isOutOfStock && remainingStock > 0;
 
@@ -86,7 +98,7 @@ export function QuickViewModal({
         <div className="bg-[#E3F2F6] p-6 sm:p-8 flex flex-col justify-between relative">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#054A50]">
-              SKU #{product.sku}
+              SKU #{variantSku}
             </span>
             <div className="inline-flex rounded-full bg-white p-0.5 border border-gray-200 text-[11px] font-semibold">
               <button
@@ -134,9 +146,9 @@ export function QuickViewModal({
                 </div>
               </div>
             ) : (
-              <div className="w-full max-w-[260px]">
-                <EyewearFrameSVG
-                  shape={product.shape}
+              <div className="w-full max-w-[260px] h-[180px] flex items-center justify-center">
+                <EyewearThumbnail
+                  product={product}
                   swatch={activeSwatch}
                   lensType={activeLens.tint}
                   variant={angleView}

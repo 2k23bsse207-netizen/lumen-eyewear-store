@@ -16,7 +16,8 @@ import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
 import { isOrderPaymentPending } from '@/lib/orderShared';
 import { useOrderDetailQuery } from '@/hooks/useOrders';
 import { useAuth } from '@/context/AuthContext';
-import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
+import { resolveVariantSku } from '@/lib/productVariants';
 
 export function AccountOrderDetailClient({ orderId }: { orderId: string }) {
   const { hasHydrated, currentUser } = useAuth();
@@ -155,9 +156,9 @@ export function AccountOrderDetailClient({ orderId }: { orderId: string }) {
                 key={itemKey}
                 className="py-5 first:pt-1 last:pb-0 flex flex-col sm:flex-row gap-4"
               >
-                <div className="w-28 h-20 rounded-xl bg-[#F5F9FA] border border-gray-200/70 p-2.5 flex items-center justify-center shrink-0">
-                  <EyewearFrameSVG
-                    shape={item.product.shape}
+                <div className="w-28 h-20 rounded-xl bg-[#F5F9FA] border border-gray-200/70 p-2.5 flex items-center justify-center shrink-0 overflow-hidden">
+                  <EyewearThumbnail
+                    product={item.product}
                     swatch={item.swatch}
                     lensType={getItemPreviewTint(item)}
                     variant="front"
@@ -177,7 +178,7 @@ export function AccountOrderDetailClient({ orderId }: { orderId: string }) {
                           aria-hidden="true"
                         />
                         <span>
-                          {item.swatch.name} · Qty {item.quantity} · SKU {item.product.sku}
+                          {item.swatch.name} · Qty {item.quantity} · SKU {resolveVariantSku(item.product.sku, item.swatch)}
                         </span>
                       </p>
                     </div>

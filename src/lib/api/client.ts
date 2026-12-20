@@ -30,6 +30,16 @@ import type {
   PlaceOrderResult,
 } from '@/lib/orderShared';
 import type {
+  AdminInventoryAdjustInput,
+  AdminInventoryItem,
+  AdminInventoryListPayload,
+  AdminInventoryQueryParams,
+  AdminInventoryThresholdInput,
+  AdminStockMovementsQueryParams,
+  StockMovementDto,
+} from '@/lib/adminInventoryShared';
+import type { Paginated } from '@/lib/api/pagination';
+import type {
   AdminProductDeletePayload,
   AdminProductListPayload,
   AdminProductPayload,
@@ -414,6 +424,12 @@ export function apiAdminListProducts(
   );
 }
 
+export function apiAdminGetProduct(id: string): Promise<AdminProductPayload> {
+  return apiGet<AdminProductPayload>(
+    `/api/admin/products/${encodeURIComponent(id)}`
+  );
+}
+
 export function apiAdminCreateProduct(
   input: AdminProductWriteInput
 ): Promise<AdminProductPayload> {
@@ -455,6 +471,85 @@ export function apiAdminRestockProduct(
   return apiPost<AdminProductPayload>(
     `/api/admin/products/${encodeURIComponent(id)}/restock`,
     input
+  );
+}
+
+/**
+ * XHR instead of fetch so callers can report real upload progress; same
+ * envelope/error semantics as the other client helpers.
+ */
+export function apiAdminUploadProductMedia(
+  productId: string,
+  formData: FormData,
+  onProgress?: (percent: number) => void
+): Promise<AdminProductPayload> {
+  return new Promise<AdminProductPayload>((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(
+      'POST',
+      `/api/admin/products/${encodeURIComponent(productId)}/media`
+    );
+    xhr.upload.onprogress = (event) => {
+      if (onProgress && event.lengthComputable && event.total > 0) {
+        onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));
+      }
+    };
+    xhr.onload = () => {
+      let envelope: ApiEnvelope<AdminProductPayload> | null = null;
+      try {
+        envelope = JSON.parse(xhr.responseText) as ApiEnvelope<AdminProductPayload>;
+      } catch {
+        envelope = null;
+      }
+      if (!envelope || typeof envelope.ok !== 'boolean') {
+        reject(
+          new ApiClientError('The server returned an unexpected response.', xhr.status)
+        );
+        return;
+      }
+      if (!envelope.ok) {
+        reject(
+          new ApiClientError(envelope.message || 'Image upload failed.', xhr.status)
+        );
+        return;
+      }
+      resolve(envelope.data as AdminProductPayload);
+    };
+    xhr.onerror = () =>
+      reject(new ApiClientError('Network error while uploading images.', 0));
+    xhr.onabort = () =>
+      reject(new ApiClientError('Upload was cancelled.', 0));
+    xhr.send(formData);
+  });
+}
+
+export function apiAdminReorderProductMedia(
+  productId: string,
+  input: {
+    swatchId?: string;
+    assetIds?: string[];
+    updates?: Array<{
+      id: string;
+      alt?: string | null;
+      angle?: 'front' | 'angled' | 'side' | 'model' | 'case' | 'detail' | null;
+    }>;
+    coverImageId?: string | null;
+  }
+): Promise<AdminProductPayload> {
+  return apiPatch<AdminProductPayload>(
+    `/api/admin/products/${encodeURIComponent(productId)}/media/reorder`,
+    input
+  );
+}
+
+export function apiAdminDeleteProductMedia(
+  productId: string,
+  assetId: string,
+  swatchId?: string
+): Promise<AdminProductPayload> {
+  const qs = swatchId ? `?swatchId=${encodeURIComponent(swatchId)}` : '';
+  return apiDelete<AdminProductPayload>(
+    `/api/admin/products/${encodeURIComponent(productId)}/media/${encodeURIComponent(assetId)}${qs}`
   );
 }
 
@@ -523,4 +618,56 @@ export function apiAdminListAuditLogs(
   if (typeof params.limit === 'number') search.set('limit', String(params.limit));
   const qs = search.toString();
   return apiGet<AdminAuditLogListPayload>(`/api/admin/audit-log${qs ? `?${qs}` : ''}`);
+}
+
+// ---------------------------------------------------------------------------
+// Admin Inventory & Stock Movement Ledger
+// ---------------------------------------------------------------------------
+
+export function apiAdminListInventory(
+  params: AdminInventoryQueryParams = {}
+): Promise<AdminInventoryListPayload> {
+  const search = new URLSearchParams();
+  if (params.q && params.q.trim()) search.set('q', params.q.trim());
+  if (params.status) search.set('status', params.status);
+  if (params.sort) search.set('sort', params.sort);
+  if (typeof params.page === 'number') search.set('page', String(params.page));
+  if (typeof params.limit === 'number') search.set('limit', String(params.limit));
+  const qs = search.toString();
+  return apiGet<AdminInventoryListPayload>(`/api/admin/inventory${qs ? `?${qs}` : ''}`);
+}
+
+export function apiAdminAdjustInventory(
+  id: string,
+  input: AdminInventoryAdjustInput
+): Promise<{ item: AdminInventoryItem; movement: StockMovementDto }> {
+  return apiPost<{ item: AdminInventoryItem; movement: StockMovementDto }>(
+    `/api/admin/inventory/${encodeURIComponent(id)}/adjust`,
+    input
+  );
+}
+
+export function apiAdminUpdateInventoryThreshold(
+  id: string,
+  input: AdminInventoryThresholdInput
+): Promise<{ item: AdminInventoryItem }> {
+  return apiPatch<{ item: AdminInventoryItem }>(
+    `/api/admin/inventory/${encodeURIComponent(id)}/threshold`,
+    input
+  );
+}
+
+export function apiAdminListStockMovements(
+  params: AdminStockMovementsQueryParams = {}
+): Promise<Paginated<StockMovementDto>> {
+  const search = new URLSearchParams();
+  if (params.productId && params.productId.trim()) {
+    search.set('productId', params.productId.trim());
+  }
+  if (typeof params.page === 'number') search.set('page', String(params.page));
+  if (typeof params.limit === 'number') search.set('limit', String(params.limit));
+  const qs = search.toString();
+  return apiGet<Paginated<StockMovementDto>>(
+    `/api/admin/inventory/movements${qs ? `?${qs}` : ''}`
+  );
 }

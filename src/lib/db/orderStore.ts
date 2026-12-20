@@ -18,6 +18,7 @@ import { CartModel, type ICartItem } from '@/models/Cart';
 import { OrderModel, type IOrder } from '@/models/Order';
 import { ProductModel } from '@/models/Product';
 import { PromotionModel } from '@/models/Promotion';
+import { StockMovementModel } from '@/models/StockMovement';
 import type { CompletedOrder, EyewearProduct } from '@/types/eyewear';
 
 export interface OrderStore {
@@ -97,18 +98,58 @@ async function hydrateOrdersToDto(orders: Array<IOrder & { _id?: Types.ObjectId 
   );
 }
 
+interface DecrementedStockRecord {
+  entry: StockDeductionPlanEntry;
+  productPublicId: string;
+  sku: string;
+  previousStock: number;
+  newStock: number;
+}
+
 async function rollbackStockAndPromo(params: {
   decremented: StockDeductionPlanEntry[];
   incrementedPromoCode: string | null;
+  orderNumber?: string;
 }): Promise<void> {
-  const { decremented, incrementedPromoCode } = params;
+  const { decremented, incrementedPromoCode, orderNumber } = params;
 
   for (const entry of decremented) {
     try {
-      await ProductModel.updateOne(
-        { _id: entry.productObjectId },
-        { $inc: { stock: entry.qty } }
-      );
+      const restored = await ProductModel.findOneAndUpdate(
+        entry.swatchId
+          ? {
+              _id: entry.productObjectId,
+              swatches: { $elemMatch: { id: entry.swatchId } },
+            }
+          : { _id: entry.productObjectId },
+        entry.swatchId
+          ? { $inc: { stock: entry.qty, 'swatches.$.stock': entry.qty } }
+          : { $inc: { stock: entry.qty } },
+        { new: true }
+      ).lean();
+
+      if (restored && orderNumber) {
+        try {
+          const newStock = restored.stock ?? entry.qty;
+          await StockMovementModel.create({
+            productId: entry.productObjectId,
+            productPublicId: restored.sourceId || String(entry.productObjectId),
+            productName: entry.productName,
+            sku: restored.sku || 'UNKNOWN',
+            ...(entry.swatchId ? { swatchId: entry.swatchId } : {}),
+            ...(entry.swatchName ? { swatchName: entry.swatchName } : {}),
+            type: 'order_rollback',
+            delta: entry.qty,
+            previousStock: Math.max(0, newStock - entry.qty),
+            newStock,
+            reason: `Order rollback (${orderNumber})`,
+            orderNumber,
+            createdAt: new Date(),
+          });
+        } catch {
+          // Best-effort ledger logging must not break rollback
+        }
+      }
     } catch {
       // Best-effort compensating rollback
     }
@@ -243,37 +284,66 @@ export const mongoOrderStore: OrderStore = {
 
     // Atomically decrement product stock in deterministic productId order
     const decremented: StockDeductionPlanEntry[] = [];
+    const decrementedRecords: DecrementedStockRecord[] = [];
     let incrementedPromoCode: string | null = null;
 
     try {
       for (const entry of snapshot.stockDeductions) {
+        const perColour = Boolean(entry.swatchId);
         const updatedProduct = await ProductModel.findOneAndUpdate(
-          {
-            _id: entry.productObjectId,
-            status: 'active',
-            stock: { $gte: entry.qty },
-          },
-          { $inc: { stock: -entry.qty } },
+          perColour
+            ? {
+                _id: entry.productObjectId,
+                status: 'active',
+                stock: { $gte: entry.qty },
+                swatches: {
+                  $elemMatch: { id: entry.swatchId, stock: { $gte: entry.qty } },
+                },
+              }
+            : {
+                _id: entry.productObjectId,
+                status: 'active',
+                stock: { $gte: entry.qty },
+              },
+          perColour
+            ? { $inc: { stock: -entry.qty, 'swatches.$.stock': -entry.qty } }
+            : { $inc: { stock: -entry.qty } },
           { new: true }
         ).lean();
 
         if (!updatedProduct) {
           const latestDoc = await ProductModel.findById(entry.productObjectId)
-            .select('name status stock')
+            .select('name status stock swatches.id swatches.name swatches.stock')
             .lean();
-          const remaining = Math.max(0, latestDoc?.stock ?? 0);
+          const latestSwatch = entry.swatchId
+            ? latestDoc?.swatches?.find((sw) => sw.id === entry.swatchId)
+            : undefined;
+          const remaining = entry.swatchId
+            ? Math.max(0, latestSwatch?.stock ?? 0)
+            : Math.max(0, latestDoc?.stock ?? 0);
+          const colourSuffix = entry.swatchName
+            ? ` (${entry.swatchName})`
+            : '';
           const msg =
             !latestDoc || latestDoc.status !== 'active'
               ? `${entry.productName} is no longer available for purchase.`
               : remaining === 0
-              ? `${entry.productName} is out of stock and cannot be ordered.`
+              ? `${entry.productName}${colourSuffix} is out of stock and cannot be ordered.`
               : `Only ${remaining} unit${
                   remaining === 1 ? '' : 's'
-                } of ${entry.productName} available (requested ${entry.qty}).`;
+                } of ${entry.productName}${colourSuffix} available (requested ${entry.qty}).`;
           throw new ApiError(msg, 409);
         }
 
         decremented.push(entry);
+        const newStock = updatedProduct.stock ?? 0;
+        decrementedRecords.push({
+          entry,
+          productPublicId: updatedProduct.sourceId || String(entry.productObjectId),
+          sku: updatedProduct.sku || 'UNKNOWN',
+          previousStock: newStock + entry.qty,
+          newStock,
+        });
       }
 
       // Atomically increment capped promotion usage inside guard
@@ -364,6 +434,37 @@ export const mongoOrderStore: OrderStore = {
 
       if (!createdOrder) {
         throw new ApiError('Unable to allocate a unique order number. Please retry.', 500);
+      }
+
+      // Record immutable stock movement ledger entries (best-effort so order placement never fails)
+      if (decrementedRecords.length > 0) {
+        try {
+          await StockMovementModel.insertMany(
+            decrementedRecords.map((rec) => ({
+              productId: rec.entry.productObjectId,
+              productPublicId: rec.productPublicId,
+              productName: rec.entry.productName,
+              sku: rec.sku,
+              ...(rec.entry.swatchId ? { swatchId: rec.entry.swatchId } : {}),
+              ...(rec.entry.swatchName ? { swatchName: rec.entry.swatchName } : {}),
+              type: 'order_deduction' as const,
+              delta: -rec.entry.qty,
+              previousStock: rec.previousStock,
+              newStock: rec.newStock,
+              reason: `Order placed (${createdOrder!.orderNumber})`,
+              orderNumber: createdOrder!.orderNumber,
+              actorId:
+                owner.type === 'user' && Types.ObjectId.isValid(owner.userId)
+                  ? new Types.ObjectId(owner.userId)
+                  : null,
+              actorEmail: input.contact.email.trim().toLowerCase(),
+              actorName: `${input.contact.firstName.trim()} ${input.contact.lastName.trim()}`.trim(),
+              createdAt: snapshot.placedAt,
+            }))
+          );
+        } catch {
+          // Best-effort ledger write
+        }
       }
 
       // Clear purchased cart items and promo code only after the order is safely created

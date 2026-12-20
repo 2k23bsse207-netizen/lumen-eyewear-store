@@ -40,6 +40,10 @@ export interface FrameSwatch {
   hex: string;
   secondaryHex?: string;
   pattern?: 'solid' | 'tortoise' | 'crystal' | 'two-tone';
+  sku?: string;
+  priceDelta?: number;
+  /** Per-colour stock. Present on every swatch (variant tracking) or absent on all (pooled). */
+  stock?: number;
   images?: ProductImageAsset[];
   coverImageId?: string;
   coverImageUrl?: string;

@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import {
   AlertTriangle,
   ChevronLeft,
@@ -14,19 +15,15 @@ import type { EyewearProduct } from '@/types/eyewear';
 import type {
   AdminProductSort,
   AdminProductStatusFilter,
-  AdminProductWriteInput,
 } from '@/lib/adminProductShared';
 import { useStore } from '@/context/StoreContext';
 import {
   useAdminProductsQuery,
-  useCreateAdminProductMutation,
   useDeleteAdminProductMutation,
   useSetAdminProductStatusMutation,
-  useUpdateAdminProductMutation,
 } from '@/hooks/useAdminProducts';
 import { AdminGuardLayout } from '@/components/admin/AdminGuardLayout';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
-import { ProductEditorModal } from '@/components/admin/ProductEditorModal';
 import { resolveProductCoverImage } from '@/lib/productMedia';
 
 const PAGE_LIMIT = 20;
@@ -40,8 +37,6 @@ export function AdminProductsClient() {
   const [sortBy, setSortBy] = useState<AdminProductSort>('name-asc');
   const [page, setPage] = useState(1);
 
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editingProduct, setEditingProduct] = useState<EyewearProduct | null>(null);
   const [confirmDeleteProduct, setConfirmDeleteProduct] =
     useState<EyewearProduct | null>(null);
   const [pendingStatusId, setPendingStatusId] = useState<string | null>(null);
@@ -55,8 +50,6 @@ export function AdminProductsClient() {
     limit: PAGE_LIMIT,
   });
 
-  const createMutation = useCreateAdminProductMutation();
-  const updateMutation = useUpdateAdminProductMutation();
   const deleteMutation = useDeleteAdminProductMutation();
   const statusMutation = useSetAdminProductStatusMutation();
 
@@ -69,26 +62,6 @@ export function AdminProductsClient() {
   };
   const totalPages = productsQuery.data?.totalPages ?? 0;
   const totalMatching = productsQuery.data?.total ?? 0;
-
-  const handleSave = async (
-    input: AdminProductWriteInput,
-    editingId: string | null
-  ) => {
-    if (editingId) {
-      const { product } = await updateMutation.mutateAsync({
-        id: editingId,
-        input,
-      });
-      await refreshCatalog();
-      showToast(`Updated ${product.name}`);
-    } else {
-      const { product } = await createMutation.mutateAsync(input);
-      await refreshCatalog();
-      showToast(`Created ${product.name}`);
-    }
-    setEditorOpen(false);
-    setEditingProduct(null);
-  };
 
   const handleConfirmDelete = async () => {
     if (!confirmDeleteProduct || deleteMutation.isPending) return;
@@ -146,17 +119,13 @@ export function AdminProductsClient() {
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setEditingProduct(null);
-              setEditorOpen(true);
-            }}
-            className="self-start sm:self-auto inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors cursor-pointer whitespace-nowrap"
+          <Link
+            href="/admin/products/new"
+            className="self-start sm:self-auto inline-flex items-center gap-2 px-4 py-2.5 rounded-lg bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors whitespace-nowrap"
           >
             <Plus className="w-4 h-4" />
             <span>Add Product</span>
-          </button>
+          </Link>
         </div>
 
         {/* Inline Delete Confirmation Banner */}
@@ -434,17 +403,13 @@ export function AdminProductsClient() {
 
                           <td className="py-3.5 px-4 text-right whitespace-nowrap">
                             <div className="inline-flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingProduct(product);
-                                  setEditorOpen(true);
-                                }}
+                              <Link
+                                href={`/admin/products/${encodeURIComponent(product.id)}`}
                                 aria-label={`Edit ${product.name}`}
-                                className="p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-[#054A50] hover:text-[#054A50] transition-colors cursor-pointer"
+                                className="p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-[#054A50] hover:text-[#054A50] transition-colors"
                               >
                                 <Edit3 className="w-3.5 h-3.5" />
-                              </button>
+                              </Link>
                               <button
                                 type="button"
                                 onClick={() => setConfirmDeleteProduct(product)}
@@ -493,15 +458,6 @@ export function AdminProductsClient() {
           )}
         </section>
 
-        <ProductEditorModal
-          open={editorOpen}
-          editingProduct={editingProduct}
-          onClose={() => {
-            setEditorOpen(false);
-            setEditingProduct(null);
-          }}
-          onSave={handleSave}
-        />
       </div>
     </AdminGuardLayout>
   );

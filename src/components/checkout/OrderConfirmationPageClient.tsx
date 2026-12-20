@@ -17,7 +17,8 @@ import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
 import { isOrderPaymentPending } from '@/lib/orderShared';
 import { useLastOrderQuery, useOrderDetailQuery } from '@/hooks/useOrders';
 import { useAuth } from '@/context/AuthContext';
-import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
+import { resolveVariantSku } from '@/lib/productVariants';
 
 export function OrderConfirmationPageClient({
   orderNumber,
@@ -285,9 +286,9 @@ export function OrderConfirmationPageClient({
               }`;
               return (
                 <div key={itemKey} className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row gap-4">
-                  <div className="w-28 h-20 rounded-xl bg-[#F5F9FA] border border-gray-200/70 p-2.5 flex items-center justify-center shrink-0">
-                    <EyewearFrameSVG
-                      shape={item.product.shape}
+                  <div className="w-28 h-20 rounded-xl bg-[#F5F9FA] border border-gray-200/70 p-2.5 flex items-center justify-center shrink-0 overflow-hidden">
+                    <EyewearThumbnail
+                      product={item.product}
                       swatch={item.swatch}
                       lensType={getItemPreviewTint(item)}
                       variant="front"
@@ -300,7 +301,7 @@ export function OrderConfirmationPageClient({
                           {item.product.name}
                         </h3>
                         <p className="text-xs text-gray-600 mt-0.5">
-                          {item.swatch.name} · Qty {item.quantity} · SKU {item.product.sku}
+                          {item.swatch.name} · Qty {item.quantity} · SKU {resolveVariantSku(item.product.sku, item.swatch)}
                         </p>
                       </div>
                       <div className="text-right shrink-0">

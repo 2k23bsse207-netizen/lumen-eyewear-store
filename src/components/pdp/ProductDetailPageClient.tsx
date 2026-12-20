@@ -24,7 +24,7 @@ import {
 } from '@/context/StoreContext';
 import {
   getRemainingStockForProduct,
-  resolveProductStock,
+  resolveSwatchStock,
 } from '@/lib/cartStock';
 import { roundCurrency } from '@/lib/quickViewPricing';
 import { EyewearProduct, FrameSwatch, LensCustomizationSummary } from '@/types/eyewear';
@@ -153,8 +153,13 @@ export function ProductDetailPageClient({
   const hasViewerReviewed = reviewsPayload?.hasViewerReviewed ?? false;
 
   const unitPrice = roundCurrency(displayProduct.price + selectedLens.priceAdd);
-  const availableStock = resolveProductStock(displayProduct);
-  const remainingStock = getRemainingStockForProduct(cartItems, displayProduct);
+  const availableStock = resolveSwatchStock(displayProduct, activeSwatch);
+  const remainingStock = getRemainingStockForProduct(
+    cartItems,
+    displayProduct,
+    undefined,
+    activeSwatch
+  );
   const isOutOfStock = availableStock <= 0;
   const canStartPurchase = !isOutOfStock && remainingStock > 0;
 

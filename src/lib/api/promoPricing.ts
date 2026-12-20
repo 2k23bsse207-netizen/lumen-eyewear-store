@@ -12,6 +12,7 @@ import {
   calculateQuickViewUnitPrice,
   roundCurrency,
 } from '@/lib/quickViewPricing';
+import { resolveSwatchFramePrice } from '@/lib/productVariants';
 import {
   EXTRA_ADD_ONS,
   LENS_TYPE_OPTIONS,
@@ -181,10 +182,11 @@ export function computeServerItemUnitPrice(
   product: EyewearProduct,
   input: PreviewItemInput
 ): number {
-  const swatchExists = product.swatches.some((s) => s.id === input.swatchId);
-  if (!swatchExists) {
+  const swatch = product.swatches.find((s) => s.id === input.swatchId);
+  if (!swatch) {
     throw new ApiError(`Selected frame finish is unavailable for ${product.name}.`, 400);
   }
+  const baseFramePrice = resolveSwatchFramePrice(product.price, swatch);
 
   if (input.entrySource === 'customizer') {
     const custom = input.customization;
@@ -253,7 +255,7 @@ export function computeServerItemUnitPrice(
     }
 
     return roundCurrency(
-      product.price +
+      baseFramePrice +
         usage.priceAdd +
         lensType.priceAdd +
         polarizedCost +
@@ -273,10 +275,10 @@ export function computeServerItemUnitPrice(
     if (!matched && rawOpt && rawOpt !== 'Standard Clear (Included)') {
       throw new ApiError('Invalid quick-view lens option.', 400);
     }
-    return calculateQuickViewUnitPrice(product.price, matched?.id ?? 'single-vision');
+    return calculateQuickViewUnitPrice(baseFramePrice, matched?.id ?? 'single-vision');
   }
 
-  return roundCurrency(product.price);
+  return roundCurrency(baseFramePrice);
 }
 
 export function evaluatePromotion(

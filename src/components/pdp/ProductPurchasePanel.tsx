@@ -16,8 +16,12 @@ import {
 import { EyewearProduct, FrameSwatch, LensTintType } from '@/types/eyewear';
 import {
   isValidPurchaseQuantity,
-  resolveProductStock,
+  resolveSwatchStock,
 } from '@/lib/cartStock';
+import {
+  resolveSwatchFramePrice,
+  resolveVariantSku,
+} from '@/lib/productVariants';
 import { roundCurrency } from '@/lib/quickViewPricing';
 
 export interface LensPackageOption {
@@ -89,7 +93,8 @@ export function ProductPurchasePanel({
   const [quantity, setQuantity] = useState(1);
   const [addedJustNow, setAddedJustNow] = useState(false);
 
-  const availableStock = resolveProductStock(product);
+  // Stock of the selected frame colour (falls back to the pooled total).
+  const availableStock = resolveSwatchStock(product, selectedSwatch);
   const effectiveStock =
     typeof remainingStock === 'number'
       ? Math.max(0, Math.min(availableStock, Math.floor(remainingStock)))
@@ -98,7 +103,14 @@ export function ProductPurchasePanel({
   const isOutOfStock = availableStock <= 0;
   const hasValidQuantity = isValidPurchaseQuantity(quantity, effectiveStock);
 
-  const unitPrice = roundCurrency(product.price + selectedLens.priceAdd);
+  const variantSku = resolveVariantSku(product.sku, selectedSwatch);
+  const framePrice = resolveSwatchFramePrice(product.price, selectedSwatch);
+  const priceDelta = selectedSwatch.priceDelta ?? 0;
+  const adjustedOriginalPrice =
+    typeof product.originalPrice === 'number'
+      ? roundCurrency(Math.max(0.01, product.originalPrice + priceDelta))
+      : undefined;
+  const unitPrice = roundCurrency(framePrice + selectedLens.priceAdd);
   const totalLinePrice = roundCurrency(unitPrice * quantity);
 
   const handleAdd = () => {
@@ -117,7 +129,7 @@ export function ProductPurchasePanel({
             {product.brandLine}
           </span>
           <span aria-hidden="true">·</span>
-          <span className="tabular-nums">SKU #{product.sku}</span>
+          <span className="tabular-nums">SKU #{variantSku}</span>
           <span aria-hidden="true">·</span>
           <span>{product.specifications.sizeLabel} Fit</span>
         </div>
@@ -162,9 +174,9 @@ export function ProductPurchasePanel({
           <span className="font-display font-extrabold text-3xl text-gray-950">
             ${unitPrice.toFixed(2)}
           </span>
-          {product.originalPrice && (
+          {adjustedOriginalPrice !== undefined && adjustedOriginalPrice + selectedLens.priceAdd > unitPrice && (
             <span className="text-base text-gray-400 line-through">
-              ${(product.originalPrice + selectedLens.priceAdd).toFixed(2)}
+              ${(adjustedOriginalPrice + selectedLens.priceAdd).toFixed(2)}
             </span>
           )}
           <span className="text-xs font-semibold text-[#054A50] bg-[#E3F2F6] px-2.5 py-0.5 rounded">
@@ -184,17 +196,17 @@ export function ProductPurchasePanel({
               <span>·</span>
               <span
                 className={`font-semibold ${
-                  product.stock <= 0
+                  effectiveStock <= 0
                     ? 'text-rose-700'
-                    : product.stock <= 10
+                    : effectiveStock <= 10
                     ? 'text-amber-700'
                     : 'text-emerald-700'
                 }`}
               >
-                {product.stock <= 0
+                {effectiveStock <= 0
                   ? 'Out of stock'
-                  : product.stock <= 10
-                  ? `Only ${product.stock} left in stock`
+                  : effectiveStock <= 10
+                  ? `Only ${effectiveStock} left in stock`
                   : 'In stock'}
               </span>
             </>
@@ -240,6 +252,13 @@ export function ProductPurchasePanel({
                   }}
                 />
                 <span>{sw.name}</span>
+                {typeof sw.priceDelta === 'number' && sw.priceDelta !== 0 && (
+                  <span className="text-[10px] font-semibold opacity-80 tabular-nums">
+                    {sw.priceDelta > 0
+                      ? `+$${sw.priceDelta.toFixed(2)}`
+                      : `-$${Math.abs(sw.priceDelta).toFixed(2)}`}
+                  </span>
+                )}
               </button>
             );
           })}

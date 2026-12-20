@@ -170,6 +170,25 @@ export const frameSwatchInputSchema = z
         ]
       )
       .default('solid'),
+    sku: z
+      .string()
+      .trim()
+      .max(80, { message: 'Swatch SKU must be 80 characters or fewer.' })
+      .optional(),
+    priceDelta: z
+      .number()
+      .finite({ message: 'Swatch price adjustment must be a finite number.' })
+      .min(-1000, { message: 'Swatch price adjustment cannot be less than -$1000.' })
+      .max(10_000, { message: 'Swatch price adjustment cannot exceed $10000.' })
+      .transform(roundCurrency)
+      .nullable()
+      .optional(),
+    stock: z
+      .number()
+      .int({ message: 'Swatch stock must be a whole number.' })
+      .min(0, { message: 'Swatch stock cannot be negative.' })
+      .max(1_000_000, { message: 'Swatch stock cannot exceed 1000000.' })
+      .optional(),
     images: z
       .array(productImageAssetInputSchema)
       .max(ADMIN_MAX_GALLERY_IMAGES, {
@@ -299,6 +318,8 @@ const swatchesArraySchema = z
   })
   .superRefine((swatches, ctx) => {
     const seen = new Set<string>();
+    const seenSkus = new Set<string>();
+    let withStock = 0;
     for (let i = 0; i < swatches.length; i += 1) {
       const id = swatches[i]!.id;
       if (seen.has(id)) {
@@ -309,6 +330,31 @@ const swatchesArraySchema = z
         });
       }
       seen.add(id);
+
+      const normalizedSku = swatches[i]!.sku?.trim().toLowerCase();
+      if (normalizedSku) {
+        if (seenSkus.has(normalizedSku)) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `Duplicate swatch SKU "${swatches[i]!.sku}".`,
+            path: [i, 'sku'],
+          });
+        }
+        seenSkus.add(normalizedSku);
+      }
+
+      if (typeof swatches[i]!.stock === 'number') withStock += 1;
+    }
+
+    // Migration safety net: per-colour stock tracking is all-or-nothing so a
+    // product can never mix variant stock with the legacy pooled stock model.
+    if (withStock > 0 && withStock !== swatches.length) {
+      ctx.addIssue({
+        code: 'custom',
+        message:
+          'Set a stock quantity for every frame colour, or omit stock on all of them to keep pooled stock.',
+        path: ['stock'],
+      });
     }
   });
 
@@ -431,6 +477,17 @@ export const adminProductCreateSchema = z
       ctx,
       'galleryImages'
     );
+    for (let i = 0; i < data.swatches.length; i += 1) {
+      const sw = data.swatches[i]!;
+      const delta = typeof sw.priceDelta === 'number' ? sw.priceDelta : 0;
+      if (roundCurrency(data.price + delta) < 0.01) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `Swatch "${sw.name}" price adjustment would reduce frame price below $0.01.`,
+          path: ['swatches', i, 'priceDelta'],
+        });
+      }
+    }
   });
 
 export type AdminProductCreateParsed = z.infer<typeof adminProductCreateSchema>;
@@ -489,6 +546,19 @@ export const adminProductUpdateSchema = z
         ctx,
         'galleryImages'
       );
+    }
+    if (typeof data.price === 'number' && data.swatches !== undefined) {
+      for (let i = 0; i < data.swatches.length; i += 1) {
+        const sw = data.swatches[i]!;
+        const delta = typeof sw.priceDelta === 'number' ? sw.priceDelta : 0;
+        if (roundCurrency(data.price + delta) < 0.01) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `Swatch "${sw.name}" price adjustment would reduce frame price below $0.01.`,
+            path: ['swatches', i, 'priceDelta'],
+          });
+        }
+      }
     }
   });
 

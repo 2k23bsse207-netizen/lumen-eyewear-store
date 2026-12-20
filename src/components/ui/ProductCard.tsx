@@ -4,8 +4,8 @@ import { memo, useState } from 'react';
 import Link from 'next/link';
 import { Box, Heart, ShoppingBag, Star } from 'lucide-react';
 import { EyewearProduct, FrameSwatch } from '@/types/eyewear';
-import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
-import { sanitizeImageUrl } from '@/lib/urlSafety';
+import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
+import { resolveSwatchFramePrice } from '@/lib/productVariants';
 import { isProductOutOfStock } from '@/lib/cartStock';
 
 interface ProductCardProps {
@@ -28,11 +28,15 @@ export const ProductCard = memo(function ProductCard({
   const [selectedSwatchId, setSelectedSwatchId] = useState<string>(
     product.swatches[0]?.id || ''
   );
-  const [imageFailed, setImageFailed] = useState(false);
-  const safeImageUrl = sanitizeImageUrl(product.imageUrl);
 
   const selectedSwatch =
     product.swatches.find((s) => s.id === selectedSwatchId) || product.swatches[0];
+  const swatchPrice = resolveSwatchFramePrice(product.price, selectedSwatch);
+  const priceDelta = selectedSwatch?.priceDelta ?? 0;
+  const adjustedOriginalPrice =
+    typeof product.originalPrice === 'number'
+      ? Math.max(0.01, Number((product.originalPrice + priceDelta).toFixed(2)))
+      : undefined;
   const isOutOfStock = isProductOutOfStock(product);
 
   const productHref = `/products/${product.slug}?color=${encodeURIComponent(
@@ -86,22 +90,13 @@ export const ProductCard = memo(function ProductCard({
           aria-label={`View ${product.name} details`}
         >
           <div className="w-full max-w-[215px] h-[96px] flex items-center justify-center transition-transform duration-200 group-hover:scale-105 overflow-hidden">
-            {safeImageUrl && !imageFailed ? (
-              <img
-                src={safeImageUrl}
-                alt={product.name}
-                referrerPolicy="no-referrer"
-                onError={() => setImageFailed(true)}
-                className="w-full h-full object-contain"
-              />
-            ) : (
-              <EyewearFrameSVG
-                shape={product.shape}
-                swatch={selectedSwatch}
-                lensType={product.lensType || 'clear'}
-                variant="front"
-              />
-            )}
+            <EyewearThumbnail
+              product={product}
+              swatch={selectedSwatch}
+              lensType={product.lensType || 'clear'}
+              variant="front"
+              alt={`${product.name} in ${selectedSwatch.name}`}
+            />
           </div>
         </Link>
 
@@ -142,11 +137,11 @@ export const ProductCard = memo(function ProductCard({
           </Link>
           <div className="flex items-baseline gap-1.5 shrink-0 tabular-nums">
             <span className="font-bold text-sm text-gray-950">
-              ${product.price.toFixed(2)}
+              ${swatchPrice.toFixed(2)}
             </span>
-            {product.originalPrice && (
+            {adjustedOriginalPrice !== undefined && adjustedOriginalPrice > swatchPrice && (
               <span className="text-xs text-gray-400 line-through">
-                ${product.originalPrice.toFixed(2)}
+                ${adjustedOriginalPrice.toFixed(2)}
               </span>
             )}
           </div>

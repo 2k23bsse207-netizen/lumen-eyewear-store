@@ -32,6 +32,7 @@ export interface IProduct {
   price: number;
   originalPrice?: number;
   stock: number;
+  lowStockThreshold?: number;
   status: ProductStatus;
   categoryTags: string[];
   shape: FrameShape;
@@ -84,6 +85,16 @@ const productSchema = new Schema<IProduct>(
       validate: {
         validator: Number.isInteger,
         message: 'Product stock must be a whole integer.',
+      },
+    },
+    lowStockThreshold: {
+      type: Number,
+      min: [0, 'Low-stock threshold cannot be negative.'],
+      max: [10_000, 'Low-stock threshold cannot exceed 10000.'],
+      default: 10,
+      validate: {
+        validator: (value?: number) => value === undefined || Number.isInteger(value),
+        message: 'Low-stock threshold must be a whole integer.',
       },
     },
     status: {

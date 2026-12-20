@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   apiAdminCreateProduct,
   apiAdminDeleteProduct,
+  apiAdminGetProduct,
   apiAdminListProducts,
   apiAdminRestockProduct,
   apiAdminSetProductStatus,
@@ -33,7 +34,16 @@ export const adminProductKeys = {
         limit: params.limit ?? 20,
       },
     ] as const,
+  detail: (id: string) => ['admin', 'products', 'detail', id] as const,
 };
+
+export function useAdminProductQuery(id: string | null | undefined, enabled = true) {
+  return useQuery({
+    queryKey: adminProductKeys.detail(id ?? ''),
+    queryFn: () => apiAdminGetProduct(id as string),
+    enabled: Boolean(id) && enabled,
+  });
+}
 
 export function useAdminProductsQuery(
   params: AdminProductQueryParams = {},

@@ -32,6 +32,7 @@ import {
 import { paginated, resolvePagination } from '@/lib/api/pagination';
 import {
   ADMIN_PRODUCT_MUTATION_RULE,
+  ADMIN_READ_RULE,
   adminRateLimiter,
   type RateLimiter,
 } from '@/lib/api/rateLimit';
@@ -64,6 +65,9 @@ export interface NormalizedAdminProductSwatch {
   hex: string;
   secondaryHex?: string;
   pattern: NonNullable<FrameSwatch['pattern']>;
+  sku?: string;
+  priceDelta?: number;
+  stock?: number;
   images?: ProductImageAsset[];
   coverImageId?: string;
   coverImageUrl?: string;
@@ -196,12 +200,23 @@ export function normalizeSwatchForWrite(
     coverImageUrl = images[0]?.url;
   }
 
+  const sku = swatch.sku?.trim();
+  const priceDelta =
+    typeof swatch.priceDelta === 'number' &&
+    Number.isFinite(swatch.priceDelta) &&
+    swatch.priceDelta !== 0
+      ? swatch.priceDelta
+      : undefined;
+
   return {
     id: swatch.id,
     name: swatch.name,
     hex: swatch.hex,
     ...(swatch.secondaryHex ? { secondaryHex: swatch.secondaryHex } : {}),
     pattern: swatch.pattern ?? 'solid',
+    ...(sku ? { sku } : {}),
+    ...(priceDelta !== undefined ? { priceDelta } : {}),
+    ...(typeof swatch.stock === 'number' ? { stock: swatch.stock } : {}),
     ...(images.length > 0 ? { images } : {}),
     ...(swatch.coverImageId ? { coverImageId: swatch.coverImageId } : {}),
     ...(coverImageUrl ? { coverImageUrl } : {}),
@@ -328,6 +343,22 @@ export function makeAdminListProductsHandler(deps: AdminProductDeps) {
       summary: result.summary,
     };
     return apiOk(payload);
+  }, deps);
+}
+
+/** `GET /api/admin/products/[id]` — fetch a single product (active or inactive) for editing. */
+export function makeAdminGetProductHandler(
+  deps: AdminProductDeps
+): (request: Request, context: IdRouteContext) => Promise<Response> {
+  return withSession<IdRouteContext>(async (ctx, _request, routeContext) => {
+    await requireAdmin(ctx, deps);
+    deps.rateLimiter.consumeAttempt(`admin-read:${ctx.session!.userId}`, ADMIN_READ_RULE);
+    const id = await resolveRouteId(routeContext);
+    const product = await deps.productStore.findById(id);
+    if (!product) {
+      throw new ApiError('Product not found.', 404);
+    }
+    return apiOk<AdminProductPayload>({ product });
   }, deps);
 }
 

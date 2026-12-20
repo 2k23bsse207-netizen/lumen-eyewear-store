@@ -23,6 +23,37 @@ export function resolveProductStock(
   return DEFAULT_FALLBACK_STOCK;
 }
 
+/**
+ * True when every swatch carries its own stock quantity (the all-or-nothing
+ * invariant). Such products sell per colour; everything else shares one pool.
+ */
+export function hasVariantStock(product: EyewearProduct): boolean {
+  return (
+    product.swatches.length > 0 &&
+    product.swatches.every((sw) => typeof sw.stock === 'number')
+  );
+}
+
+/**
+ * Stock available for one colour: the swatch's own quantity when the product
+ * tracks per-colour stock, otherwise the shared product pool.
+ */
+export function resolveSwatchStock(
+  product: EyewearProduct,
+  swatch: FrameSwatch | undefined,
+  catalogProducts?: EyewearProduct[]
+): number {
+  const liveProduct = catalogProducts?.find((p) => p.id === product.id) ?? product;
+  if (liveProduct.status === 'inactive') return 0;
+  const liveSwatch = swatch
+    ? liveProduct.swatches.find((s) => s.id === swatch.id) ?? swatch
+    : undefined;
+  if (hasVariantStock(liveProduct) && typeof liveSwatch?.stock === 'number') {
+    return Math.max(0, Math.floor(liveSwatch.stock));
+  }
+  return resolveProductStock(liveProduct);
+}
+
 export function isProductOutOfStock(
   product: EyewearProduct,
   catalogProducts?: EyewearProduct[]
@@ -51,13 +82,36 @@ export function getCartProductQuantity(
     .reduce((sum, ci) => sum + ci.quantity, 0);
 }
 
+/**
+ * Quantity already in the cart for the stock scope that will be checked:
+ * per colour for variant-tracked products, the whole product otherwise
+ * (a shared pool is drained by every colour alike).
+ */
+export function getCartScopeQuantity(
+  cartItems: CartItem[],
+  product: EyewearProduct,
+  swatchId?: string
+): number {
+  const perColour = hasVariantStock(product) && Boolean(swatchId);
+  return cartItems
+    .filter(
+      (ci) =>
+        ci.product.id === product.id &&
+        (!perColour || ci.swatch.id === swatchId)
+    )
+    .reduce((sum, ci) => sum + ci.quantity, 0);
+}
+
 export function getRemainingStockForProduct(
   cartItems: CartItem[],
   product: EyewearProduct,
-  catalogProducts?: EyewearProduct[]
+  catalogProducts?: EyewearProduct[],
+  swatch?: FrameSwatch
 ): number {
-  const availableStock = resolveProductStock(product, catalogProducts);
-  const inCart = getCartProductQuantity(cartItems, product.id);
+  const availableStock = swatch
+    ? resolveSwatchStock(product, swatch, catalogProducts)
+    : resolveProductStock(product, catalogProducts);
+  const inCart = getCartScopeQuantity(cartItems, product, swatch?.id);
   return Math.max(0, availableStock - inCart);
 }
 
@@ -99,7 +153,7 @@ export function applyAddToCartState(
     };
   }
 
-  const availableStock = resolveProductStock(product, catalogProducts);
+  const availableStock = resolveSwatchStock(product, swatch, catalogProducts);
   if (availableStock <= 0) {
     return {
       items: prev,
@@ -109,7 +163,7 @@ export function applyAddToCartState(
     };
   }
 
-  const currentInCart = getCartProductQuantity(prev, product.id);
+  const currentInCart = getCartScopeQuantity(prev, product, swatch.id);
   const remaining = Math.max(0, availableStock - currentInCart);
   if (currentInCart + quantity > availableStock) {
     return {
@@ -197,7 +251,13 @@ export function applyUpdateCartQtyState(
   }
 
   if (delta > 0) {
-    const availableStock = resolveProductStock(existing.product, catalogProducts);
+    const liveProduct =
+      catalogProducts?.find((p) => p.id === productId) ?? existing.product;
+    const availableStock = resolveSwatchStock(
+      existing.product,
+      existing.swatch,
+      catalogProducts
+    );
     if (availableStock <= 0) {
       return {
         items: prev,
@@ -207,7 +267,7 @@ export function applyUpdateCartQtyState(
       };
     }
 
-    const currentInCart = getCartProductQuantity(prev, productId);
+    const currentInCart = getCartScopeQuantity(prev, liveProduct, swatchId);
     if (currentInCart + delta > availableStock) {
       return {
         items: prev,
@@ -241,9 +301,14 @@ export function validateOrderStock(
   }
 
   const errors: string[] = [];
-  const requestedByProduct = new Map<
+  const requestedByScope = new Map<
     string,
-    { qty: number; fallbackProduct: EyewearProduct }
+    {
+      qty: number;
+      fallbackProduct: EyewearProduct;
+      swatch?: FrameSwatch;
+      perColour: boolean;
+    }
   >();
 
   for (const item of items) {
@@ -251,29 +316,42 @@ export function validateOrderStock(
       errors.push(`Invalid quantity (${item.quantity}) for ${item.product.name}.`);
       continue;
     }
-    const existing = requestedByProduct.get(item.product.id);
+    const liveProduct =
+      catalogProducts.find((p) => p.id === item.product.id) ?? item.product;
+    const perColour = hasVariantStock(liveProduct);
+    const key = perColour
+      ? `${liveProduct.id}::${item.swatch.id}`
+      : liveProduct.id;
+    const existing = requestedByScope.get(key);
     if (existing) {
       existing.qty += item.quantity;
     } else {
-      requestedByProduct.set(item.product.id, {
+      requestedByScope.set(key, {
         qty: item.quantity,
         fallbackProduct: item.product,
+        swatch: item.swatch,
+        perColour,
       });
     }
   }
 
-  for (const [productId, { qty, fallbackProduct }] of requestedByProduct.entries()) {
+  for (const { qty, fallbackProduct, swatch, perColour } of requestedByScope.values()) {
     const liveProduct =
-      catalogProducts.find((p) => p.id === productId) ?? fallbackProduct;
-    const availableStock = resolveProductStock(liveProduct, catalogProducts);
+      catalogProducts.find((p) => p.id === fallbackProduct.id) ?? fallbackProduct;
+    const availableStock = perColour
+      ? resolveSwatchStock(liveProduct, swatch, catalogProducts)
+      : resolveProductStock(liveProduct, catalogProducts);
+    const colourSuffix = perColour && swatch ? ` (${swatch.name})` : '';
 
     if (availableStock <= 0) {
-      errors.push(`${liveProduct.name} is out of stock and cannot be ordered.`);
+      errors.push(
+        `${liveProduct.name}${colourSuffix} is out of stock and cannot be ordered.`
+      );
     } else if (qty > availableStock) {
       errors.push(
         `Only ${availableStock} unit${
           availableStock === 1 ? '' : 's'
-        } of ${liveProduct.name} available (requested ${qty}).`
+        } of ${liveProduct.name}${colourSuffix} available (requested ${qty}).`
       );
     }
   }

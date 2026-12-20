@@ -37,7 +37,7 @@ import { StepLensEnhancements } from '@/components/customizer/StepLensEnhancemen
 import { StepAddOnsAndReview } from '@/components/customizer/StepAddOnsAndReview';
 import {
   isValidPurchaseQuantity,
-  resolveProductStock,
+  resolveSwatchStock,
 } from '@/lib/cartStock';
 
 export type CustomizerStepIndex = 0 | 1 | 2 | 3;
@@ -78,7 +78,8 @@ export function LensCustomizerFlow({
   const [maxUnlockedStep, setMaxUnlockedStep] = useState<CustomizerStepIndex>(0);
   const [quantity, setQuantity] = useState(initialQuantity);
 
-  const availableStock = resolveProductStock(product);
+  // Stock of the chosen frame colour (falls back to the pooled total).
+  const availableStock = resolveSwatchStock(product, selectedSwatch);
   const effectiveStock =
     typeof remainingStock === 'number'
       ? Math.max(0, Math.min(availableStock, Math.floor(remainingStock)))

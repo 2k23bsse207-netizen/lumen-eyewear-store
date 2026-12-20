@@ -25,6 +25,13 @@ export function toSwatchDto(swatch: FrameSwatch | StoredFrameSwatch): FrameSwatc
     hex: swatch.hex,
     ...(swatch.secondaryHex ? { secondaryHex: swatch.secondaryHex } : {}),
     ...(swatch.pattern ? { pattern: swatch.pattern } : {}),
+    ...(swatch.sku?.trim() ? { sku: swatch.sku.trim() } : {}),
+    ...(typeof swatch.priceDelta === 'number' &&
+    Number.isFinite(swatch.priceDelta) &&
+    swatch.priceDelta !== 0
+      ? { priceDelta: swatch.priceDelta }
+      : {}),
+    ...(typeof swatch.stock === 'number' ? { stock: swatch.stock } : {}),
     ...(swatch.coverImageId ? { coverImageId: swatch.coverImageId } : {}),
     ...(coverImageUrl ? { coverImageUrl } : {}),
     ...(images.length > 0 ? { images } : {}),

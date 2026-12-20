@@ -5,6 +5,7 @@ import Link from 'next/link';
 import {
   AlertTriangle,
   Bell,
+  Boxes,
   ChevronDown,
   ExternalLink,
   Glasses,
@@ -20,7 +21,7 @@ import {
 } from 'lucide-react';
 import type { AdminUser } from '@/types/eyewear';
 
-export type AdminNavTab = 'dashboard' | 'products' | 'orders' | 'customers';
+export type AdminNavTab = 'dashboard' | 'products' | 'inventory' | 'orders' | 'customers';
 
 export interface AdminNotificationItem {
   id: string;
@@ -50,12 +51,14 @@ const NAV_ITEMS: {
 }[] = [
   { id: 'dashboard', href: '/admin', label: 'Dashboard', icon: LayoutDashboard },
   { id: 'products', href: '/admin/products', label: 'Products', icon: Glasses },
+  { id: 'inventory', href: '/admin/inventory', label: 'Inventory', icon: Boxes },
   { id: 'orders', href: '/admin/orders', label: 'Orders', icon: ShoppingBag },
   { id: 'customers', href: '/admin/customers', label: 'Customers', icon: Users },
 ];
 
 export function tabToHref(tab: AdminNavTab): string {
   if (tab === 'products') return '/admin/products';
+  if (tab === 'inventory') return '/admin/inventory';
   if (tab === 'orders') return '/admin/orders';
   if (tab === 'customers') return '/admin/customers';
   return '/admin';
@@ -113,7 +116,7 @@ export function AdminLayout({
     .join('');
 
   const getTabBadge = (tab: AdminNavTab): number | null => {
-    if (tab === 'products' && lowStockCount > 0) return lowStockCount;
+    if (tab === 'inventory' && lowStockCount > 0) return lowStockCount;
     if (tab === 'orders' && pendingOrdersCount > 0) return pendingOrdersCount;
     return null;
   };
@@ -386,7 +389,7 @@ export function AdminLayout({
                           }}
                           className="w-full px-4 py-2.5 text-left hover:bg-slate-50 transition-colors flex items-start gap-2.5"
                         >
-                          {note.targetTab === 'products' ? (
+                          {note.targetTab === 'inventory' || note.targetTab === 'products' ? (
                             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
                           ) : (
                             <Package className="w-4 h-4 text-[#054A50] shrink-0 mt-0.5" />

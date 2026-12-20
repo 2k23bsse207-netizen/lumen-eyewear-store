@@ -13,6 +13,7 @@ import {
 function resolveAdminTab(pathname: string | null): AdminNavTab {
   if (!pathname) return 'dashboard';
   if (pathname.startsWith('/admin/products')) return 'products';
+  if (pathname.startsWith('/admin/inventory')) return 'inventory';
   if (pathname.startsWith('/admin/orders')) return 'orders';
   if (pathname.startsWith('/admin/customers')) return 'customers';
   return 'dashboard';
@@ -75,7 +76,7 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
       id: `low-${p.id}`,
       title: `Low stock: ${p.name}`,
       detail: `${p.stock} units remaining · SKU ${p.sku}`,
-      targetTab: 'products' as const,
+      targetTab: 'inventory' as const,
     })),
     ...pendingOrders.slice(0, 3).map((o) => ({
       id: `ord-${o.orderNumber}`,
@@ -88,6 +89,8 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
   const pageTitle =
     activeTab === 'products'
       ? 'Products'
+      : activeTab === 'inventory'
+      ? 'Inventory'
       : activeTab === 'orders'
       ? 'Orders'
       : activeTab === 'customers'

@@ -219,6 +219,11 @@ export type AdminAuditAction =
   | 'product.delete'
   | 'product.status'
   | 'product.restock'
+  | 'product.media.upload'
+  | 'product.media.reorder'
+  | 'product.media.delete'
+  | 'inventory.adjust'
+  | 'inventory.threshold'
   | 'order.status';
 
 export type AdminAuditTargetType = 'product' | 'order' | 'user';

@@ -3,9 +3,59 @@
 import { useId } from 'react';
 import { FrameShape, FrameSwatch, LensTintType } from '@/types/eyewear';
 
+export const DEFAULT_EYEWEAR_SWATCH: Readonly<FrameSwatch> = {
+  id: 'default',
+  name: 'Classic Black',
+  hex: '#18181B',
+  pattern: 'solid',
+};
+
+export interface RenderableSwatchValues {
+  name: string;
+  primary: string;
+  secondary: string;
+  pattern: NonNullable<FrameSwatch['pattern']>;
+  isCrystal: boolean;
+  isTortoise: boolean;
+  isTwoTone: boolean;
+}
+
+/**
+ * Normalizes potentially missing or incomplete swatch data so `EyewearFrameSVG`
+ * never throws when rendering new products or legacy records without swatches.
+ */
+export function resolveRenderableSwatch(
+  swatch?: Partial<FrameSwatch> | null
+): RenderableSwatchValues {
+  const rawName = typeof swatch?.name === 'string' ? swatch.name.trim() : '';
+  const name = rawName || DEFAULT_EYEWEAR_SWATCH.name;
+  const rawHex = typeof swatch?.hex === 'string' ? swatch.hex.trim() : '';
+  const primary = rawHex || DEFAULT_EYEWEAR_SWATCH.hex;
+  const rawSecondary =
+    typeof swatch?.secondaryHex === 'string' ? swatch.secondaryHex.trim() : '';
+  const secondary = rawSecondary || primary;
+  const pattern: NonNullable<FrameSwatch['pattern']> =
+    swatch?.pattern === 'crystal' ||
+    swatch?.pattern === 'tortoise' ||
+    swatch?.pattern === 'two-tone' ||
+    swatch?.pattern === 'solid'
+      ? swatch.pattern
+      : 'solid';
+
+  return {
+    name,
+    primary,
+    secondary,
+    pattern,
+    isCrystal: pattern === 'crystal',
+    isTortoise: pattern === 'tortoise',
+    isTwoTone: pattern === 'two-tone',
+  };
+}
+
 interface EyewearFrameSVGProps {
   shape: FrameShape;
-  swatch: FrameSwatch;
+  swatch?: Partial<FrameSwatch> | null;
   lensType?: LensTintType;
   variant?: 'front' | 'angled';
   className?: string;
@@ -24,11 +74,8 @@ export function EyewearFrameSVG({
   const lensGradId = `lens-${uid}`;
   const shadowId = `shadow-${uid}`;
 
-  const primary = swatch.hex;
-  const secondary = swatch.secondaryHex || swatch.hex;
-  const isCrystal = swatch.pattern === 'crystal';
-  const isTortoise = swatch.pattern === 'tortoise';
-  const isTwoTone = swatch.pattern === 'two-tone';
+  const { name, primary, secondary, isCrystal, isTortoise, isTwoTone } =
+    resolveRenderableSwatch(swatch);
 
   const frameFill = isTortoise
     ? `url(#${tortoiseId})`
@@ -178,7 +225,7 @@ export function EyewearFrameSVG({
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       role="img"
-      aria-label={`${swatch.name} ${shape} eyeglasses`}
+      aria-label={`${name} ${shape} eyeglasses`}
     >
       <defs>
         <pattern id={tortoiseId} width="28" height="28" patternUnits="userSpaceOnUse">

@@ -12,7 +12,7 @@ import {
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 import {
   getRemainingStockForProduct,
-  resolveProductStock,
+  resolveSwatchStock,
 } from '@/lib/cartStock';
 import type { FrameSwatch } from '@/types/eyewear';
 
@@ -60,8 +60,13 @@ export function AccountWishlistClient() {
           {savedProducts.map((product) => {
             const activeSwatch = selectedSwatches[product.id] || product.swatches[0];
             const productHref = `/products/${encodeURIComponent(product.slug)}?color=${encodeURIComponent(activeSwatch.id)}`;
-            const availableStock = resolveProductStock(product);
-            const remainingStock = getRemainingStockForProduct(cartItems, product);
+            const availableStock = resolveSwatchStock(product, activeSwatch);
+            const remainingStock = getRemainingStockForProduct(
+              cartItems,
+              product,
+              undefined,
+              activeSwatch
+            );
             const isOutOfStock = availableStock <= 0;
             const canAdd = !isOutOfStock && remainingStock > 0;
 

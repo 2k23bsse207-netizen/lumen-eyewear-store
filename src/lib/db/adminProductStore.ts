@@ -1,8 +1,12 @@
 import { Types } from 'mongoose';
 import { connectToDatabase } from '@/lib/db/mongoose';
 import { ProductModel, type ProductStatus } from '@/models/Product';
+import type { StoredProductImageAsset } from '@/models/subschemas';
 import { toProductDto, type ProductRecord } from '@/lib/api/dto/product';
+import { roundCurrency } from '@/lib/quickViewPricing';
 import { ApiError } from '@/lib/api/response';
+import { getMediaStorageProvider } from '@/lib/media/storage';
+import { collectProductStorageKeys } from '@/lib/api/adminMediaService';
 import {
   ADMIN_LOW_STOCK_THRESHOLD,
   type AdminProductDeletePayload,
@@ -20,7 +24,28 @@ import {
   type NormalizedAdminProductCreate,
   type NormalizedAdminProductUpdate,
 } from '@/lib/api/adminProductService';
-import type { EyewearProduct } from '@/types/eyewear';
+import type { EyewearProduct, ProductImageAsset } from '@/types/eyewear';
+
+/**
+ * Re-attaches server-side `storageKey` values from persisted image assets onto
+ * incoming client-supplied assets matched by `id` (since DTOs strip `storageKey`).
+ * Pure helper exported for unit testing.
+ */
+export function preserveImageAssetStorageKeys(
+  incoming: ReadonlyArray<ProductImageAsset>,
+  existing: ReadonlyArray<StoredProductImageAsset> | undefined
+): StoredProductImageAsset[] {
+  const keyById = new Map<string, string>();
+  for (const asset of existing ?? []) {
+    if (asset.id && typeof asset.storageKey === 'string' && asset.storageKey.trim()) {
+      keyById.set(asset.id, asset.storageKey.trim());
+    }
+  }
+  return incoming.map((asset) => {
+    const existingKey = keyById.get(asset.id);
+    return existingKey ? { ...asset, storageKey: existingKey } : { ...asset };
+  });
+}
 
 function buildProductLookupFilter(rawId: string): Record<string, unknown> {
   const trimmed = rawId.trim();
@@ -29,6 +54,26 @@ function buildProductLookupFilter(rawId: string): Record<string, unknown> {
     orFilters.push({ _id: new Types.ObjectId(trimmed) });
   }
   return { $or: orFilters };
+}
+
+/**
+ * Variant-tracked products carry a stock quantity on every swatch and keep the
+ * product-level `stock` as their sum. Returns the sum when every swatch is
+ * tracked, `null` for pooled products (no swatch carries stock — enforced by
+ * the all-or-nothing rule in `swatchesArraySchema`).
+ */
+export function variantStockTotal(
+  swatches: ReadonlyArray<{ stock?: number }> | undefined | null
+): number | null {
+  if (!swatches || swatches.length === 0) return null;
+  let total = 0;
+  for (const sw of swatches) {
+    if (typeof sw.stock !== 'number' || !Number.isInteger(sw.stock) || sw.stock < 0) {
+      return null;
+    }
+    total += sw.stock;
+  }
+  return total;
 }
 
 function isDuplicateKeyError(
@@ -105,6 +150,8 @@ export const mongoAdminProductStore: AdminProductStore = {
 
   async createProduct(input: NormalizedAdminProductCreate): Promise<EyewearProduct> {
     await connectToDatabase();
+    // Variant-tracked inputs own the product-level total; pooled inputs keep theirs.
+    const variantTotal = variantStockTotal(input.swatches);
     try {
       const created = await ProductModel.create({
         name: input.name,
@@ -114,7 +161,7 @@ export const mongoAdminProductStore: AdminProductStore = {
         description: input.description,
         price: input.price,
         ...(input.originalPrice !== undefined ? { originalPrice: input.originalPrice } : {}),
-        stock: input.stock,
+        stock: variantTotal ?? input.stock,
         status: input.status,
         categoryTags: input.categoryTags,
         shape: input.shape,
@@ -155,6 +202,16 @@ export const mongoAdminProductStore: AdminProductStore = {
 
     if (typeof nextOriginalPrice === 'number' && nextOriginalPrice <= nextPrice) {
       throw new ApiError('Original price must be greater than active price.', 400);
+    }
+
+    const nextSwatchesForCheck = input.swatches ?? existing.swatches;
+    for (const sw of nextSwatchesForCheck) {
+      if (roundCurrency(nextPrice + (sw.priceDelta ?? 0)) < 0.01) {
+        throw new ApiError(
+          `Swatch "${sw.name}" price adjustment would reduce frame price below $0.01.`,
+          400
+        );
+      }
     }
 
     // Cross-field media check for partial updates.
@@ -213,12 +270,36 @@ export const mongoAdminProductStore: AdminProductStore = {
       existing.specifications = input.specifications;
     }
     if (input.swatches !== undefined) {
-      existing.swatches = input.swatches;
+      const existingSwatchById = new Map(
+        (existing.swatches ?? []).map((sw) => [sw.id, sw])
+      );
+      existing.swatches = input.swatches.map((sw) => {
+        const prevSwatch = existingSwatchById.get(sw.id);
+        return {
+          ...sw,
+          ...(sw.images !== undefined
+            ? {
+                images: preserveImageAssetStorageKeys(
+                  sw.images,
+                  prevSwatch?.images
+                ),
+              }
+            : {}),
+        };
+      });
     }
 
+    // Variant-tracked products recompute the product-level total from their
+    // swatches so the pooled field can never drift from the per-colour sums.
+    const nextVariantTotal = variantStockTotal(existing.swatches);
+    if (nextVariantTotal !== null) existing.stock = nextVariantTotal;
+
     if (input.galleryImages !== undefined) {
-      existing.galleryImages = input.galleryImages;
-      existing.images = input.galleryImages.map((img) => img.url);
+      existing.galleryImages = preserveImageAssetStorageKeys(
+        input.galleryImages,
+        existing.galleryImages
+      );
+      existing.images = existing.galleryImages.map((img) => img.url);
     }
 
     if (nextCoverImageId) {
@@ -259,9 +340,22 @@ export const mongoAdminProductStore: AdminProductStore = {
   async deleteProduct(id: string): Promise<AdminProductDeletePayload | null> {
     await connectToDatabase();
     const deleted = await ProductModel.findOneAndDelete(buildProductLookupFilter(id))
-      .select('_id sourceId')
+      .select('_id sourceId galleryImages.storageKey swatches.images.storageKey')
       .lean();
     if (!deleted) return null;
+
+    const storageKeys = collectProductStorageKeys(deleted);
+    if (storageKeys.length > 0) {
+      const provider = getMediaStorageProvider();
+      for (const key of storageKeys) {
+        try {
+          await provider.delete(key);
+        } catch {
+          // Best-effort remote storage cleanup after DB delete succeeded.
+        }
+      }
+    }
+
     return {
       deleted: true,
       id: deleted.sourceId ?? String(deleted._id),
@@ -284,6 +378,17 @@ export const mongoAdminProductStore: AdminProductStore = {
   ): Promise<EyewearProduct | null> {
     await connectToDatabase();
     const lookup = buildProductLookupFilter(id);
+
+    // Pooled-only endpoint: variant-tracked totals are owned by their swatches,
+    // so a product-level adjust would desync the sum invariant.
+    const current = await ProductModel.findOne(lookup).select('swatches.stock').lean();
+    if (!current) return null;
+    if (variantStockTotal(current.swatches) !== null) {
+      throw new ApiError(
+        'This product tracks stock per frame colour. Adjust each colour on the Inventory page.',
+        400
+      );
+    }
 
     if ('stock' in input) {
       const updated = await ProductModel.findOneAndUpdate(

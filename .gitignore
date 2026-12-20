@@ -22,6 +22,9 @@ next-env.d.ts
 *.key
 *.p12
 
+# Uploaded product media (local-disk storage provider)
+public/uploads/
+
 # Caches, Logs & Temporary Files
 .cache/
 .turbo/

@@ -1,7 +1,7 @@
 import { Types } from 'mongoose';
 import { z } from 'zod';
 import { ApiError } from '@/lib/api/response';
-import { resolveProductStock } from '@/lib/cartStock';
+import { hasVariantStock, resolveProductStock, resolveSwatchStock } from '@/lib/cartStock';
 import { computeServerItemUnitPrice } from '@/lib/api/promoPricing';
 import { roundCurrency } from '@/lib/quickViewPricing';
 import {
@@ -387,6 +387,26 @@ export function getStoredProductQuantity(
     .reduce((sum, line) => sum + line.quantity, 0);
 }
 
+/**
+ * Quantity already in the cart for the scope stock is checked against:
+ * per colour for variant-tracked products, the whole product otherwise.
+ */
+export function getStoredStockScopeQuantity(
+  lines: ICartItem[],
+  productObjectIdStr: string,
+  product: EyewearProduct,
+  swatchId: string
+): number {
+  const perColour = hasVariantStock(product);
+  return lines
+    .filter(
+      (line) =>
+        String(line.productId) === productObjectIdStr &&
+        (!perColour || line.swatchId === swatchId)
+    )
+    .reduce((sum, line) => sum + line.quantity, 0);
+}
+
 export function computeStoredLineUnitPrice(
   product: EyewearProduct,
   line: Pick<
@@ -432,12 +452,18 @@ export function computeCartAddMutation(params: {
   const { existingLines, input, product, productObjectId } = params;
 
   const productIdStr = String(productObjectId);
-  const availableStock = resolveProductStock(product);
+  const inputSwatch = product.swatches.find((s) => s.id === input.swatchId);
+  const availableStock = resolveSwatchStock(product, inputSwatch);
   if (availableStock <= 0) {
     throw new ApiError(`${product.name} is currently out of stock.`, 400);
   }
 
-  const currentInCart = getStoredProductQuantity(existingLines, productIdStr);
+  const currentInCart = getStoredStockScopeQuantity(
+    existingLines,
+    productIdStr,
+    product,
+    input.swatchId
+  );
   const remaining = Math.max(0, availableStock - currentInCart);
   if (currentInCart + input.quantity > availableStock) {
     throw new ApiError(
@@ -551,14 +577,17 @@ export function computeCartUpdateQtyMutation(params: {
 
   const delta = nextQty - targetLine.quantity;
   if (delta > 0) {
-    const availableStock = resolveProductStock(product);
+    const targetSwatch = product.swatches.find((s) => s.id === targetLine.swatchId);
+    const availableStock = resolveSwatchStock(product, targetSwatch);
     if (availableStock <= 0) {
       throw new ApiError(`${product.name} is currently out of stock.`, 400);
     }
 
-    const currentInCart = getStoredProductQuantity(
+    const currentInCart = getStoredStockScopeQuantity(
       existingLines,
-      String(targetLine.productId)
+      String(targetLine.productId),
+      product,
+      targetLine.swatchId
     );
     if (currentInCart + delta > availableStock) {
       throw new ApiError(
@@ -605,10 +634,16 @@ export function mergeCartLines(params: {
     const swatchExists = product.swatches.some((s) => s.id === src.swatchId);
     if (!swatchExists) continue;
 
-    const availableStock = resolveProductStock(product);
+    const srcSwatch = product.swatches.find((s) => s.id === src.swatchId);
+    const availableStock = resolveSwatchStock(product, srcSwatch);
     if (availableStock <= 0) continue;
 
-    const currentQtyForProduct = getStoredProductQuantity(merged, productIdStr);
+    const currentQtyForProduct = getStoredStockScopeQuantity(
+      merged,
+      productIdStr,
+      product,
+      src.swatchId
+    );
     const remainingProductCapacity = Math.max(0, availableStock - currentQtyForProduct);
     if (remainingProductCapacity <= 0) continue;
 

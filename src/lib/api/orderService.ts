@@ -13,7 +13,7 @@ import {
   normalizePromoCode,
   type PromotionRecord,
 } from '@/lib/api/promoPricing';
-import { resolveProductStock } from '@/lib/cartStock';
+import { hasVariantStock, resolveProductStock, resolveSwatchStock } from '@/lib/cartStock';
 import { getShippingPrice, SHIPPING_METHODS } from '@/lib/checkout';
 import { resolveProductCoverImage } from '@/lib/productMedia';
 import { roundCurrency } from '@/lib/quickViewPricing';
@@ -318,6 +318,9 @@ export interface StockDeductionPlanEntry {
   productObjectId: Types.ObjectId;
   productName: string;
   qty: number;
+  /** Present when the product tracks stock per colour. */
+  swatchId?: string;
+  swatchName?: string;
 }
 
 export interface ComputedOrderSnapshot {
@@ -361,7 +364,13 @@ export function computeOrderSnapshot(params: {
   const orderItems: IOrderItemSnapshot[] = [];
   const deductionByProductId = new Map<
     string,
-    { productObjectId: Types.ObjectId; productName: string; qty: number }
+    {
+      productObjectId: Types.ObjectId;
+      productName: string;
+      qty: number;
+      swatchId?: string;
+      swatchName?: string;
+    }
   >();
 
   let subtotal = 0;
@@ -388,14 +397,20 @@ export function computeOrderSnapshot(params: {
     const lineTotal = roundCurrency(unitPrice * line.quantity);
     subtotal = roundCurrency(subtotal + lineTotal);
 
-    const existingDeduction = deductionByProductId.get(productObjIdStr);
+    // Variant-tracked products deduct per colour; pooled products share one bucket.
+    const perColour = hasVariantStock(product);
+    const deductionKey = perColour
+      ? `${productObjIdStr}::${swatch.id}`
+      : productObjIdStr;
+    const existingDeduction = deductionByProductId.get(deductionKey);
     if (existingDeduction) {
       existingDeduction.qty += line.quantity;
     } else {
-      deductionByProductId.set(productObjIdStr, {
+      deductionByProductId.set(deductionKey, {
         productObjectId: line.productId,
         productName: product.name,
         qty: line.quantity,
+        ...(perColour ? { swatchId: swatch.id, swatchName: swatch.name } : {}),
       });
     }
 
@@ -467,15 +482,24 @@ export function computeOrderSnapshot(params: {
   for (const entry of stockDeductions) {
     const product = productsByObjectId.get(String(entry.productObjectId));
     if (!product) continue;
-    const availableStock = resolveProductStock(product);
+    const entrySwatch = entry.swatchId
+      ? product.swatches.find((s) => s.id === entry.swatchId)
+      : undefined;
+    const availableStock = entry.swatchId
+      ? resolveSwatchStock(product, entrySwatch)
+      : resolveProductStock(product);
+    const colourSuffix = entry.swatchName ? ` (${entry.swatchName})` : '';
     if (availableStock <= 0) {
-      throw new ApiError(`${product.name} is out of stock and cannot be ordered.`, 409);
+      throw new ApiError(
+        `${product.name}${colourSuffix} is out of stock and cannot be ordered.`,
+        409
+      );
     }
     if (entry.qty > availableStock) {
       throw new ApiError(
         `Only ${availableStock} unit${
           availableStock === 1 ? '' : 's'
-        } of ${product.name} available (requested ${entry.qty}).`,
+        } of ${product.name}${colourSuffix} available (requested ${entry.qty}).`,
         409
       );
     }

@@ -55,6 +55,9 @@ export interface AdminProductSwatchInput {
   hex: string;
   secondaryHex?: string;
   pattern?: FrameSwatch['pattern'];
+  sku?: string;
+  priceDelta?: number | null;
+  stock?: number;
   images?: ProductImageAsset[];
   coverImageId?: string;
   coverImageUrl?: string;

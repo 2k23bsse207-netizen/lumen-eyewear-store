@@ -1,6 +1,11 @@
 import { NextResponse } from 'next/server';
 import { ServerEnvConfigError } from '@/config/serverEnv';
 import { DatabaseConnectionError } from '@/lib/db/mongoose';
+import { ApiError } from '@/lib/api/errors';
+
+// Defined in the import-free `./errors` leaf so media/storage modules can
+// throw ApiError without pulling mongoose into non-route bundles.
+export { ApiError };
 
 /** The single response envelope every API route returns (success or failure). */
 export interface ApiEnvelope<T = unknown> {
@@ -8,22 +13,6 @@ export interface ApiEnvelope<T = unknown> {
   status: number;
   message: string;
   data?: T;
-}
-
-/**
- * Throw to produce a controlled error response. `message` must stay safe to
- * show clients: never include URIs, credentials, or driver internals.
- */
-export class ApiError extends Error {
-  readonly status: number;
-  readonly headers?: Record<string, string>;
-
-  constructor(message: string, status = 500, headers?: Record<string, string>) {
-    super(message);
-    this.name = 'ApiError';
-    this.status = status;
-    this.headers = headers;
-  }
 }
 
 export function apiOk<T>(data: T, status = 200): NextResponse<ApiEnvelope<T>> {

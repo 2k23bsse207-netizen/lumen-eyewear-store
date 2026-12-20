@@ -22,7 +22,8 @@ import {
 } from '@/lib/promoShared';
 import { CartItem, ShippingMethodId } from '@/types/eyewear';
 import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
-import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
+import { resolveSwatchFramePrice, resolveVariantSku } from '@/lib/productVariants';
 
 interface CheckoutOrderSummaryProps {
   items: CartItem[];
@@ -110,8 +111,9 @@ export function CheckoutOrderSummary({
         const unitPrice =
           serverLine && serverLine.productId === item.product.id
             ? serverLine.unitPrice
-            : item.unitPrice ?? item.product.price;
+            : item.unitPrice ?? resolveSwatchFramePrice(item.product.price, item.swatch);
         const lineTotal = unitPrice * item.quantity;
+        const variantSku = resolveVariantSku(item.product.sku, item.swatch);
         const itemKey = `${item.product.id}-${item.swatch.id}-${
           item.customization?.configKey || item.lensOption
         }`;
@@ -119,8 +121,8 @@ export function CheckoutOrderSummary({
         return (
           <div key={itemKey} className="py-4 first:pt-0 last:pb-0 flex gap-3.5">
             <div className="w-20 h-16 rounded-lg bg-[#F5F9FA] border border-gray-200/70 p-2 flex items-center justify-center shrink-0 relative">
-              <EyewearFrameSVG
-                shape={item.product.shape}
+              <EyewearThumbnail
+                product={item.product}
                 swatch={item.swatch}
                 lensType={getItemPreviewTint(item)}
                 variant="front"
@@ -143,7 +145,7 @@ export function CheckoutOrderSummary({
                       aria-hidden="true"
                     />
                     <span>
-                      {item.swatch.name} · {item.product.specifications.sizeLabel}
+                      {item.swatch.name} · {item.product.specifications.sizeLabel} · SKU {variantSku}
                     </span>
                   </p>
                 </div>

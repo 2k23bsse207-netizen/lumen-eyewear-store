@@ -19,10 +19,11 @@ import {
   serializeCartItemsForPreview,
 } from '@/lib/promoShared';
 import { CartItem, EyewearProduct } from '@/types/eyewear';
-import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
+import { resolveSwatchFramePrice } from '@/lib/productVariants';
 import {
-  getCartProductQuantity,
-  resolveProductStock,
+  getCartScopeQuantity,
+  resolveSwatchStock,
 } from '@/lib/cartStock';
 import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
 
@@ -228,10 +229,19 @@ export const CartDrawer = memo(function CartDrawer({
               const unitPrice =
                 serverLine && serverLine.productId === item.product.id
                   ? serverLine.unitPrice
-                  : item.unitPrice ?? item.product.price;
-              const availableStock = resolveProductStock(item.product, catalogProducts);
-              const totalInCartForProduct = getCartProductQuantity(items, item.product.id);
-              const canIncrement = availableStock > 0 && totalInCartForProduct < availableStock;
+                  : item.unitPrice ?? resolveSwatchFramePrice(item.product.price, item.swatch);
+              // Per-colour limits: only qty of this colour in the bag counts.
+              const availableStock = resolveSwatchStock(
+                item.product,
+                item.swatch,
+                catalogProducts
+              );
+              const totalInCartForColor = getCartScopeQuantity(
+                items,
+                item.product,
+                item.swatch.id
+              );
+              const canIncrement = availableStock > 0 && totalInCartForColor < availableStock;
               const itemKey = `${item.product.id}-${item.swatch.id}-${
                 item.customization?.configKey || item.lensOption
               }`;
@@ -240,9 +250,9 @@ export const CartDrawer = memo(function CartDrawer({
                   key={itemKey}
                   className="flex gap-4 pb-4 border-b border-gray-100"
                 >
-                  <div className="w-24 h-16 bg-gray-50 rounded-lg p-2 flex items-center justify-center shrink-0">
-                    <EyewearFrameSVG
-                      shape={item.product.shape}
+                  <div className="w-24 h-16 bg-gray-50 rounded-lg p-2 flex items-center justify-center shrink-0 overflow-hidden">
+                    <EyewearThumbnail
+                      product={item.product}
                       swatch={item.swatch}
                       lensType={getItemPreviewTint(item)}
                       variant="front"

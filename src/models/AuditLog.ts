@@ -7,6 +7,11 @@ export const AUDIT_ACTION_ENUM = [
   'product.delete',
   'product.status',
   'product.restock',
+  'product.media.upload',
+  'product.media.reorder',
+  'product.media.delete',
+  'inventory.adjust',
+  'inventory.threshold',
   'order.status',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTION_ENUM)[number];

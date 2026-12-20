@@ -187,6 +187,29 @@ export const FrameSwatchSchema = new Schema<StoredFrameSwatch>(
       enum: SWATCH_PATTERN_ENUM,
       default: 'solid',
     },
+    sku: {
+      type: String,
+      trim: true,
+      maxlength: [80, 'Swatch SKU must be 80 characters or fewer.'],
+    },
+    priceDelta: {
+      type: Number,
+      min: [-1000, 'Swatch price adjustment cannot be less than -$1000.'],
+      max: [10_000, 'Swatch price adjustment cannot exceed $10000.'],
+      validate: {
+        validator: (value?: number) => value === undefined || Number.isFinite(value),
+        message: 'Swatch price adjustment must be a finite number.',
+      },
+    },
+    stock: {
+      type: Number,
+      min: [0, 'Swatch stock cannot be negative.'],
+      max: [1_000_000, 'Swatch stock cannot exceed 1000000.'],
+      validate: {
+        validator: (value?: number) => value === undefined || Number.isInteger(value),
+        message: 'Swatch stock must be a whole integer.',
+      },
+    },
     images: {
       type: [ProductImageAssetSchema],
       default: undefined,
