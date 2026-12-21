@@ -33,6 +33,7 @@ import {
   type AuditLogStore,
 } from '@/lib/api/auditLog';
 import { mongoAuditLogStore, mongoFindAuditActor } from '@/lib/db/auditLogStore';
+import { invalidatePublicCatalogCache } from '@/lib/api/catalogCache';
 import type { AdminProductPayload } from '@/lib/adminProductShared';
 
 export interface MediaAssetMetadataUpdate {
@@ -111,6 +112,7 @@ export interface AdminMediaDeps extends AuthDeps {
   rateLimiter: RateLimiter;
   auditLogStore?: AuditLogStore;
   findActor?: (userId: string) => Promise<AuditActor | null>;
+  invalidateCatalogCache?: () => void;
 }
 
 /** Extracts all non-empty server `storageKey`s from a raw product document. */
@@ -400,6 +402,7 @@ export function makeAdminUploadMediaHandler(
       if (!updated) {
         throw new ApiError('Product not found.', 404);
       }
+      deps.invalidateCatalogCache?.();
 
       await recordMediaAudit(deps, ctx.session!.userId, {
         action: 'product.media.upload',
@@ -461,6 +464,7 @@ export function makeAdminReorderMediaHandler(
     if (!updated) {
       throw new ApiError('Product not found.', 404);
     }
+    deps.invalidateCatalogCache?.();
 
     await recordMediaAudit(deps, ctx.session!.userId, {
       action: 'product.media.reorder',
@@ -515,6 +519,7 @@ export function makeAdminDeleteMediaHandler(
     if (!result) {
       throw new ApiError('Image asset not found.', 404);
     }
+    deps.invalidateCatalogCache?.();
 
     if (result.removedStorageKey) {
       try {
@@ -553,5 +558,6 @@ export function createDefaultAdminMediaDeps(
     rateLimiter: adminRateLimiter,
     auditLogStore,
     findActor,
+    invalidateCatalogCache: invalidatePublicCatalogCache,
   };
 }

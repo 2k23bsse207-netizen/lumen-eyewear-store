@@ -39,6 +39,8 @@ import {
   isValidPurchaseQuantity,
   resolveSwatchStock,
 } from '@/lib/cartStock';
+import { resolveSwatchFramePrice } from '@/lib/productVariants';
+import { roundCurrency } from '@/lib/quickViewPricing';
 
 export type CustomizerStepIndex = 0 | 1 | 2 | 3;
 
@@ -178,9 +180,11 @@ export function LensCustomizerFlow({
     return sum + (found ? found.priceAdd : 0);
   }, 0);
 
+  const framePrice = resolveSwatchFramePrice(product.price, selectedSwatch);
+
   const breakdown = useMemo(() => {
     const lines: { label: string; price: number }[] = [
-      { label: `${product.name} Frame (${selectedSwatch.name})`, price: product.price },
+      { label: `${product.name} Frame (${selectedSwatch.name})`, price: framePrice },
       { label: `Usage: ${usageObj.shortTitle}`, price: usageObj.priceAdd },
       {
         label: `Lens: ${lensTypeObj.title}${
@@ -214,7 +218,7 @@ export function LensCustomizerFlow({
     return lines;
   }, [
     product.name,
-    product.price,
+    framePrice,
     selectedSwatch.name,
     usageObj,
     lensTypeObj,
@@ -228,19 +232,19 @@ export function LensCustomizerFlow({
   ]);
 
   const unitPrice = useMemo(() => {
-    return (
-      product.price +
-      usageObj.priceAdd +
-      lensTypeObj.priceAdd +
-      polarizedCost +
-      indexObj.priceAdd +
-      coatingObj.priceAdd +
-      insideEngravingCost +
-      outsideEngravingCost +
-      extraAddOnsCost
+    return roundCurrency(
+      framePrice +
+        usageObj.priceAdd +
+        lensTypeObj.priceAdd +
+        polarizedCost +
+        indexObj.priceAdd +
+        coatingObj.priceAdd +
+        insideEngravingCost +
+        outsideEngravingCost +
+        extraAddOnsCost
     );
   }, [
-    product.price,
+    framePrice,
     usageObj.priceAdd,
     lensTypeObj.priceAdd,
     polarizedCost,

@@ -64,26 +64,26 @@ export interface AdminProductSwatchInput {
 }
 
 export interface AdminProductWriteInput {
-  name: string;
-  slug: string;
-  sku: string;
-  brandLine: string;
-  description: string;
-  price: number;
+  name?: string;
+  slug?: string;
+  sku?: string;
+  brandLine?: string;
+  description?: string;
+  price?: number;
   originalPrice?: number | null;
-  stock: number;
+  stock?: number;
   status: AdminProductStatus;
-  categoryTags: string[];
-  shape: FrameShape;
-  lensType: LensTintType;
+  categoryTags?: string[];
+  shape?: FrameShape;
+  lensType?: LensTintType;
   badge?: string | null;
-  deliveryNote: string;
+  deliveryNote?: string;
   imageUrl?: string | null;
   coverImageId?: string | null;
   galleryImages?: ProductImageAsset[];
-  features: string[];
-  specifications: FrameSpecifications;
-  swatches: AdminProductSwatchInput[];
+  features?: string[];
+  specifications?: { [K in keyof FrameSpecifications]?: FrameSpecifications[K] | null };
+  swatches?: AdminProductSwatchInput[];
 }
 
 export type AdminProductUpdateInput = Partial<AdminProductWriteInput>;

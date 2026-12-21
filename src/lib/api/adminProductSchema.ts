@@ -49,6 +49,22 @@ export { ADMIN_LOW_STOCK_THRESHOLD };
 const TAG_REGEX = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const PRODUCT_ID_REGEX = /^[a-zA-Z0-9_-]{1,120}$/;
 
+export const PLACEHOLDER_PRODUCT_NAME_REGEX = /^untitled\s+draft$/i;
+export const PLACEHOLDER_PRODUCT_SLUG_REGEX = /^draft-[a-z0-9-]+$/i;
+export const PLACEHOLDER_PRODUCT_SKU_REGEX = /^DRAFT-/i;
+
+export function isPlaceholderProductName(value: string | undefined | null): boolean {
+  return typeof value === 'string' && PLACEHOLDER_PRODUCT_NAME_REGEX.test(value.trim());
+}
+
+export function isPlaceholderProductSlug(value: string | undefined | null): boolean {
+  return typeof value === 'string' && PLACEHOLDER_PRODUCT_SLUG_REGEX.test(value.trim());
+}
+
+export function isPlaceholderProductSku(value: string | undefined | null): boolean {
+  return typeof value === 'string' && PLACEHOLDER_PRODUCT_SKU_REGEX.test(value.trim());
+}
+
 function roundCurrency(value: number): number {
   return Math.round(value * 100) / 100;
 }
@@ -219,59 +235,78 @@ export const frameSpecificationsInputSchema = z
       .number()
       .finite()
       .min(80, { message: 'Frame width must be between 80 and 200 mm.' })
-      .max(200, { message: 'Frame width must be between 80 and 200 mm.' }),
+      .max(200, { message: 'Frame width must be between 80 and 200 mm.' })
+      .nullable()
+      .optional(),
     lensWidthMm: z
       .number()
       .finite()
       .min(30, { message: 'Lens width must be between 30 and 90 mm.' })
-      .max(90, { message: 'Lens width must be between 30 and 90 mm.' }),
+      .max(90, { message: 'Lens width must be between 30 and 90 mm.' })
+      .nullable()
+      .optional(),
     bridgeWidthMm: z
       .number()
       .finite()
       .min(10, { message: 'Bridge width must be between 10 and 35 mm.' })
-      .max(35, { message: 'Bridge width must be between 10 and 35 mm.' }),
+      .max(35, { message: 'Bridge width must be between 10 and 35 mm.' })
+      .nullable()
+      .optional(),
     templeLengthMm: z
       .number()
       .finite()
       .min(100, { message: 'Temple length must be between 100 and 180 mm.' })
-      .max(180, { message: 'Temple length must be between 100 and 180 mm.' }),
+      .max(180, { message: 'Temple length must be between 100 and 180 mm.' })
+      .nullable()
+      .optional(),
     lensHeightMm: z
       .number()
       .finite()
       .min(20, { message: 'Lens height must be between 20 and 80 mm.' })
-      .max(80, { message: 'Lens height must be between 20 and 80 mm.' }),
+      .max(80, { message: 'Lens height must be between 20 and 80 mm.' })
+      .nullable()
+      .optional(),
     weightGrams: z
       .number()
       .finite()
       .min(1, { message: 'Frame weight must be between 1 and 150 grams.' })
-      .max(150, { message: 'Frame weight must be between 1 and 150 grams.' }),
-    sizeLabel: z.enum(
-      FRAME_SIZE_LABEL_ENUM as [
-        (typeof FRAME_SIZE_LABEL_ENUM)[number],
-        ...(typeof FRAME_SIZE_LABEL_ENUM)[number][],
-      ]
-    ),
+      .max(150, { message: 'Frame weight must be between 1 and 150 grams.' })
+      .nullable()
+      .optional(),
+    sizeLabel: z
+      .enum(
+        FRAME_SIZE_LABEL_ENUM as [
+          (typeof FRAME_SIZE_LABEL_ENUM)[number],
+          ...(typeof FRAME_SIZE_LABEL_ENUM)[number][],
+        ]
+      )
+      .nullable()
+      .optional(),
     material: z
       .string()
       .trim()
-      .min(1, { message: 'Frame material is required.' })
-      .max(120, { message: 'Frame material is too long.' }),
+      .max(120, { message: 'Frame material is too long.' })
+      .nullable()
+      .optional(),
     rimType: z
       .string()
       .trim()
-      .min(1, { message: 'Rim type is required.' })
-      .max(120, { message: 'Rim type is too long.' }),
+      .max(120, { message: 'Rim type is too long.' })
+      .nullable()
+      .optional(),
     nosePads: z
       .string()
       .trim()
-      .min(1, { message: 'Nose pads description is required.' })
-      .max(120, { message: 'Nose pads description is too long.' }),
-    springHinges: z.boolean(),
+      .max(120, { message: 'Nose pads description is too long.' })
+      .nullable()
+      .optional(),
+    springHinges: z.boolean().nullable().optional(),
     pdRange: z
       .string()
       .trim()
-      .min(1, { message: 'PD range is required.' })
-      .max(60, { message: 'PD range is too long.' }),
+      .max(60, { message: 'PD range is too long.' })
+      .nullable()
+      .optional(),
   })
   .strict();
 
@@ -312,7 +347,6 @@ const slugSchema = z
 
 const swatchesArraySchema = z
   .array(frameSwatchInputSchema)
-  .min(1, { message: 'Product must include at least one frame color swatch.' })
   .max(ADMIN_MAX_SWATCHES, {
     message: `At most ${ADMIN_MAX_SWATCHES} frame color swatches are allowed.`,
   })
@@ -360,7 +394,6 @@ const swatchesArraySchema = z
 
 const categoryTagsArraySchema = z
   .array(categoryTagSchema)
-  .min(1, { message: 'Product must include at least one category tag.' })
   .max(ADMIN_MAX_TAGS, { message: `At most ${ADMIN_MAX_TAGS} category tags are allowed.` })
   .transform((tags) => Array.from(new Set(tags)));
 
@@ -447,22 +480,131 @@ const baseEditableFields = {
 /**
  * Strict creation schema: rejects unknown/privileged fields (`role`, `rating`,
  * `reviewCount`, `sourceId`, `_id`, legacy `images`, apparel fields).
+ * Published products (`status: 'active'`, the default) enforce all required
+ * fields and essential eyewear specs; drafts (`status: 'inactive'`) allow
+ * incomplete data while keeping advanced specs genuinely optional on both.
  */
 export const adminProductCreateSchema = z
   .object({
-    ...baseEditableFields,
+    name: z
+      .string()
+      .trim()
+      .max(160, { message: 'Product name must be 160 characters or fewer.' })
+      .transform((value) => (value.length > 0 ? value : undefined))
+      .optional(),
+    slug: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .max(160, { message: 'Product slug must be 160 characters or fewer.' })
+      .refine((value) => value.length === 0 || SLUG_REGEX.test(value), {
+        message: 'Product slug must be URL-safe lowercase alphanumeric/hyphens.',
+      })
+      .transform((value) => (value.length > 0 ? value : undefined))
+      .optional(),
+    sku: z
+      .string()
+      .trim()
+      .max(80, { message: 'Product SKU must be 80 characters or fewer.' })
+      .transform((value) => (value.length > 0 ? value : undefined))
+      .optional(),
     brandLine: baseEditableFields.brandLine.default('Lumen Studio'),
-    stock: baseEditableFields.stock.default(25),
+    description: z
+      .string()
+      .trim()
+      .max(4000, { message: 'Product description must be 4000 characters or fewer.' })
+      .optional(),
+    price: z
+      .number()
+      .finite()
+      .min(0, { message: 'Product price cannot be negative.' })
+      .max(ADMIN_MAX_PRICE, { message: `Product price cannot exceed $${ADMIN_MAX_PRICE}.` })
+      .transform(roundCurrency)
+      .optional(),
+    originalPrice: baseEditableFields.originalPrice,
+    stock: baseEditableFields.stock.default(0),
     status: baseEditableFields.status.default('active'),
+    categoryTags: categoryTagsArraySchema.default([]),
+    shape: baseEditableFields.shape.optional(),
     lensType: baseEditableFields.lensType.default('clear'),
+    badge: baseEditableFields.badge,
     deliveryNote: baseEditableFields.deliveryNote.default('Ships in 48 hours'),
-    features: baseEditableFields.features.default([]),
+    imageUrl: baseEditableFields.imageUrl,
+    coverImageId: baseEditableFields.coverImageId,
     galleryImages: baseEditableFields.galleryImages.default([]),
+    features: baseEditableFields.features.default([]),
+    specifications: frameSpecificationsInputSchema.default({}),
+    swatches: swatchesArraySchema.default([]),
   })
   .strict()
   .superRefine((data, ctx) => {
+    const isPublished = data.status !== 'inactive';
+
+    if (isPublished) {
+      if (!data.name) {
+        ctx.addIssue({ code: 'custom', message: 'Product name is required.', path: ['name'] });
+      } else if (isPlaceholderProductName(data.name)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Replace the placeholder product name before publishing.',
+          path: ['name'],
+        });
+      }
+      if (!data.slug) {
+        ctx.addIssue({ code: 'custom', message: 'Product slug is required.', path: ['slug'] });
+      } else if (isPlaceholderProductSlug(data.slug)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Replace the placeholder draft slug before publishing.',
+          path: ['slug'],
+        });
+      }
+      if (!data.sku) {
+        ctx.addIssue({ code: 'custom', message: 'Product SKU is required.', path: ['sku'] });
+      } else if (isPlaceholderProductSku(data.sku)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Replace the placeholder DRAFT SKU before publishing.',
+          path: ['sku'],
+        });
+      }
+      if (!data.description) {
+        ctx.addIssue({ code: 'custom', message: 'Product description is required.', path: ['description'] });
+      }
+      if (typeof data.price !== 'number' || data.price < 0.01) {
+        ctx.addIssue({ code: 'custom', message: 'Product price must be greater than zero.', path: ['price'] });
+      }
+      if (!data.shape) {
+        ctx.addIssue({ code: 'custom', message: 'Frame shape is required.', path: ['shape'] });
+      }
+      if (!data.categoryTags || data.categoryTags.length < 1) {
+        ctx.addIssue({ code: 'custom', message: 'Product must include at least one category tag.', path: ['categoryTags'] });
+      }
+      if (!data.swatches || data.swatches.length < 1) {
+        ctx.addIssue({ code: 'custom', message: 'Product must include at least one frame color swatch.', path: ['swatches'] });
+      }
+      const specs = data.specifications ?? {};
+      if (!specs.sizeLabel) {
+        ctx.addIssue({ code: 'custom', message: 'Size fit is required to publish.', path: ['specifications', 'sizeLabel'] });
+      }
+      if (!specs.material || !specs.material.trim()) {
+        ctx.addIssue({ code: 'custom', message: 'Frame material is required to publish.', path: ['specifications', 'material'] });
+      }
+      if (typeof specs.lensWidthMm !== 'number') {
+        ctx.addIssue({ code: 'custom', message: 'Lens width is required to publish.', path: ['specifications', 'lensWidthMm'] });
+      }
+      if (typeof specs.bridgeWidthMm !== 'number') {
+        ctx.addIssue({ code: 'custom', message: 'Bridge width is required to publish.', path: ['specifications', 'bridgeWidthMm'] });
+      }
+      if (typeof specs.templeLengthMm !== 'number') {
+        ctx.addIssue({ code: 'custom', message: 'Temple length is required to publish.', path: ['specifications', 'templeLengthMm'] });
+      }
+    }
+
     if (
       typeof data.originalPrice === 'number' &&
+      typeof data.price === 'number' &&
+      data.price > 0 &&
       data.originalPrice <= data.price
     ) {
       ctx.addIssue({
@@ -477,15 +619,17 @@ export const adminProductCreateSchema = z
       ctx,
       'galleryImages'
     );
-    for (let i = 0; i < data.swatches.length; i += 1) {
-      const sw = data.swatches[i]!;
-      const delta = typeof sw.priceDelta === 'number' ? sw.priceDelta : 0;
-      if (roundCurrency(data.price + delta) < 0.01) {
-        ctx.addIssue({
-          code: 'custom',
-          message: `Swatch "${sw.name}" price adjustment would reduce frame price below $0.01.`,
-          path: ['swatches', i, 'priceDelta'],
-        });
+    if (typeof data.price === 'number' && data.price > 0) {
+      for (let i = 0; i < data.swatches.length; i += 1) {
+        const sw = data.swatches[i]!;
+        const delta = typeof sw.priceDelta === 'number' ? sw.priceDelta : 0;
+        if (roundCurrency(data.price + delta) < 0.01) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `Swatch "${sw.name}" price adjustment would reduce frame price below $0.01.`,
+            path: ['swatches', i, 'priceDelta'],
+          });
+        }
       }
     }
   });
@@ -502,12 +646,22 @@ export const adminProductUpdateSchema = z
     slug: baseEditableFields.slug.optional(),
     sku: baseEditableFields.sku.optional(),
     brandLine: baseEditableFields.brandLine.optional(),
-    description: baseEditableFields.description.optional(),
-    price: baseEditableFields.price.optional(),
+    description: z
+      .string()
+      .trim()
+      .max(4000, { message: 'Product description must be 4000 characters or fewer.' })
+      .optional(),
+    price: z
+      .number()
+      .finite()
+      .min(0, { message: 'Product price cannot be negative.' })
+      .max(ADMIN_MAX_PRICE, { message: `Product price cannot exceed $${ADMIN_MAX_PRICE}.` })
+      .transform(roundCurrency)
+      .optional(),
     originalPrice: baseEditableFields.originalPrice,
     stock: baseEditableFields.stock.optional(),
     status: baseEditableFields.status.optional(),
-    categoryTags: baseEditableFields.categoryTags.optional(),
+    categoryTags: categoryTagsArraySchema.optional(),
     shape: baseEditableFields.shape.optional(),
     lensType: baseEditableFields.lensType.optional(),
     badge: baseEditableFields.badge,
@@ -516,8 +670,8 @@ export const adminProductUpdateSchema = z
     coverImageId: baseEditableFields.coverImageId,
     galleryImages: baseEditableFields.galleryImages,
     features: baseEditableFields.features.optional(),
-    specifications: baseEditableFields.specifications.optional(),
-    swatches: baseEditableFields.swatches.optional(),
+    specifications: frameSpecificationsInputSchema.optional(),
+    swatches: swatchesArraySchema.optional(),
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -528,9 +682,61 @@ export const adminProductUpdateSchema = z
       });
       return;
     }
+    if (data.status === 'active') {
+      if (data.name !== undefined && isPlaceholderProductName(data.name)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Replace the placeholder product name before publishing.',
+          path: ['name'],
+        });
+      }
+      if (data.slug !== undefined && isPlaceholderProductSlug(data.slug)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Replace the placeholder draft slug before publishing.',
+          path: ['slug'],
+        });
+      }
+      if (data.sku !== undefined && isPlaceholderProductSku(data.sku)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Replace the placeholder DRAFT SKU before publishing.',
+          path: ['sku'],
+        });
+      }
+      if (data.price !== undefined && data.price < 0.01) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Product price must be greater than zero.',
+          path: ['price'],
+        });
+      }
+      if (data.description !== undefined && !data.description.trim()) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Product description is required.',
+          path: ['description'],
+        });
+      }
+      if (data.categoryTags !== undefined && data.categoryTags.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Product must include at least one category tag.',
+          path: ['categoryTags'],
+        });
+      }
+      if (data.swatches !== undefined && data.swatches.length === 0) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'Product must include at least one frame color swatch.',
+          path: ['swatches'],
+        });
+      }
+    }
     if (
       typeof data.price === 'number' &&
       typeof data.originalPrice === 'number' &&
+      data.price > 0 &&
       data.originalPrice <= data.price
     ) {
       ctx.addIssue({
@@ -547,7 +753,7 @@ export const adminProductUpdateSchema = z
         'galleryImages'
       );
     }
-    if (typeof data.price === 'number' && data.swatches !== undefined) {
+    if (typeof data.price === 'number' && data.price > 0 && data.swatches !== undefined) {
       for (let i = 0; i < data.swatches.length; i += 1) {
         const sw = data.swatches[i]!;
         const delta = typeof sw.priceDelta === 'number' ? sw.priceDelta : 0;

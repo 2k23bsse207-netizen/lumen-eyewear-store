@@ -15,7 +15,7 @@ import {
 } from '@/lib/api/promoPricing';
 import { hasVariantStock, resolveProductStock, resolveSwatchStock } from '@/lib/cartStock';
 import { getShippingPrice, SHIPPING_METHODS } from '@/lib/checkout';
-import { resolveProductCoverImage } from '@/lib/productMedia';
+import { resolveProductCoverImage, resolveProductDisplayImage } from '@/lib/productMedia';
 import { roundCurrency } from '@/lib/quickViewPricing';
 import type { CartOwner } from '@/lib/cartShared';
 import type { PlaceOrderInput, PlaceOrderPaymentInput } from '@/lib/orderShared';
@@ -448,7 +448,9 @@ export function computeOrderSnapshot(params: {
         })
       : undefined;
 
-    const resolvedSnapshotImageUrl = resolveProductCoverImage(product);
+    const resolvedSnapshotImageUrl =
+      resolveProductDisplayImage(product, swatch, { preferSwatch: true }) ??
+      resolveProductCoverImage(product);
 
     orderItems.push({
       productId: line.productId,

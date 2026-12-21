@@ -19,7 +19,6 @@ import {
   Percent,
   Search,
   Settings,
-  ShieldCheck,
   ShoppingCart,
   Sparkles,
   Tag,
@@ -267,15 +266,6 @@ export const Header = memo(function Header({
                         <span>Account Settings</span>
                       </Link>
                       <div className="my-1 border-t border-gray-100" />
-                      <Link
-                        href="/admin/login"
-                        role="menuitem"
-                        onClick={() => setAccountMenuOpen(false)}
-                        className="w-full px-4 py-2 text-left text-xs font-semibold text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5 text-[#054A50]" />
-                        <span>Admin Portal</span>
-                      </Link>
                       <button
                         type="button"
                         role="menuitem"
@@ -314,16 +304,6 @@ export const Header = memo(function Header({
                       >
                         <UserPlus className="w-3.5 h-3.5" />
                         <span>Register / Create Account</span>
-                      </Link>
-                      <div className="my-1 border-t border-gray-100" />
-                      <Link
-                        href="/admin/login"
-                        role="menuitem"
-                        onClick={() => setAccountMenuOpen(false)}
-                        className="w-full px-4 py-2.5 text-left text-xs font-semibold text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2.5"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5 text-[#054A50]" />
-                        <span>Admin Portal</span>
                       </Link>
                     </>
                   )}
@@ -575,15 +555,6 @@ export const Header = memo(function Header({
                 </Link>
               </div>
             )}
-
-            <Link
-              href="/admin/login"
-              onClick={() => setMobileMenuOpen(false)}
-              className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-gray-700 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center gap-2"
-            >
-              <ShieldCheck className="w-4 h-4 text-[#054A50]" />
-              <span>Admin Portal</span>
-            </Link>
           </div>
         </div>
       )}

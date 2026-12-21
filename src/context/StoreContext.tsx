@@ -10,7 +10,14 @@ import {
   useRef,
   useState,
 } from 'react';
+import { usePathname } from 'next/navigation';
 import { useQueryClient } from '@tanstack/react-query';
+import {
+  CATALOG_PAGE_LIMIT,
+  catalogKeys,
+  useCatalogQuery,
+} from '@/hooks/useCatalog';
+import { shouldLoadStorefrontData } from '@/lib/routeScope';
 import {
   getActiveCatalogProducts,
   HOLIDAY_BEST_SELLERS,
@@ -76,9 +83,6 @@ const DEFAULT_FAVORITE_IDS = ['prod-1124125'];
 /** Catalog fetch lifecycle; `error` means the API/DB is unreachable (never static data). */
 export type CatalogStatus = 'loading' | 'ready' | 'error';
 
-/** shortcut: the client catalog is one `GET /api/products` page (MAX_LIMIT = 100);
- * paginate here if the catalog ever outgrows 100 products. */
-const CATALOG_PAGE_LIMIT = 100;
 export const CATALOG_RETRY_DELAYS_MS = [600, 1500] as const;
 
 function waitWithAbort(ms: number, signal?: AbortSignal): Promise<boolean> {
@@ -231,6 +235,8 @@ const StoreInfoModalContext = createContext<InfoModalState | null>(null);
 const StoreTopBannerContext = createContext<boolean>(true);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
+  const pathname = usePathname();
+  const storefrontDataEnabled = shouldLoadStorefrontData(pathname);
   const { hasHydrated: authHydrated, currentUser } = useAuth();
   const showToast = useShowToast();
   const queryClient = useQueryClient();
@@ -238,8 +244,6 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const activeUserId = currentUser?.id ?? null;
   const activeScopeKey = resolveCustomerScopeKey(activeUserId);
 
-  const [catalogProducts, setCatalogProducts] = useState<EyewearProduct[]>([]);
-  const [catalogStatus, setCatalogStatus] = useState<CatalogStatus>('loading');
   const [guestFavorites, setGuestFavorites] = useState<string[]>(DEFAULT_FAVORITE_IDS);
   const [appliedPromo, setAppliedPromo] = useState<AppliedPromoRule | null>(null);
   const [adminOrders, setAdminOrders] = useState<CompletedOrder[]>([]);
@@ -260,19 +264,44 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const d6ImportStartedRef = useRef(false);
   const previousScopeRef = useRef<string | null>(null);
   const mutationQueueRef = useRef<Promise<unknown>>(Promise.resolve());
-  const catalogReqIdRef = useRef(0);
 
   const activeUserIdRef = useRef<string | null>(activeUserId);
   activeUserIdRef.current = activeUserId;
 
+  // React Query server state for public catalog, cart, wishlist, and orders.
+  // Gated off on admin and auth-only routes so unnecessary requests never fire.
+  const catalogQuery = useCatalogQuery(fetchCatalogWithRetry, storefrontDataEnabled);
+  const cartQuery = useCartQuery(activeUserId, authHydrated && storefrontDataEnabled);
+  const favoritesQuery = useFavoritesQuery(
+    activeUserId,
+    authHydrated && storefrontDataEnabled
+  );
+  const ordersQuery = useOrdersQuery(activeUserId, authHydrated && storefrontDataEnabled);
+  const lastOrderQuery = useLastOrderQuery(
+    activeUserId,
+    authHydrated && storefrontDataEnabled
+  );
+
+  const catalogProducts = useMemo(
+    () => catalogQuery.data?.items ?? [],
+    [catalogQuery.data?.items]
+  );
+
   const catalogProductsRef = useRef(catalogProducts);
   catalogProductsRef.current = catalogProducts;
 
-  // React Query server state for cart, wishlist, and orders
-  const cartQuery = useCartQuery(activeUserId, authHydrated);
-  const favoritesQuery = useFavoritesQuery(activeUserId, authHydrated);
-  const ordersQuery = useOrdersQuery(activeUserId, authHydrated);
-  const lastOrderQuery = useLastOrderQuery(activeUserId, authHydrated);
+  const catalogStatus: CatalogStatus = useMemo(() => {
+    if (!storefrontDataEnabled) return 'loading';
+    if (catalogQuery.data) return 'ready';
+    if (catalogQuery.isFetching) return 'loading';
+    if (catalogQuery.isError) return 'error';
+    return 'loading';
+  }, [
+    storefrontDataEnabled,
+    catalogQuery.data,
+    catalogQuery.isFetching,
+    catalogQuery.isError,
+  ]);
 
   const addCartItemMutation = useAddCartItemMutation(activeUserId);
   const updateCartItemMutation = useUpdateCartItemMutation(activeUserId);
@@ -305,62 +334,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const hasHydrated =
     authHydrated &&
-    legacyMigrationDone &&
-    !cartQuery.isPending &&
-    (!activeUserId || !favoritesQuery.isPending);
+    (!storefrontDataEnabled ||
+      (legacyMigrationDone &&
+        !cartQuery.isPending &&
+        (!activeUserId || !favoritesQuery.isPending)));
 
   const refreshCatalog = useCallback(async () => {
-    try {
-      const page = await apiFetch<Paginated<EyewearProduct>>(
-        `/api/products?limit=${CATALOG_PAGE_LIMIT}`,
-        { cache: 'no-store' }
-      );
-      setCatalogProducts(page.items);
-      setCatalogStatus('ready');
-    } catch {
-      // Preserve current catalog snapshot if background refresh fails
-    }
-  }, []);
+    // Marks the catalog stale immediately so active storefront views refetch
+    // and navigation back from /admin loads fresh data without an extra eager
+    // fetch while the user is still inside the admin portal.
+    await queryClient.invalidateQueries({ queryKey: catalogKeys.all });
+  }, [queryClient]);
 
+  const { refetch: refetchCatalogQuery } = catalogQuery;
   const retryCatalog = useCallback(async () => {
-    const reqId = ++catalogReqIdRef.current;
-    setCatalogStatus('loading');
-    try {
-      const page = await fetchCatalogWithRetry();
-      if (reqId !== catalogReqIdRef.current) return;
-      setCatalogProducts(page.items);
-      setCatalogStatus('ready');
-    } catch (error) {
-      if (reqId !== catalogReqIdRef.current) return;
-      console.error('[catalog] failed to load products:', error);
-      setCatalogStatus('error');
-    }
-  }, []);
+    await refetchCatalogQuery();
+  }, [refetchCatalogQuery]);
 
-  // Hydrate catalog from API once on mount (with transient retry)
   useEffect(() => {
-    const controller = new AbortController();
-    const reqId = ++catalogReqIdRef.current;
-    (async () => {
-      try {
-        const page = await fetchCatalogWithRetry(controller.signal);
-        if (controller.signal.aborted || reqId !== catalogReqIdRef.current) return;
-        setCatalogProducts(page.items);
-        setCatalogStatus('ready');
-      } catch (error) {
-        if (controller.signal.aborted || reqId !== catalogReqIdRef.current) return;
-        console.error('[catalog] failed to load products:', error);
-        setCatalogStatus('error');
-      }
-    })();
-    return () => {
-      controller.abort();
-    };
-  }, []);
+    if (catalogQuery.isError && catalogQuery.error) {
+      console.error('[catalog] failed to load products:', catalogQuery.error);
+    }
+  }, [catalogQuery.isError, catalogQuery.error]);
 
   // One-time D6 legacy storage cleanup + scope change resets
   useEffect(() => {
-    if (!authHydrated) return;
+    if (!authHydrated || !storefrontDataEnabled) return;
 
     if (!globalHydratedRef.current) {
       migrateBrowserStorageIfNeeded(DEFAULT_FAVORITE_IDS);
@@ -416,7 +415,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setAppliedPromo(null);
     }
     previousScopeRef.current = activeScopeKey;
-  }, [authHydrated, activeScopeKey, activeUserId, importGuestCartMutate, mergeFavoritesMutate]);
+  }, [
+    authHydrated,
+    storefrontDataEnabled,
+    activeScopeKey,
+    activeUserId,
+    importGuestCartMutate,
+    mergeFavoritesMutate,
+  ]);
 
   useEffect(() => {
     if (!promoCode) {
@@ -519,11 +525,20 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const syncProductRating = useCallback(
     (productId: string, rating: number, reviewCount: string) => {
-      setCatalogProducts((prev) =>
-        prev.map((p) => (p.id === productId ? { ...p, rating, reviewCount } : p))
+      queryClient.setQueryData<Paginated<EyewearProduct>>(
+        catalogKeys.list(CATALOG_PAGE_LIMIT),
+        (prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            items: prev.items.map((p) =>
+              p.id === productId ? { ...p, rating, reviewCount } : p
+            ),
+          };
+        }
       );
     },
-    []
+    [queryClient]
   );
 
   const addToCart = useCallback(

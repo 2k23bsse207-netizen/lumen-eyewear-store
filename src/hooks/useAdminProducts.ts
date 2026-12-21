@@ -17,6 +17,7 @@ import type {
   AdminProductUpdateInput,
   AdminProductWriteInput,
 } from '@/lib/adminProductShared';
+import { catalogKeys } from '@/hooks/useCatalog';
 
 export const adminProductKeys = {
   all: ['admin', 'products'] as const,
@@ -63,6 +64,7 @@ export function useCreateAdminProductMutation() {
     mutationFn: (input: AdminProductWriteInput) => apiAdminCreateProduct(input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminProductKeys.all });
+      void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'analytics'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-log'] });
     },
@@ -76,6 +78,7 @@ export function useUpdateAdminProductMutation() {
       apiAdminUpdateProduct(id, input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminProductKeys.all });
+      void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'analytics'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-log'] });
     },
@@ -88,6 +91,7 @@ export function useDeleteAdminProductMutation() {
     mutationFn: (id: string) => apiAdminDeleteProduct(id),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminProductKeys.all });
+      void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'analytics'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-log'] });
     },
@@ -101,6 +105,7 @@ export function useSetAdminProductStatusMutation() {
       apiAdminSetProductStatus(id, status),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminProductKeys.all });
+      void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'analytics'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-log'] });
     },
@@ -114,6 +119,7 @@ export function useRestockAdminProductMutation() {
       apiAdminRestockProduct(id, input),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminProductKeys.all });
+      void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'analytics'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-log'] });
     },

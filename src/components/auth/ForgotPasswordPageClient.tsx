@@ -29,13 +29,13 @@ export function ForgotPasswordPageClient() {
       <div className="space-y-2.5 pt-1">
         <Link
           href="/login"
-          className="block w-full text-center py-3 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] transition-colors"
+          className="w-full h-11 rounded-xl bg-[#054A50] text-white text-sm font-semibold hover:bg-[#03373C] transition-colors flex items-center justify-center"
         >
           Return to Sign In
         </Link>
         <Link
           href="/register"
-          className="block w-full text-center py-2.5 rounded-full border border-gray-300 bg-white text-xs font-bold text-gray-800 hover:border-[#054A50] hover:text-[#054A50] transition-colors"
+          className="w-full h-11 rounded-xl border border-slate-300 bg-white text-sm font-semibold text-slate-800 hover:border-[#054A50] hover:text-[#054A50] transition-colors flex items-center justify-center"
         >
           Create a New Account
         </Link>

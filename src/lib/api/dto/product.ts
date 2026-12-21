@@ -87,8 +87,12 @@ export function toProductDto(product: ProductRecord): EyewearProduct {
     categoryTags: [...product.categoryTags],
     swatches,
     description: product.description,
-    features: [...product.features],
-    specifications: { ...product.specifications },
+    features: [...(product.features ?? [])],
+    specifications: Object.fromEntries(
+      Object.entries(product.specifications ?? {}).filter(
+        ([, val]) => val !== undefined && val !== null && val !== ''
+      )
+    ) as EyewearProduct['specifications'],
     ...(product.stock !== undefined ? { stock: product.stock } : {}),
     ...(product.status !== undefined ? { status: product.status } : {}),
     ...(canonicalImageUrl ? { imageUrl: canonicalImageUrl } : {}),

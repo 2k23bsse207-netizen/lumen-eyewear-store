@@ -13,6 +13,7 @@ import {
   type AuthDeps,
 } from '@/lib/api/guards';
 import { createSession, SESSION_COOKIE_NAME } from '@/lib/api/session';
+import { isAiStudioDevPreview } from '@/lib/api/securityHeaders';
 import { apiOk, type ApiEnvelope } from '@/lib/api/response';
 import { hashPassword } from '@/lib/api/password';
 import { createMemoryAuthDeps, extractCookieValue } from './auth-routes.test';
@@ -102,7 +103,13 @@ describe('Admin auth: server-side login, logout, sessions & role checks', () => 
 
     const setCookie = res.headers.get('set-cookie') ?? '';
     assert.match(setCookie, /HttpOnly/i);
-    assert.match(setCookie, /SameSite=Lax/i);
+    if (isAiStudioDevPreview(process.env)) {
+      assert.match(setCookie, /SameSite=None/i);
+      assert.match(setCookie, /Secure/i);
+      assert.match(setCookie, /Partitioned/i);
+    } else {
+      assert.match(setCookie, /SameSite=Lax/i);
+    }
     assert.match(setCookie, /Path=\//i);
 
     const token = extractCookieValue(res, SESSION_COOKIE_NAME);

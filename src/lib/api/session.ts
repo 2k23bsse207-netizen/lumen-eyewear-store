@@ -1,5 +1,6 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { ServerEnvConfigError } from '@/config/serverEnv';
+import { isAiStudioDevPreview } from '@/lib/api/securityHeaders';
 
 export const SESSION_COOKIE_NAME = 'lumen_session';
 export const GUEST_SCOPE_COOKIE_NAME = 'lumen_guest_scope';
@@ -155,15 +156,39 @@ export interface CookieAttributes {
   httpOnly: boolean;
   secure: boolean;
   sameSite: 'lax' | 'strict' | 'none';
+  partitioned?: boolean;
   path: string;
   maxAge: number;
 }
 
-/** httpOnly + SameSite=Lax + Secure-in-production cookie flags (D3). */
-export function sessionCookieAttributes(ttlMs: number = SESSION_TTL_MS): CookieAttributes {
+/**
+ * httpOnly + SameSite=Lax + Secure-in-production cookie flags (D3).
+ *
+ * Inside the explicit Google AI Studio HTTPS dev preview iframe (cross-site
+ * parent `https://aistudio.google.com`), browsers drop `SameSite=Lax` cookies
+ * on `fetch()` and frame navigations. Only in that verified dev preview runtime
+ * do we issue `SameSite=None; Secure; Partitioned` (CHIPS) cookies; production
+ * and normal local development stay strictly `SameSite=Lax`.
+ */
+export function sessionCookieAttributes(
+  ttlMs: number = SESSION_TTL_MS,
+  env: Record<string, string | undefined> = process.env
+): CookieAttributes {
+  const isProd = env.NODE_ENV === 'production';
+  const usePreviewIframeCookie = !isProd && isAiStudioDevPreview(env);
+  if (usePreviewIframeCookie) {
+    return {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'none',
+      partitioned: true,
+      path: '/',
+      maxAge: Math.floor(ttlMs / 1000),
+    };
+  }
   return {
     httpOnly: true,
-    secure: process.env.NODE_ENV === 'production',
+    secure: isProd,
     sameSite: 'lax',
     path: '/',
     maxAge: Math.floor(ttlMs / 1000),

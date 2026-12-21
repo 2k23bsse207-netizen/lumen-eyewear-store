@@ -50,18 +50,18 @@ export interface FrameSwatch {
 }
 
 export interface FrameSpecifications {
-  frameWidthMm: number;
+  frameWidthMm?: number;
   lensWidthMm: number;
   bridgeWidthMm: number;
   templeLengthMm: number;
-  lensHeightMm: number;
-  weightGrams: number;
+  lensHeightMm?: number;
+  weightGrams?: number;
   sizeLabel: 'Narrow' | 'Medium' | 'Wide';
   material: string;
-  rimType: string;
-  nosePads: string;
-  springHinges: boolean;
-  pdRange: string;
+  rimType?: string;
+  nosePads?: string;
+  springHinges?: boolean;
+  pdRange?: string;
 }
 
 export interface EyewearProduct {

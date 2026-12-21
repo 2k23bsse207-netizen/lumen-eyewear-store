@@ -11,21 +11,38 @@ export function ProductSpecsSection({ product }: ProductSpecsSectionProps) {
   const { specifications: s } = product;
 
   const measurementTiles = [
-    { label: 'Frame Width', value: `${s.frameWidthMm} mm` },
+    ...(typeof s.frameWidthMm === 'number'
+      ? [{ label: 'Frame Width', value: `${s.frameWidthMm} mm` }]
+      : []),
     { label: 'Lens Width', value: `${s.lensWidthMm} mm` },
     { label: 'Bridge Width', value: `${s.bridgeWidthMm} mm` },
     { label: 'Temple Length', value: `${s.templeLengthMm} mm` },
-    { label: 'Lens Height', value: `${s.lensHeightMm} mm` },
-    { label: 'Frame Weight', value: `${s.weightGrams} g` },
+    ...(typeof s.lensHeightMm === 'number'
+      ? [{ label: 'Lens Height', value: `${s.lensHeightMm} mm` }]
+      : []),
+    ...(typeof s.weightGrams === 'number'
+      ? [{ label: 'Frame Weight', value: `${s.weightGrams} g` }]
+      : []),
   ];
 
   const specRows = [
-    { label: 'Size & Fit', value: `${s.sizeLabel} (PD ${s.pdRange})` },
-    { label: 'Material', value: s.material },
-    { label: 'Rim Style', value: s.rimType },
-    { label: 'Nose Pads', value: s.nosePads },
-    { label: 'Spring Hinges', value: s.springHinges ? 'Yes' : 'Standard Barrel' },
-    { label: 'Shape', value: product.shape.replace('-', ' ').toUpperCase() },
+    ...(s.sizeLabel
+      ? [
+          {
+            label: 'Size & Fit',
+            value: s.pdRange ? `${s.sizeLabel} (PD ${s.pdRange})` : s.sizeLabel,
+          },
+        ]
+      : []),
+    ...(s.material ? [{ label: 'Material', value: s.material }] : []),
+    ...(s.rimType ? [{ label: 'Rim Style', value: s.rimType }] : []),
+    ...(s.nosePads ? [{ label: 'Nose Pads', value: s.nosePads }] : []),
+    ...(typeof s.springHinges === 'boolean'
+      ? [{ label: 'Spring Hinges', value: s.springHinges ? 'Yes' : 'Standard Barrel' }]
+      : []),
+    ...(product.shape
+      ? [{ label: 'Shape', value: product.shape.replace('-', ' ').toUpperCase() }]
+      : []),
   ];
 
   return (
@@ -41,14 +58,16 @@ export function ProductSpecsSection({ product }: ProductSpecsSectionProps) {
             </p>
           </div>
 
-          <ul className="space-y-2.5">
-            {product.features.map((feat) => (
-              <li key={feat} className="flex items-start gap-2.5 text-sm text-gray-700">
-                <Check className="w-4 h-4 text-[#054A50] shrink-0 mt-0.5" />
-                <span>{feat}</span>
-              </li>
-            ))}
-          </ul>
+          {product.features.length > 0 && (
+            <ul className="space-y-2.5">
+              {product.features.map((feat) => (
+                <li key={feat} className="flex items-start gap-2.5 text-sm text-gray-700">
+                  <Check className="w-4 h-4 text-[#054A50] shrink-0 mt-0.5" />
+                  <span>{feat}</span>
+                </li>
+              ))}
+            </ul>
+          )}
 
           <div className="rounded-xl bg-[#F6F9FA] border border-gray-200/80 p-5 space-y-2">
             <div className="flex items-center gap-2 text-sm font-bold text-gray-950">
@@ -78,13 +97,17 @@ export function ProductSpecsSection({ product }: ProductSpecsSectionProps) {
                 role="img"
                 aria-label="Optical frame measurements diagram"
               >
-                <line x1="28" y1="18" x2="252" y2="18" stroke="#054A50" strokeWidth="1.5" />
-                <line x1="28" y1="13" x2="28" y2="23" stroke="#054A50" strokeWidth="1.5" />
-                <line x1="252" y1="13" x2="252" y2="23" stroke="#054A50" strokeWidth="1.5" />
-                <rect x="108" y="8" width="64" height="18" rx="4" fill="#E3F2F6" />
-                <text x="140" y="21" textAnchor="middle" fill="#054A50" fontSize="10" fontWeight="700">
-                  {s.frameWidthMm} mm
-                </text>
+                {typeof s.frameWidthMm === 'number' && (
+                  <>
+                    <line x1="28" y1="18" x2="252" y2="18" stroke="#054A50" strokeWidth="1.5" />
+                    <line x1="28" y1="13" x2="28" y2="23" stroke="#054A50" strokeWidth="1.5" />
+                    <line x1="252" y1="13" x2="252" y2="23" stroke="#054A50" strokeWidth="1.5" />
+                    <rect x="108" y="8" width="64" height="18" rx="4" fill="#E3F2F6" />
+                    <text x="140" y="21" textAnchor="middle" fill="#054A50" fontSize="10" fontWeight="700">
+                      {s.frameWidthMm} mm
+                    </text>
+                  </>
+                )}
 
                 <rect x="34" y="40" width="90" height="58" rx="14" stroke="#1F2937" strokeWidth="3.5" fill="#FFFFFF" />
                 <rect x="156" y="40" width="90" height="58" rx="14" stroke="#1F2937" strokeWidth="3.5" fill="#FFFFFF" />
@@ -100,13 +123,18 @@ export function ProductSpecsSection({ product }: ProductSpecsSectionProps) {
                   {s.bridgeWidthMm} mm
                 </text>
 
-                <line x1="201" y1="44" x2="201" y2="94" stroke="#054A50" strokeWidth="1.2" strokeDasharray="3 2" />
-                <text x="201" y="73" textAnchor="middle" fill="#054A50" fontSize="10" fontWeight="700">
-                  {s.lensHeightMm} mm
-                </text>
+                {typeof s.lensHeightMm === 'number' && (
+                  <>
+                    <line x1="201" y1="44" x2="201" y2="94" stroke="#054A50" strokeWidth="1.2" strokeDasharray="3 2" />
+                    <text x="201" y="73" textAnchor="middle" fill="#054A50" fontSize="10" fontWeight="700">
+                      {s.lensHeightMm} mm
+                    </text>
+                  </>
+                )}
 
                 <text x="140" y="128" textAnchor="middle" fill="#475569" fontSize="10" fontWeight="600">
-                  Temple Arm: {s.templeLengthMm} mm · Fit: {s.sizeLabel}
+                  Temple Arm: {s.templeLengthMm} mm
+                  {s.sizeLabel ? ` · Fit: ${s.sizeLabel}` : ''}
                 </text>
               </svg>
 

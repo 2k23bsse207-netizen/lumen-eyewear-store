@@ -31,6 +31,8 @@ import {
 } from '@/hooks/useAdminOps';
 import { AdminGuardLayout } from '@/components/admin/AdminGuardLayout';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { resolveSwatchOwnCoverImage } from '@/lib/productMedia';
+import { resolveVariantSku } from '@/lib/productVariants';
 
 type DatePreset = 'all' | 'today' | '7d' | '30d';
 
@@ -288,6 +290,9 @@ export function AdminOrdersClient() {
                         const key = `${item.productId}-${item.swatch.id}-${
                           item.customization?.configKey || item.lensOption
                         }`;
+                        const lineImageUrl =
+                          resolveSwatchOwnCoverImage(item.swatch) || item.imageUrl;
+                        const displaySku = resolveVariantSku(item.sku, item.swatch);
 
                         return (
                           <div
@@ -295,9 +300,9 @@ export function AdminOrdersClient() {
                             className="py-5 first:pt-1 last:pb-0 flex flex-col sm:flex-row gap-4"
                           >
                             <div className="w-28 h-20 rounded-xl bg-[#F5F9FA] border border-slate-200/80 p-2.5 flex items-center justify-center shrink-0 overflow-hidden">
-                              {item.imageUrl ? (
+                              {lineImageUrl ? (
                                 <img
-                                  src={item.imageUrl}
+                                  src={lineImageUrl}
                                   alt={item.name}
                                   referrerPolicy="no-referrer"
                                   className="w-full h-full object-contain"
@@ -325,7 +330,7 @@ export function AdminOrdersClient() {
                                       aria-hidden="true"
                                     />
                                     <span>
-                                      {item.swatch.name} · Qty {item.quantity} · SKU {item.sku}
+                                      {item.swatch.name} · Qty {item.quantity} · SKU {displaySku}
                                     </span>
                                   </p>
                                 </div>

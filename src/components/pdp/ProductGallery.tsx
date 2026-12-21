@@ -11,7 +11,7 @@ import {
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 import {
   formatEyewearAngleLabel,
-  resolveGalleryImagesForSwatch,
+  resolveStorefrontGallery,
 } from '@/lib/productMedia';
 
 export type GalleryViewId = 'front' | 'angled' | 'side' | 'tryon' | 'case';
@@ -19,6 +19,8 @@ export type GalleryViewId = 'front' | 'angled' | 'side' | 'tryon' | 'case';
 interface ProductGalleryProps {
   product: EyewearProduct;
   selectedSwatch: FrameSwatch;
+  /** When `false`, show the main product gallery; when `true`, prefer the selected variant's gallery. */
+  hasSelectedVariant?: boolean;
   selectedLensTint: LensTintType;
   isFavorite: boolean;
   onToggleFavorite: () => void;
@@ -49,6 +51,7 @@ type GallerySlide =
 export function ProductGallery({
   product,
   selectedSwatch,
+  hasSelectedVariant = true,
   selectedLensTint,
   isFavorite,
   onToggleFavorite,
@@ -56,15 +59,27 @@ export function ProductGallery({
   const [activeSlideId, setActiveSlideId] = useState<string | null>(null);
   const [failedUrls, setFailedUrls] = useState<Record<string, true>>({});
 
-  const swatchImages = useMemo(
-    () => resolveGalleryImagesForSwatch(product, selectedSwatch),
-    [product, selectedSwatch]
+  const galleryResolution = useMemo(
+    () =>
+      resolveStorefrontGallery(product, selectedSwatch, {
+        useVariantGallery: hasSelectedVariant,
+      }),
+    [product, selectedSwatch, hasSelectedVariant]
   );
 
-  const usablePhotoAssets = useMemo(
-    () => swatchImages.filter((asset) => !failedUrls[asset.url]),
-    [swatchImages, failedUrls]
-  );
+  const usablePhotoAssets = useMemo(() => {
+    const primary = galleryResolution.images.filter(
+      (asset) => !failedUrls[asset.url]
+    );
+    if (primary.length > 0) return primary;
+    return galleryResolution.fallbackImages.filter(
+      (asset) => !failedUrls[asset.url]
+    );
+  }, [galleryResolution, failedUrls]);
+
+  const showingVariantGallery =
+    galleryResolution.source === 'variant' &&
+    galleryResolution.images.some((asset) => !failedUrls[asset.url]);
 
   const slides: GallerySlide[] = useMemo(() => {
     if (usablePhotoAssets.length === 0) {
@@ -93,9 +108,10 @@ export function ProductGallery({
     return photoSlides;
   }, [usablePhotoAssets]);
 
+  const galleryResetKey = hasSelectedVariant ? selectedSwatch.id : 'main';
   useEffect(() => {
     setActiveSlideId((prev) => (prev === 'tryon' ? 'tryon' : null));
-  }, [product.id, selectedSwatch.id]);
+  }, [product.id, galleryResetKey]);
 
   const activeSlide =
     slides.find((s) => s.id === activeSlideId) || slides[0];
@@ -240,7 +256,12 @@ export function ProductGallery({
       return (
         <img
           src={slide.asset.url}
-          alt={slide.asset.alt || `${product.name} — ${selectedSwatch.name} (${slide.label})`}
+          alt={
+            slide.asset.alt ||
+            (showingVariantGallery
+              ? `${product.name} — ${selectedSwatch.name} (${slide.label})`
+              : `${product.name} (${slide.label})`)
+          }
           referrerPolicy="no-referrer"
           onError={() => markImageFailed(slide.asset.url)}
           className={
@@ -265,7 +286,9 @@ export function ProductGallery({
                 {product.badge}
               </span>
             )}
-            <span className="text-gray-500 font-medium">{selectedSwatch.name}</span>
+            {showingVariantGallery && (
+              <span className="text-gray-500 font-medium">{selectedSwatch.name}</span>
+            )}
           </div>
 
           <button
@@ -288,8 +311,13 @@ export function ProductGallery({
           <span className="inline-flex items-center gap-1.5 font-medium">
             <Maximize2 className="w-3.5 h-3.5 text-[#054A50]" />
             <span>
-              {activeSlide.label} · {product.specifications.sizeLabel} Fit (
-              {product.specifications.frameWidthMm} mm)
+              {activeSlide.label}
+              {product.specifications?.sizeLabel
+                ? ` · ${product.specifications.sizeLabel} Fit`
+                : ''}
+              {typeof product.specifications?.frameWidthMm === 'number'
+                ? ` (${product.specifications.frameWidthMm} mm)`
+                : ''}
             </span>
           </span>
 

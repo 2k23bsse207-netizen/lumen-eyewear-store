@@ -4,20 +4,22 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
+  AlertCircle,
   ArrowLeft,
   Boxes,
   CheckCircle2,
   ChevronDown,
   ExternalLink,
-  Image as ImageIcon,
   Loader2,
   Plus,
   Save,
-  Trash2,
+  Tag,
+  X,
 } from 'lucide-react';
 import type {
   EyewearProduct,
   FrameShape,
+  FrameSpecifications,
   FrameSwatch,
   LensTintType,
 } from '@/types/eyewear';
@@ -39,14 +41,13 @@ import {
 } from '@/hooks/useAdminProducts';
 import { AdminGuardLayout } from '@/components/admin/AdminGuardLayout';
 import {
-  DEFAULT_EYEWEAR_SWATCH,
-  EyewearFrameSVG,
-} from '@/components/ui/EyewearFrameSVG';
-import {
   ProductGalleryPanel,
   type MediaMetaDraft,
   type QueuedImage,
 } from '@/components/admin/product-editor/ProductGalleryPanel';
+import { EditorSectionCard } from '@/components/admin/product-editor/EditorSectionCard';
+import { FeaturesListEditor } from '@/components/admin/product-editor/FeaturesListEditor';
+import { VariantCard } from '@/components/admin/product-editor/VariantCard';
 import {
   apiAdminDeleteProductMedia,
   apiAdminReorderProductMedia,
@@ -86,20 +87,68 @@ const LENS_TINTS: { id: LensTintType; label: string }[] = [
   { id: 'rose-tint', label: 'Rose Fashion Tint' },
 ];
 
+/** Auto-derived from price/compare-at price; hidden from the manual picker. */
+const AUTO_DERIVED_TAGS = new Set(['on-sale', 'under-10', 'under-20', 'under-30']);
+
 const HEX_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
 
-const DEFAULT_SWATCHES: FrameSwatch[] = [
-  {
-    id: 'c1',
-    name: 'Classic Tortoise',
-    hex: '#6F411E',
-    secondaryHex: '#B87C44',
-    pattern: 'tortoise',
-  },
-  { id: 'c2', name: 'Jet Black', hex: '#18181B', pattern: 'solid' },
-];
+const KNOWN_TAG_SET = new Set<string>(
+  ADMIN_CATEGORY_TAG_OPTIONS.map((opt) => opt.tag)
+);
 
 type StockMode = 'pooled' | 'variant';
+
+type SectionId =
+  | 'section-info'
+  | 'section-description'
+  | 'section-images'
+  | 'section-pricing'
+  | 'section-variants'
+  | 'section-specs'
+  | 'section-categories';
+
+const SECTION_NAV: { id: SectionId; num: string; label: string }[] = [
+  { id: 'section-info', num: '01', label: 'Information' },
+  { id: 'section-description', num: '02', label: 'Description' },
+  { id: 'section-images', num: '03', label: 'Main Images' },
+  { id: 'section-pricing', num: '04', label: 'Pricing & Stock' },
+  { id: 'section-variants', num: '05', label: 'Colour Variants' },
+  { id: 'section-specs', num: '06', label: 'Specifications' },
+  { id: 'section-categories', num: '07', label: 'Categories' },
+];
+
+function errorKeyToSection(key: string): {
+  sectionId: SectionId;
+  swatchId?: string;
+} {
+  if (key === 'name' || key === 'slug') return { sectionId: 'section-info' };
+  if (key === 'description') return { sectionId: 'section-description' };
+  if (key === 'price' || key === 'originalPrice' || key === 'sku' || key === 'stock') {
+    return { sectionId: 'section-pricing' };
+  }
+  if (
+    key === 'shape' ||
+    key === 'sizeLabel' ||
+    key === 'material' ||
+    key === 'lensWidthMm' ||
+    key === 'bridgeWidthMm' ||
+    key === 'templeLengthMm' ||
+    key === 'frameWidthMm' ||
+    key === 'lensHeightMm' ||
+    key === 'weightGrams'
+  ) {
+    return { sectionId: 'section-specs' };
+  }
+  if (key === 'categoryTags') return { sectionId: 'section-categories' };
+  if (key === 'swatches') return { sectionId: 'section-variants' };
+  if (key.startsWith('swatch-')) {
+    return { sectionId: 'section-variants', swatchId: key.slice('swatch-'.length) };
+  }
+  if (key.startsWith('stock-')) {
+    return { sectionId: 'section-variants', swatchId: key.slice('stock-'.length) };
+  }
+  return { sectionId: 'section-info' };
+}
 
 function toSlug(value: string): string {
   return value
@@ -115,6 +164,10 @@ function makeSwatchId(): string {
 
 function makeQueueKey(): string {
   return `q-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function isAutoDraftToken(value: string, prefix: 'draft-' | 'DRAFT-'): boolean {
+  return value.startsWith(prefix) && value.length === prefix.length + 8;
 }
 
 interface ProductEditorPageClientProps {
@@ -137,51 +190,63 @@ export function ProductEditorPageClient({
   const [savedProduct, setSavedProduct] = useState<EyewearProduct | null>(null);
   const [hydratedId, setHydratedId] = useState<string | null>(null);
 
+  // --- Clean empty initial state for new products (zero dummy data) --------
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const [slugTouched, setSlugTouched] = useState(false);
   const [sku, setSku] = useState('');
   const [brandLine, setBrandLine] = useState('Lumen Studio');
-  const [price, setPrice] = useState('29.95');
-  const [originalPrice, setOriginalPrice] = useState('');
-  const [stock, setStock] = useState('25');
-  const [stockMode, setStockMode] = useState<StockMode>('pooled');
-  const [status, setStatus] = useState<'active' | 'inactive'>('inactive');
-  const [shape, setShape] = useState<FrameShape>('round');
-  const [lensType, setLensType] = useState<LensTintType>('clear');
   const [badge, setBadge] = useState('');
   const [deliveryNote, setDeliveryNote] = useState('Ships in 48 hours');
+
   const [description, setDescription] = useState('');
-  const [featuresText, setFeaturesText] = useState(
-    'Acetate frame construction\nPrescription ready for single-vision and progressive lenses\nIncludes protective hard case and microfiber cleaning cloth'
-  );
-  const [categoryTags, setCategoryTags] = useState<string[]>(['eyeglasses']);
+  const [featuresText, setFeaturesText] = useState('');
+
+  const [price, setPrice] = useState('');
+  const [originalPrice, setOriginalPrice] = useState('');
+  const [stock, setStock] = useState('');
+  const [stockMode, setStockMode] = useState<StockMode>('pooled');
+  const [status, setStatus] = useState<'active' | 'inactive'>('inactive');
+
+  const [swatches, setSwatches] = useState<FrameSwatch[]>([]);
+  const [openSwatches, setOpenSwatches] = useState<string[]>([]);
+
+  // Essential specifications (empty until entered)
+  const [shape, setShape] = useState<FrameShape | ''>('');
+  const [lensType, setLensType] = useState<LensTintType>('clear');
+  const [sizeLabel, setSizeLabel] = useState<'Narrow' | 'Medium' | 'Wide' | ''>('');
+  const [material, setMaterial] = useState('');
+  const [lensWidthMm, setLensWidthMm] = useState('');
+  const [bridgeWidthMm, setBridgeWidthMm] = useState('');
+  const [templeLengthMm, setTempleLengthMm] = useState('');
+
+  // Advanced specifications (genuinely optional, collapsed by default)
+  const [frameWidthMm, setFrameWidthMm] = useState('');
+  const [lensHeightMm, setLensHeightMm] = useState('');
+  const [weightGrams, setWeightGrams] = useState('');
+  const [pdRange, setPdRange] = useState('');
+  const [rimType, setRimType] = useState('');
+  const [nosePads, setNosePads] = useState('');
+  const [springHinges, setSpringHinges] = useState<'unset' | 'yes' | 'no'>('unset');
+
+  const [categoryTags, setCategoryTags] = useState<string[]>([]);
   const [customTagInput, setCustomTagInput] = useState('');
-  const [sizeLabel, setSizeLabel] = useState<'Narrow' | 'Medium' | 'Wide'>('Medium');
-  const [material, setMaterial] = useState('Acetate');
-  const [rimType, setRimType] = useState('Full Rim');
-  const [nosePads, setNosePads] = useState('Integrated Saddle Bridge');
-  const [springHinges, setSpringHinges] = useState(true);
-  const [pdRange, setPdRange] = useState('57–75 mm');
-  const [frameWidthMm, setFrameWidthMm] = useState('138');
-  const [lensWidthMm, setLensWidthMm] = useState('50');
-  const [bridgeWidthMm, setBridgeWidthMm] = useState('19');
-  const [templeLengthMm, setTempleLengthMm] = useState('145');
-  const [lensHeightMm, setLensHeightMm] = useState('41');
-  const [weightGrams, setWeightGrams] = useState('18');
-  const [swatches, setSwatches] = useState<FrameSwatch[]>(() =>
-    DEFAULT_SWATCHES.map((sw) => ({ ...sw }))
-  );
-  const [openSwatches, setOpenSwatches] = useState<string[]>(['c1']);
+
+  // Progressive disclosure toggles (quiet defaults)
+  const [showMerchandising, setShowMerchandising] = useState(false);
+  const [showFeatures, setShowFeatures] = useState(false);
+  const [showAdvancedSpecs, setShowAdvancedSpecs] = useState(false);
+  const [showExtraTags, setShowExtraTags] = useState(false);
+  const [showMatchedCollections, setShowMatchedCollections] = useState(false);
+
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [savePhase, setSavePhase] = useState<'idle' | 'product' | 'uploads'>(
-    'idle'
-  );
+  const [savePhase, setSavePhase] = useState<'idle' | 'product' | 'uploads'>('idle');
   const [queued, setQueued] = useState<QueuedImage[]>([]);
   const [metaDrafts, setMetaDrafts] = useState<Record<string, MediaMetaDraft>>({});
+  const [pendingPooledSwitch, setPendingPooledSwitch] = useState(false);
   const [mediaError, setMediaError] = useState<{
     scope: 'product' | string;
     message: string;
@@ -193,52 +258,71 @@ export function ProductEditorPageClient({
     if (!p || hydratedId === p.id) return;
     setSavedProduct(p);
     setHydratedId(p.id);
-    setName(p.name);
-    setSlug(p.slug);
-    setSlugTouched(true);
-    setSku(p.sku);
-    setBrandLine(p.brandLine);
-    setPrice(p.price.toFixed(2));
+
+    const isUntitledDraft =
+      p.status === 'inactive' &&
+      p.name === 'Untitled Draft' &&
+      isAutoDraftToken(p.slug, 'draft-');
+    setName(isUntitledDraft ? '' : p.name);
+    setSlug(isAutoDraftToken(p.slug, 'draft-') ? '' : p.slug);
+    setSlugTouched(!isAutoDraftToken(p.slug, 'draft-'));
+    setSku(isAutoDraftToken(p.sku, 'DRAFT-') ? '' : p.sku);
+
+    setBrandLine(p.brandLine || 'Lumen Studio');
+    setBadge(p.badge ?? '');
+    setDeliveryNote(p.deliveryNote || 'Ships in 48 hours');
+    if (p.badge || (p.brandLine && p.brandLine !== 'Lumen Studio')) {
+      setShowMerchandising(true);
+    }
+
+    setDescription(p.description ?? '');
+    const loadedFeatures = p.features ?? [];
+    setFeaturesText(loadedFeatures.join('\n'));
+    if (loadedFeatures.length > 0) setShowFeatures(true);
+
+    setPrice(typeof p.price === 'number' && p.price > 0 ? p.price.toFixed(2) : '');
     setOriginalPrice(
       typeof p.originalPrice === 'number' ? p.originalPrice.toFixed(2) : ''
     );
-    setStock(String(p.stock ?? 0));
+    setStock(typeof p.stock === 'number' && p.stock > 0 ? String(p.stock) : p.status === 'active' ? String(p.stock ?? 0) : '');
     setStockMode(hasVariantStock(p) ? 'variant' : 'pooled');
-    setStatus(p.status ?? 'active');
-    setShape(p.shape);
+    setStatus(p.status ?? 'inactive');
+
+    const specs = p.specifications ?? ({} as Partial<FrameSpecifications>);
+    setShape(p.shape ?? '');
     setLensType(p.lensType ?? 'clear');
-    setBadge(p.badge ?? '');
-    setDeliveryNote(p.deliveryNote ?? 'Ships in 48 hours');
-    setDescription(p.description ?? '');
-    setFeaturesText((p.features ?? []).join('\n'));
-    setCategoryTags([...(p.categoryTags ?? ['eyeglasses'])]);
-    setSizeLabel(p.specifications.sizeLabel);
-    setMaterial(p.specifications.material);
-    setRimType(p.specifications.rimType);
-    setNosePads(p.specifications.nosePads);
-    setSpringHinges(Boolean(p.specifications.springHinges));
-    setPdRange(p.specifications.pdRange);
-    setFrameWidthMm(String(p.specifications.frameWidthMm));
-    setLensWidthMm(String(p.specifications.lensWidthMm));
-    setBridgeWidthMm(String(p.specifications.bridgeWidthMm));
-    setTempleLengthMm(String(p.specifications.templeLengthMm));
-    setLensHeightMm(String(p.specifications.lensHeightMm));
-    setWeightGrams(String(p.specifications.weightGrams));
-    setSwatches(
-      p.swatches.length > 0
-        ? p.swatches.map((sw) => ({
-            ...sw,
-            images: sw.images ? sw.images.map((img) => ({ ...img })) : undefined,
-          }))
-        : DEFAULT_SWATCHES.map((sw) => ({ ...sw }))
+    setSizeLabel(specs.sizeLabel ?? '');
+    setMaterial(specs.material ?? '');
+    setLensWidthMm(typeof specs.lensWidthMm === 'number' ? String(specs.lensWidthMm) : '');
+    setBridgeWidthMm(typeof specs.bridgeWidthMm === 'number' ? String(specs.bridgeWidthMm) : '');
+    setTempleLengthMm(typeof specs.templeLengthMm === 'number' ? String(specs.templeLengthMm) : '');
+
+    setFrameWidthMm(typeof specs.frameWidthMm === 'number' ? String(specs.frameWidthMm) : '');
+    setLensHeightMm(typeof specs.lensHeightMm === 'number' ? String(specs.lensHeightMm) : '');
+    setWeightGrams(typeof specs.weightGrams === 'number' ? String(specs.weightGrams) : '');
+    setPdRange(specs.pdRange ?? '');
+    setRimType(specs.rimType ?? '');
+    setNosePads(specs.nosePads ?? '');
+    setSpringHinges(
+      typeof specs.springHinges === 'boolean'
+        ? specs.springHinges
+          ? 'yes'
+          : 'no'
+        : 'unset'
     );
-    setOpenSwatches(p.swatches[0] ? [p.swatches[0].id] : []);
+
+    setCategoryTags([...(p.categoryTags ?? [])]);
+    setSwatches(
+      (p.swatches ?? []).map((sw) => ({
+        ...sw,
+        images: sw.images ? sw.images.map((img) => ({ ...img })) : undefined,
+      }))
+    );
+    setOpenSwatches([]);
     setBaselineEpoch((epoch) => epoch + 1);
   }, [productQuery.data?.product, hydratedId]);
 
   // --- Unsaved-changes tracking -------------------------------------------
-  // Serialized form values only: image assets are persisted immediately by the
-  // media endpoints, so they never count as "unsaved".
   const serializeCurrent = () =>
     JSON.stringify({
       name,
@@ -246,6 +330,10 @@ export function ProductEditorPageClient({
       slugTouched,
       sku,
       brandLine,
+      badge,
+      deliveryNote,
+      description,
+      featuresText,
       price,
       originalPrice,
       stock,
@@ -253,23 +341,19 @@ export function ProductEditorPageClient({
       status,
       shape,
       lensType,
-      badge,
-      deliveryNote,
-      description,
-      featuresText,
-      categoryTags,
       sizeLabel,
       material,
-      rimType,
-      nosePads,
-      springHinges,
-      pdRange,
-      frameWidthMm,
       lensWidthMm,
       bridgeWidthMm,
       templeLengthMm,
+      frameWidthMm,
       lensHeightMm,
       weightGrams,
+      pdRange,
+      rimType,
+      nosePads,
+      springHinges,
+      categoryTags,
       swatches: swatches.map((sw) => ({
         id: sw.id,
         name: sw.name,
@@ -283,7 +367,6 @@ export function ProductEditorPageClient({
     });
 
   const [baselineEpoch, setBaselineEpoch] = useState(0);
-  // null until the first capture; avoids a "dirty" flash before hydration.
   const baselineRef = useRef<string | null>(null);
   useEffect(() => {
     baselineRef.current = serializeCurrent();
@@ -292,7 +375,9 @@ export function ProductEditorPageClient({
 
   const dirty =
     baselineRef.current !== null &&
-    (queued.length > 0 || serializeCurrent() !== baselineRef.current);
+    (queued.length > 0 ||
+      Object.keys(metaDrafts).length > 0 ||
+      serializeCurrent() !== baselineRef.current);
 
   useEffect(() => {
     if (!dirty) return;
@@ -311,48 +396,113 @@ export function ProductEditorPageClient({
   };
 
   // --- Derived values -------------------------------------------------------
-  const parsedPriceNum = Number(price);
+  const parsedPriceNum = price.trim() ? Number(price) : 0;
+  const safeBasePrice = Number.isFinite(parsedPriceNum) ? parsedPriceNum : 0;
   const parsedOrigNum = originalPrice.trim() ? Number(originalPrice) : null;
 
-  const matchingCollections = useMemo(
-    () =>
-      getMatchingCollectionsForProduct({
-        price: Number.isFinite(parsedPriceNum) ? parsedPriceNum : 0,
-        originalPrice:
-          parsedOrigNum !== null && Number.isFinite(parsedOrigNum)
-            ? parsedOrigNum
-            : undefined,
-        shape,
-        lensType,
-        categoryTags,
-      }),
-    [parsedPriceNum, parsedOrigNum, shape, lensType, categoryTags]
-  );
+  const matchingCollections = useMemo(() => {
+    if (!shape) return [];
+    return getMatchingCollectionsForProduct({
+      price: safeBasePrice,
+      originalPrice:
+        parsedOrigNum !== null && Number.isFinite(parsedOrigNum)
+          ? parsedOrigNum
+          : undefined,
+      shape,
+      lensType,
+      categoryTags,
+    });
+  }, [safeBasePrice, parsedOrigNum, shape, lensType, categoryTags]);
 
   const groupedTags = useMemo(() => {
-    const groups: Record<'category' | 'merchandising' | 'collection', typeof ADMIN_CATEGORY_TAG_OPTIONS[number][]> = {
+    const groups: Record<
+      'category' | 'merchandising' | 'collection',
+      (typeof ADMIN_CATEGORY_TAG_OPTIONS)[number][]
+    > = {
       category: [],
       merchandising: [],
       collection: [],
     };
     for (const opt of ADMIN_CATEGORY_TAG_OPTIONS) {
+      if (opt.group === 'merchandising' && AUTO_DERIVED_TAGS.has(opt.tag)) {
+        continue;
+      }
       groups[opt.group].push(opt);
     }
     return groups;
   }, []);
+
+  const primaryTagSet = useMemo(
+    () => new Set(groupedTags.category.map((opt) => opt.tag)),
+    [groupedTags.category]
+  );
+
+  const selectedExtraTags = useMemo(
+    () => categoryTags.filter((tag) => !primaryTagSet.has(tag) && tag !== shape),
+    [categoryTags, primaryTagSet, shape]
+  );
+
+  const customTags = useMemo(
+    () => categoryTags.filter((tag) => !KNOWN_TAG_SET.has(tag) && !SHAPES.includes(tag as FrameShape)),
+    [categoryTags]
+  );
 
   const swatchStockValid = (sw: FrameSwatch) =>
     typeof sw.stock === 'number' &&
     Number.isInteger(sw.stock) &&
     sw.stock >= 0;
 
+  const variantStockSetCount = swatches.filter(swatchStockValid).length;
   const variantStockTotal = swatches.reduce(
     (sum, sw) => sum + (swatchStockValid(sw) ? (sw.stock as number) : 0),
     0
   );
-  const variantStockComplete = swatches.every(swatchStockValid);
+  const variantStockComplete = swatches.length > 0 && swatches.every(swatchStockValid);
 
-  const errorCount = Object.keys(errors).length;
+  const advancedSpecCount = [
+    frameWidthMm,
+    lensHeightMm,
+    weightGrams,
+    pdRange,
+    rimType,
+    nosePads,
+    springHinges !== 'unset' ? springHinges : '',
+  ].filter((v) => v.trim().length > 0).length;
+
+  const errorEntries = Object.entries(errors);
+  const errorCount = errorEntries.length;
+
+  const sectionErrorCounts = useMemo(() => {
+    const counts: Partial<Record<SectionId, number>> = {};
+    for (const key of Object.keys(errors)) {
+      const { sectionId } = errorKeyToSection(key);
+      counts[sectionId] = (counts[sectionId] ?? 0) + 1;
+    }
+    return counts;
+  }, [errors]);
+
+  const jumpToIssue = (errorKey: string) => {
+    const { sectionId, swatchId } = errorKeyToSection(errorKey);
+    if (errorKey === 'frameWidthMm' || errorKey === 'lensHeightMm' || errorKey === 'weightGrams') {
+      setShowAdvancedSpecs(true);
+    }
+    if (swatchId) {
+      setOpenSwatches((prev) =>
+        prev.includes(swatchId) ? prev : [...prev, swatchId]
+      );
+      window.setTimeout(() => {
+        document
+          .getElementById(`variant-card-${swatchId}`)
+          ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 40);
+      return;
+    }
+    window.setTimeout(() => {
+      document
+        .getElementById(sectionId)
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 40);
+  };
 
   // --- Small form handlers -------------------------------------------------
   const toggleTag = (tag: string) => {
@@ -364,7 +514,9 @@ export function ProductEditorPageClient({
   const addCustomTag = () => {
     const normalized = toSlug(customTagInput);
     if (!normalized) return;
-    setCategoryTags((prev) => (prev.includes(normalized) ? prev : [...prev, normalized]));
+    setCategoryTags((prev) =>
+      prev.includes(normalized) ? prev : [...prev, normalized]
+    );
     setCustomTagInput('');
   };
 
@@ -374,13 +526,19 @@ export function ProductEditorPageClient({
       ...prev,
       {
         id,
-        name: `Color ${prev.length + 1}`,
-        hex: '#054A50',
+        name: '',
+        hex: '',
         pattern: 'solid',
         ...(stockMode === 'variant' ? { stock: undefined } : {}),
       },
     ]);
     setOpenSwatches((prev) => [...prev, id]);
+    setErrors((prev) => {
+      if (!prev.swatches) return prev;
+      const next = { ...prev };
+      delete next.swatches;
+      return next;
+    });
   };
 
   const updateSwatch = (index: number, patch: Partial<FrameSwatch>) => {
@@ -390,11 +548,9 @@ export function ProductEditorPageClient({
   };
 
   const removeSwatch = (index: number) => {
-    if (swatches.length <= 1) return;
     const target = swatches[index];
     setSwatches((prev) => prev.filter((_, idx) => idx !== index));
     if (target) {
-      // Drop queued uploads that targeted the removed colour.
       setQueued((prev) => {
         const doomed = prev.filter((q) => q.scope === target.id);
         doomed.forEach((q) => URL.revokeObjectURL(q.previewUrl));
@@ -410,63 +566,170 @@ export function ProductEditorPageClient({
     );
   };
 
+  const allSwatchesExpanded =
+    swatches.length > 0 && swatches.every((sw) => openSwatches.includes(sw.id));
+
+  const toggleAllSwatches = () => {
+    setOpenSwatches(allSwatchesExpanded ? [] : swatches.map((sw) => sw.id));
+  };
+
   const handleStockModeChange = (mode: StockMode) => {
     if (mode === stockMode) return;
-    // Both directions reset quantities: pooled strips them, variant mode
-    // requires explicit entry (no silent zeros could zero out the product).
+    if (mode === 'pooled') {
+      const hasEnteredVariantStock = swatches.some(
+        (sw) => typeof sw.stock === 'number' && Number.isFinite(sw.stock)
+      );
+      if (hasEnteredVariantStock) {
+        setPendingPooledSwitch(true);
+        return;
+      }
+    }
+    setPendingPooledSwitch(false);
     setSwatches((prev) => prev.map((sw) => ({ ...sw, stock: undefined })));
     setStockMode(mode);
   };
 
+  const confirmPooledStockSwitch = () => {
+    setPendingPooledSwitch(false);
+    setSwatches((prev) => prev.map((sw) => ({ ...sw, stock: undefined })));
+    setErrors((prev) => {
+      const next = { ...prev };
+      for (const key of Object.keys(next)) {
+        if (key.startsWith('stock-')) delete next[key];
+      }
+      return next;
+    });
+    setStockMode('pooled');
+  };
+
   // --- Validation + payload -------------------------------------------------
-  const validateDraft = (): {
+  const parseOptionalNumber = (raw: string): number | undefined => {
+    const trimmed = raw.trim();
+    if (!trimmed) return undefined;
+    const num = Number(trimmed);
+    return Number.isFinite(num) ? num : undefined;
+  };
+
+  const validateForSave = (
+    effectiveStatus: 'active' | 'inactive'
+  ): {
     nextErrors: Record<string, string>;
     cleanedSwatches: AdminProductSwatchInput[];
   } => {
+    const isPublishing = effectiveStatus === 'active';
     const nextErrors: Record<string, string> = {};
-    const pPrice = Number(price);
+    const pPrice = price.trim() ? Number(price) : undefined;
     const pOrig = originalPrice.trim() ? Number(originalPrice) : undefined;
-    const pStock = Number(stock);
+    const pStock = stock.trim() ? Number(stock) : undefined;
 
-    if (!name.trim()) nextErrors.name = 'Product name is required.';
-    if (!slug.trim() || !toSlug(slug)) nextErrors.slug = 'URL slug is required.';
-    if (!sku.trim()) nextErrors.sku = 'Primary SKU is required.';
-    if (!description.trim()) nextErrors.description = 'Description is required.';
-    if (!Number.isFinite(pPrice) || pPrice <= 0) {
-      nextErrors.price = 'Price must be greater than $0.';
-    }
-    if (pOrig !== undefined && (!Number.isFinite(pOrig) || pOrig <= pPrice)) {
-      nextErrors.originalPrice = 'Compare-at price must exceed active price.';
-    }
-    if (stockMode === 'pooled' && isNew && (!Number.isInteger(pStock) || pStock < 0)) {
-      nextErrors.stock = 'Initial stock must be a non-negative whole number.';
-    }
-    if (categoryTags.length === 0) {
-      nextErrors.categoryTags = 'Select at least one category or collection tag.';
+    if (isPublishing) {
+      if (!name.trim()) nextErrors.name = 'Product name is required.';
+      if (!slug.trim() || !toSlug(slug)) nextErrors.slug = 'URL slug is required.';
+      if (!sku.trim()) nextErrors.sku = 'Primary SKU is required.';
+      if (!description.trim()) nextErrors.description = 'Description is required.';
+      if (pPrice === undefined || !Number.isFinite(pPrice) || pPrice <= 0) {
+        nextErrors.price = 'Enter a base price greater than $0.';
+      }
+      if (!shape) nextErrors.shape = 'Select a frame shape.';
+      if (!sizeLabel) nextErrors.sizeLabel = 'Select a size fit.';
+      if (!material.trim()) nextErrors.material = 'Enter the frame material.';
+      if (!lensWidthMm.trim() || !Number.isFinite(Number(lensWidthMm))) {
+        nextErrors.lensWidthMm = 'Enter lens width (mm).';
+      }
+      if (!bridgeWidthMm.trim() || !Number.isFinite(Number(bridgeWidthMm))) {
+        nextErrors.bridgeWidthMm = 'Enter bridge width (mm).';
+      }
+      if (!templeLengthMm.trim() || !Number.isFinite(Number(templeLengthMm))) {
+        nextErrors.templeLengthMm = 'Enter temple length (mm).';
+      }
+      if (categoryTags.length === 0) {
+        nextErrors.categoryTags = 'Select at least one category.';
+      }
+      if (swatches.length === 0) {
+        nextErrors.swatches = 'Add at least one colour variant before publishing.';
+      }
+      if (
+        stockMode === 'pooled' &&
+        isNew &&
+        pStock !== undefined &&
+        (!Number.isInteger(pStock) || pStock < 0)
+      ) {
+        nextErrors.stock = 'Stock must be a non-negative whole number.';
+      }
+    } else {
+      // Draft mode: only catch clearly malformed numbers that were entered.
+      if (pPrice !== undefined && (!Number.isFinite(pPrice) || pPrice < 0)) {
+        nextErrors.price = 'Price cannot be negative.';
+      }
+      if (pStock !== undefined && (!Number.isInteger(pStock) || pStock < 0)) {
+        nextErrors.stock = 'Stock must be a whole number.';
+      }
     }
 
+    if (
+      pOrig !== undefined &&
+      pPrice !== undefined &&
+      pPrice > 0 &&
+      (!Number.isFinite(pOrig) || pOrig <= pPrice)
+    ) {
+      nextErrors.originalPrice = 'Compare-at price must be higher than base price.';
+    }
+
+    // Check optional numeric range sanity when filled in
+    const checkRange = (
+      raw: string,
+      key: string,
+      label: string,
+      min: number,
+      max: number
+    ) => {
+      if (!raw.trim()) return;
+      const val = Number(raw);
+      if (!Number.isFinite(val) || val < min || val > max) {
+        nextErrors[key] = `${label} must be between ${min} and ${max}.`;
+      }
+    };
+    checkRange(lensWidthMm, 'lensWidthMm', 'Lens width', 30, 90);
+    checkRange(bridgeWidthMm, 'bridgeWidthMm', 'Bridge width', 10, 35);
+    checkRange(templeLengthMm, 'templeLengthMm', 'Temple length', 100, 180);
+    checkRange(frameWidthMm, 'frameWidthMm', 'Frame width', 80, 200);
+    checkRange(lensHeightMm, 'lensHeightMm', 'Lens height', 20, 80);
+    checkRange(weightGrams, 'weightGrams', 'Weight', 1, 150);
+
+    // Validate variants (for drafts, skip incomplete blank variants unless they have malformed data)
     const cleanedSwatches: AdminProductSwatchInput[] = [];
     const seenIds = new Set<string>();
     const seenSkus = new Set<string>();
     swatches.forEach((sw, idx) => {
       const id = sw.id.trim() || `c-${idx + 1}`;
-      const label = sw.name.trim() || `Color ${idx + 1}`;
+      const label = sw.name.trim();
+      const hex = sw.hex.trim();
+
       if (seenIds.has(id)) {
-        nextErrors[`swatch-${sw.id}`] = `Duplicate colour id "${id}".`;
+        nextErrors[`swatch-${sw.id}`] = `Duplicate variant id "${id}".`;
         return;
       }
       seenIds.add(id);
 
-      const hex = sw.hex.trim();
-      if (!HEX_COLOR_PATTERN.test(hex)) {
-        nextErrors[`swatch-${sw.id}`] = `${label} needs a valid #RRGGBB colour.`;
+      if (!label) {
+        nextErrors[`swatch-${sw.id}`] = isPublishing
+          ? `Variant ${idx + 1} needs a colour name.`
+          : `Enter a colour name for Variant ${idx + 1} (or remove it) before saving.`;
         return;
       }
+      if (!HEX_COLOR_PATTERN.test(hex)) {
+        nextErrors[`swatch-${sw.id}`] = isPublishing
+          ? `${label || `Variant ${idx + 1}`} needs a valid #RRGGBB colour.`
+          : `${label} needs a valid #RRGGBB colour (or remove it) before saving.`;
+        return;
+      }
+
       const secondaryHex = sw.secondaryHex?.trim() || undefined;
       if (secondaryHex && !HEX_COLOR_PATTERN.test(secondaryHex)) {
         nextErrors[`swatch-${sw.id}`] = `${label} secondary colour must be #RRGGBB.`;
         return;
       }
+
       const swSku = sw.sku?.trim() || undefined;
       if (swSku) {
         const key = swSku.toLowerCase();
@@ -476,17 +739,27 @@ export function ProductEditorPageClient({
         }
         seenSkus.add(key);
       }
+
       const delta =
         typeof sw.priceDelta === 'number' && Number.isFinite(sw.priceDelta)
           ? sw.priceDelta
           : undefined;
-      if (delta !== undefined && pPrice + delta < 0.01) {
-        nextErrors[`swatch-${sw.id}`] = `${label}'s price adjustment would drop price below $0.01.`;
+      if (
+        isPublishing &&
+        delta !== undefined &&
+        pPrice !== undefined &&
+        pPrice + delta < 0.01
+      ) {
+        nextErrors[`swatch-${sw.id}`] = `${label} price adjustment would drop price below $0.01.`;
         return;
       }
 
       if (stockMode === 'variant' && !swatchStockValid(sw)) {
-        nextErrors[`stock-${sw.id}`] = `Set a whole-number stock quantity for ${label}.`;
+        if (isPublishing) {
+          nextErrors[`stock-${sw.id}`] = `Set a stock quantity for ${label}.`;
+          return;
+        }
+        nextErrors[`stock-${sw.id}`] = `Set a stock quantity for ${label} (or switch to Pooled stock) before saving.`;
         return;
       }
 
@@ -507,6 +780,18 @@ export function ProductEditorPageClient({
       });
     });
 
+    // Guard all-or-nothing variant stock invariant without silently stripping entered quantities.
+    if (!isPublishing && stockMode === 'variant' && cleanedSwatches.length > 0) {
+      const withStock = cleanedSwatches.filter((sw) => typeof sw.stock === 'number').length;
+      if (withStock > 0 && withStock !== cleanedSwatches.length) {
+        for (const sw of cleanedSwatches) {
+          if (typeof sw.stock !== 'number') {
+            nextErrors[`stock-${sw.id}`] = `Set a stock quantity for ${sw.name} (or switch to Pooled stock) before saving.`;
+          }
+        }
+      }
+    }
+
     return { nextErrors, cleanedSwatches };
   };
 
@@ -514,30 +799,67 @@ export function ProductEditorPageClient({
     cleanedSwatches: AdminProductSwatchInput[],
     effectiveStatus: 'active' | 'inactive'
   ): AdminProductWriteInput => {
-    const pPrice = Number(price);
-    const pOrig = originalPrice.trim() ? Number(originalPrice) : undefined;
-    const pStock = Number(stock);
+    const pPrice = parseOptionalNumber(price);
+    const pOrig = parseOptionalNumber(originalPrice);
+    const pStock = parseOptionalNumber(stock);
 
-    const baseTags = new Set(categoryTags.map((t) => t.trim().toLowerCase()).filter(Boolean));
-    baseTags.add(shape);
-    if (pOrig && pOrig > pPrice) baseTags.add('on-sale');
+    const baseTags = new Set(
+      categoryTags.map((t) => t.trim().toLowerCase()).filter(Boolean)
+    );
+    if (shape) baseTags.add(shape);
+    if (pOrig && pPrice && pOrig > pPrice) baseTags.add('on-sale');
+
+    const prevSpecs = savedProduct?.specifications;
+    const specifications: Record<string, unknown> = {};
+    const lw = parseOptionalNumber(lensWidthMm);
+    const bw = parseOptionalNumber(bridgeWidthMm);
+    const tl = parseOptionalNumber(templeLengthMm);
+    const fw = parseOptionalNumber(frameWidthMm);
+    const lh = parseOptionalNumber(lensHeightMm);
+    const wg = parseOptionalNumber(weightGrams);
+
+    const setSpec = (key: keyof FrameSpecifications, val: unknown) => {
+      if (val !== undefined && val !== '') {
+        specifications[key] = val;
+      } else if (prevSpecs && prevSpecs[key] !== undefined && prevSpecs[key] !== null) {
+        specifications[key] = null;
+      }
+    };
+
+    setSpec('sizeLabel', sizeLabel || undefined);
+    setSpec('material', material.trim() || undefined);
+    setSpec('lensWidthMm', lw);
+    setSpec('bridgeWidthMm', bw);
+    setSpec('templeLengthMm', tl);
+    setSpec('frameWidthMm', fw);
+    setSpec('lensHeightMm', lh);
+    setSpec('weightGrams', wg);
+    setSpec('rimType', rimType.trim() || undefined);
+    setSpec('nosePads', nosePads.trim() || undefined);
+    setSpec('pdRange', pdRange.trim() || undefined);
+    setSpec(
+      'springHinges',
+      springHinges === 'yes' ? true : springHinges === 'no' ? false : undefined
+    );
+
+    const normalizedSlug = toSlug(slug);
 
     return {
-      name: name.trim(),
-      slug: toSlug(slug),
-      sku: sku.trim(),
+      ...(name.trim() ? { name: name.trim() } : {}),
+      ...(normalizedSlug ? { slug: normalizedSlug } : {}),
+      ...(sku.trim() ? { sku: sku.trim() } : {}),
       brandLine: brandLine.trim() || 'Lumen Studio',
       description: description.trim(),
-      price: Number(pPrice.toFixed(2)),
+      ...(pPrice !== undefined ? { price: Number(pPrice.toFixed(2)) } : {}),
       originalPrice: pOrig !== undefined ? Number(pOrig.toFixed(2)) : null,
       stock:
-        stockMode === 'variant'
+        stockMode === 'variant' && variantStockComplete
           ? variantStockTotal
           : isNew
-            ? pStock
-            : savedProduct?.stock ?? pStock,
+            ? pStock ?? 0
+            : savedProduct?.stock ?? pStock ?? 0,
       status: effectiveStatus,
-      shape,
+      ...(shape ? { shape } : {}),
       lensType,
       badge: badge.trim() || null,
       deliveryNote: deliveryNote.trim() || 'Ships in 48 hours',
@@ -546,32 +868,12 @@ export function ProductEditorPageClient({
         .split('\n')
         .map((l) => l.trim())
         .filter(Boolean),
-      specifications: {
-        frameWidthMm: Number(frameWidthMm) || 138,
-        lensWidthMm: Number(lensWidthMm) || 50,
-        bridgeWidthMm: Number(bridgeWidthMm) || 19,
-        templeLengthMm: Number(templeLengthMm) || 145,
-        lensHeightMm: Number(lensHeightMm) || 41,
-        weightGrams: Number(weightGrams) || 18,
-        sizeLabel,
-        material: material.trim() || 'Acetate',
-        rimType: rimType.trim() || 'Full Rim',
-        nosePads: nosePads.trim() || 'Integrated Saddle Bridge',
-        springHinges,
-        pdRange: pdRange.trim() || '57–75 mm',
-      },
+      specifications: specifications as Partial<FrameSpecifications>,
       swatches: cleanedSwatches,
-      ...(savedProduct?.galleryImages
-        ? { galleryImages: savedProduct.galleryImages }
-        : {}),
-      ...(savedProduct?.coverImageId !== undefined
-        ? { coverImageId: savedProduct.coverImageId ?? null }
-        : {}),
     };
   };
 
   // --- Server-state sync ---------------------------------------------------
-  /** Merges server-side gallery changes into form state without clobbering edits. */
   const syncProductIntoState = (product: EyewearProduct) => {
     setSavedProduct(product);
     setSwatches((prev) =>
@@ -605,11 +907,11 @@ export function ProductEditorPageClient({
     let rejectReason: string | null = null;
     for (const file of files) {
       if (accepted.length >= room) {
-        rejectReason = `This gallery is limited to ${MAX_GALLERY_IMAGES} images.`;
+        rejectReason = `Maximum ${MAX_GALLERY_IMAGES} images per gallery.`;
         break;
       }
       if (!ACCEPTED_IMAGE_TYPES.includes(file.type.toLowerCase())) {
-        rejectReason = `"${file.name}" is not a JPEG, PNG, WebP or AVIF image.`;
+        rejectReason = `"${file.name}" must be JPEG, PNG, WebP or AVIF.`;
         continue;
       }
       if (file.size > MAX_IMAGE_BYTES) {
@@ -642,18 +944,20 @@ export function ProductEditorPageClient({
     });
   };
 
-  /**
-   * Uploads every queued file for the saved product, one at a time with real
-   * progress. Failures keep their file queued (with the error shown) so the
-   * next Save retries only what never landed.
-   */
   const flushQueuedUploads = async (
-    productId: string
-  ): Promise<{ uploaded: number; failed: number }> => {
+    targetProductId: string,
+    persistedSwatchIds: Set<string>
+  ): Promise<{ uploaded: number; failed: number; skippedVariant: number }> => {
     let uploaded = 0;
     let failed = 0;
+    let skippedVariant = 0;
     const snapshot = queued;
     for (const item of snapshot) {
+      // Variant image uploads require the variant to be saved on the product first.
+      if (item.scope !== 'product' && !persistedSwatchIds.has(item.scope)) {
+        skippedVariant += 1;
+        continue;
+      }
       setQueued((prev) =>
         prev.map((q) =>
           q.key === item.key
@@ -668,7 +972,7 @@ export function ProductEditorPageClient({
         if (item.alt) formData.append('alt', item.alt);
         formData.append('files', item.file);
         const res = await apiAdminUploadProductMedia(
-          productId,
+          targetProductId,
           formData,
           (percent) =>
             setQueued((prev) =>
@@ -700,18 +1004,26 @@ export function ProductEditorPageClient({
         );
       }
     }
-    return { uploaded, failed };
+    return { uploaded, failed, skippedVariant };
   };
 
-  // --- Save pipeline (save product → upload queued images → notify) --------
+  // --- Save pipeline (save product → auto-upload queued images) ------------
   const handleSave = async (targetStatus?: 'active' | 'inactive') => {
     if (isSaving) return;
     const effectiveStatus = targetStatus ?? status;
-    const { nextErrors, cleanedSwatches } = validateDraft();
+    const { nextErrors, cleanedSwatches } = validateForSave(effectiveStatus);
 
     if (Object.keys(nextErrors).length > 0) {
       setErrors(nextErrors);
       setSubmitError(null);
+      const firstKey = Object.keys(nextErrors)[0]!;
+      const errorSwatches = Object.keys(nextErrors)
+        .map((k) => errorKeyToSection(k).swatchId)
+        .filter((id): id is string => Boolean(id));
+      if (errorSwatches.length > 0) {
+        setOpenSwatches((prev) => Array.from(new Set([...prev, ...errorSwatches])));
+      }
+      jumpToIssue(firstKey);
       return;
     }
 
@@ -734,6 +1046,7 @@ export function ProductEditorPageClient({
         setCreatedId(product.id);
         setSavedProduct(product);
         setHydratedId(product.id);
+        setStatus(product.status ?? effectiveStatus);
       } else {
         const res = await updateMutation.mutateAsync({
           id: savedProduct!.id,
@@ -741,7 +1054,7 @@ export function ProductEditorPageClient({
         });
         product = res.product;
         syncProductIntoState(product);
-        setStatus(product.status ?? 'active');
+        setStatus(product.status ?? effectiveStatus);
       }
     } catch (err) {
       setSubmitError(
@@ -752,28 +1065,96 @@ export function ProductEditorPageClient({
       return;
     }
 
+    const flushDirtyMetaDrafts = async (
+      targetProduct: EyewearProduct
+    ): Promise<number> => {
+      const entries = Object.entries(metaDrafts);
+      if (entries.length === 0) return 0;
+
+      const byScope = new Map<
+        string,
+        Array<{ id: string; alt: string | null; angle: QueuedImage['angle'] }>
+      >();
+      const productAssetIds = new Set(
+        (targetProduct.galleryImages ?? []).map((img) => img.id)
+      );
+      const swatchAssetScope = new Map<string, string>();
+      for (const sw of targetProduct.swatches) {
+        for (const img of sw.images ?? []) {
+          swatchAssetScope.set(img.id, sw.id);
+        }
+      }
+
+      for (const [assetId, draft] of entries) {
+        const scope = productAssetIds.has(assetId)
+          ? 'product'
+          : swatchAssetScope.get(assetId);
+        if (!scope) continue;
+        const list = byScope.get(scope) ?? [];
+        list.push({ id: assetId, alt: draft.alt.trim() || null, angle: draft.angle });
+        byScope.set(scope, list);
+      }
+
+      let failedScopes = 0;
+      const flushedIds: string[] = [];
+      for (const [scope, updates] of byScope.entries()) {
+        try {
+          const res = await apiAdminReorderProductMedia(targetProduct.id, {
+            ...(scope === 'product' ? {} : { swatchId: scope }),
+            updates,
+          });
+          syncProductIntoState(res.product);
+          updates.forEach((u) => flushedIds.push(u.id));
+        } catch {
+          failedScopes += 1;
+        }
+      }
+      if (flushedIds.length > 0) {
+        setMetaDrafts((prev) => {
+          const next = { ...prev };
+          for (const id of flushedIds) delete next[id];
+          return next;
+        });
+      }
+      return failedScopes;
+    };
+
+    const metaFlushFailures = await flushDirtyMetaDrafts(product);
+
     if (queued.length > 0) {
       setSavePhase('uploads');
-      const { uploaded, failed } = await flushQueuedUploads(product.id);
-      uploadFailures = failed;
+      const persistedIds = new Set(product.swatches.map((sw) => sw.id));
+      const { uploaded, failed, skippedVariant } = await flushQueuedUploads(
+        product.id,
+        persistedIds
+      );
+      uploadFailures = failed + skippedVariant;
       if (failed > 0) {
         setNotice(
-          `Product saved. ${uploaded} image${uploaded === 1 ? '' : 's'} uploaded, ${failed} failed — press Save to retry the failed uploads.`
+          `Saved. ${uploaded} image${uploaded === 1 ? '' : 's'} uploaded, ${failed} failed — save again to retry.`
         );
-      } else {
+      } else if (skippedVariant > 0) {
+        setNotice(
+          `Draft saved. ${skippedVariant} variant image${skippedVariant === 1 ? '' : 's'} will upload once the variant has a name and valid colour.`
+        );
+      } else if (metaFlushFailures > 0) {
+        setNotice('Product saved, but some image details could not be updated. Please retry.');
+      } else if (uploaded > 0) {
         showToast(
           createdThisRun
-            ? `Created ${product.name} and uploaded ${uploaded} image${uploaded === 1 ? '' : 's'}`
-            : `Saved ${product.name} + ${uploaded} image${uploaded === 1 ? '' : 's'}`
+            ? `Saved ${product.name} with ${uploaded} image${uploaded === 1 ? '' : 's'}`
+            : `Updated ${product.name} with ${uploaded} image${uploaded === 1 ? '' : 's'}`
         );
       }
+    } else if (metaFlushFailures > 0) {
+      setNotice('Product saved, but some image details could not be updated. Please retry.');
     } else {
       showToast(
-        createdThisRun
-          ? effectiveStatus === 'active'
+        effectiveStatus === 'active'
+          ? createdThisRun
             ? `Published ${product.name}`
-            : `Saved draft ${product.name}`
-          : `Saved ${product.name}`
+            : `Saved ${product.name}`
+          : `Draft saved`
       );
     }
 
@@ -782,9 +1163,7 @@ export function ProductEditorPageClient({
     setIsSaving(false);
     setSavePhase('idle');
 
-    // Leave /new only when every queued upload landed; otherwise stay so a
-    // failed upload can be retried without creating a duplicate product.
-    if (createdThisRun && uploadFailures === 0) {
+    if (createdThisRun && uploadFailures === 0 && metaFlushFailures === 0) {
       router.replace(`/admin/products/${encodeURIComponent(product.id)}`);
     }
   };
@@ -847,10 +1226,7 @@ export function ProductEditorPageClient({
       'Unable to delete image.'
     );
 
-  const handleMetaDraftChange = (
-    assetId: string,
-    draft: MediaMetaDraft
-  ) => {
+  const handleMetaDraftChange = (assetId: string, draft: MediaMetaDraft) => {
     setMetaDrafts((prev) => ({ ...prev, [assetId]: draft }));
   };
 
@@ -878,13 +1254,14 @@ export function ProductEditorPageClient({
   };
 
   const inputClass =
-    'w-full h-10 px-3 rounded-lg border border-slate-300 text-sm text-slate-950 bg-white focus:outline-none focus:border-[#054A50] focus:ring-2 focus:ring-[#054A50]/15 disabled:bg-slate-50';
+    'w-full h-10 px-3.5 rounded-xl border border-slate-200 bg-[#F8FAFB] text-sm text-slate-950 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#054A50] focus:ring-2 focus:ring-[#054A50]/15 disabled:opacity-60 transition-colors';
 
   if (!isNew && productQuery.isLoading) {
     return (
       <AdminGuardLayout>
-        <div className="p-12 text-center text-sm text-slate-500">
-          Loading product editor...
+        <div className="rounded-2xl border border-slate-200 bg-white p-14 text-center space-y-2">
+          <Loader2 className="w-5 h-5 animate-spin text-[#054A50] mx-auto" />
+          <p className="text-sm font-medium text-slate-600">Loading product…</p>
         </div>
       </AdminGuardLayout>
     );
@@ -893,8 +1270,10 @@ export function ProductEditorPageClient({
   if (!isNew && productQuery.isError) {
     return (
       <AdminGuardLayout>
-        <div className="rounded-xl border border-rose-200 bg-rose-50 p-8 text-center space-y-3">
-          <p className="font-bold text-rose-900">Could not load product</p>
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 p-10 text-center space-y-3">
+          <p className="font-display font-bold text-base text-rose-950">
+            Could not load product
+          </p>
           <p className="text-xs text-rose-700">
             {productQuery.error instanceof Error
               ? productQuery.error.message
@@ -902,7 +1281,7 @@ export function ProductEditorPageClient({
           </p>
           <Link
             href="/admin/products"
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:border-[#054A50]"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back to Products</span>
@@ -920,9 +1299,20 @@ export function ProductEditorPageClient({
   const mainAssets = savedProduct?.galleryImages ?? [];
   const queuedMain = queued.filter((q) => q.scope === 'product');
 
-  const saveButtonLabel = isSaving
+  const activeUploadProgress =
+    queued.length > 0
+      ? Math.round(
+          queued.reduce((sum, item) => sum + item.progress, 0) / queued.length
+        )
+      : 0;
+
+  const featureCount = featuresText
+    .split('\n')
+    .filter((line) => line.trim().length > 0).length;
+
+  const publishLabel = isSaving
     ? savePhase === 'uploads'
-      ? `Uploading ${queued.length} image${queued.length === 1 ? '' : 's'}…`
+      ? `Uploading ${activeUploadProgress}%…`
       : 'Saving…'
     : isNew
       ? 'Create & Publish'
@@ -930,27 +1320,40 @@ export function ProductEditorPageClient({
         ? 'Save Changes'
         : 'Publish Product';
 
+  const statusText = isSaving
+    ? savePhase === 'uploads'
+      ? `Uploading images (${activeUploadProgress}%)…`
+      : 'Saving…'
+    : dirty
+      ? 'Unsaved changes'
+      : savedProduct
+        ? 'Saved'
+        : 'Draft';
+
   return (
     <AdminGuardLayout>
-      <div className="space-y-6 pb-12">
-        {/* Sticky Top Action Bar */}
-        <div className="sticky top-0 z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 py-3 bg-[#F8FAFB]/95 backdrop-blur border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-3 min-w-0">
+      <div className="space-y-6 pb-4">
+        {/* Minimal Header — actions live exclusively in the sticky bottom bar */}
+        <header className="flex items-center justify-between gap-4 pt-1">
+          <div className="flex items-center gap-3.5 min-w-0">
             <Link
               href="/admin/products"
               onClick={requestLeave}
-              className="p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:border-[#054A50] hover:text-[#054A50] shrink-0"
               aria-label="Back to products"
+              className="w-9 h-9 rounded-xl border border-slate-200 bg-white text-slate-600 hover:border-[#054A50] hover:text-[#054A50] flex items-center justify-center shrink-0 transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
             </Link>
+
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h1 className="font-display font-extrabold text-lg sm:text-xl text-slate-950 truncate">
-                  {isNew ? 'Create New Eyewear Product' : name || savedProduct?.name || 'Edit Product'}
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="font-display font-extrabold text-xl sm:text-2xl text-slate-950 tracking-tight truncate">
+                  {isNew
+                    ? 'Create Product'
+                    : name || savedProduct?.name || 'Untitled Draft'}
                 </h1>
                 <span
-                  className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
                     status === 'active'
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
                       : 'bg-slate-100 text-slate-600 border-slate-200'
@@ -959,76 +1362,44 @@ export function ProductEditorPageClient({
                   {status === 'active' ? 'Published' : 'Draft'}
                 </span>
               </div>
-              <p className="text-xs text-slate-500">
-                {isNew
-                  ? 'Save once — details, colours and queued images all sync together.'
-                  : `ID: ${editingId}`}
-              </p>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <span
-              role="status"
-              className="hidden md:inline text-[11px] font-semibold text-slate-500 mr-1"
+          {!isNew && savedProduct?.status === 'active' && (
+            <Link
+              href={`/products/${savedProduct.slug}`}
+              target="_blank"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:border-[#054A50] hover:text-[#054A50] transition-colors whitespace-nowrap shrink-0"
             >
-              {isSaving
-                ? savePhase === 'uploads'
-                  ? 'Uploading images…'
-                  : 'Saving…'
-                : queued.length > 0
-                  ? `${queued.length} image${queued.length === 1 ? '' : 's'} waiting to upload`
-                  : dirty
-                    ? 'Unsaved changes'
-                    : 'All changes saved'}
-            </span>
-            {!isNew && savedProduct?.status === 'active' && (
-              <Link
-                href={`/products/${savedProduct.slug}`}
-                target="_blank"
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:border-[#054A50]"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>View Live</span>
-              </Link>
-            )}
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => void handleSave('inactive')}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer"
-            >
-              <Save className="w-3.5 h-3.5" />
-              <span>{isNew ? 'Save Draft' : 'Save as Draft'}</span>
-            </button>
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => void handleSave('active')}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] disabled:opacity-60 cursor-pointer"
-            >
-              {isSaving && savePhase !== 'uploads' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <CheckCircle2 className="w-3.5 h-3.5" />
-              )}
-              <span>{saveButtonLabel}</span>
-            </button>
-          </div>
-        </div>
+              <ExternalLink className="w-3.5 h-3.5" />
+              <span>View Live</span>
+            </Link>
+          )}
+        </header>
 
-        {/* Validation summary — GYMWEAR-style "fix N issues" panel */}
+        {/* Clickable Validation Summary */}
         {errorCount > 0 && (
           <div
             role="alert"
-            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 space-y-1.5"
+            className="rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 space-y-2"
           >
-            <p className="text-xs font-bold text-rose-900">
-              Fix {errorCount} issue{errorCount === 1 ? '' : 's'} before saving
-            </p>
-            <ul className="list-disc list-inside text-xs text-rose-800 space-y-0.5">
-              {Object.entries(errors).map(([key, message]) => (
-                <li key={key}>{message}</li>
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0" />
+              <p className="text-xs font-bold text-rose-950">
+                Complete {errorCount} required item{errorCount === 1 ? '' : 's'} to publish
+              </p>
+            </div>
+            <ul className="flex flex-wrap gap-x-4 gap-y-1">
+              {errorEntries.map(([key, message]) => (
+                <li key={key}>
+                  <button
+                    type="button"
+                    onClick={() => jumpToIssue(key)}
+                    className="text-left text-xs text-rose-800 hover:text-rose-950 underline decoration-rose-300 underline-offset-2 cursor-pointer"
+                  >
+                    {message}
+                  </button>
+                </li>
               ))}
             </ul>
           </div>
@@ -1037,7 +1408,7 @@ export function ProductEditorPageClient({
         {notice && (
           <div
             role="status"
-            className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900"
+            className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-3 text-xs font-medium text-amber-900"
           >
             {notice}
           </div>
@@ -1046,847 +1417,273 @@ export function ProductEditorPageClient({
         {submitError && (
           <div
             role="alert"
-            className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800"
+            className="rounded-2xl border border-rose-200 bg-rose-50 px-5 py-3 text-xs font-medium text-rose-800"
           >
             {submitError}
           </div>
         )}
 
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          {/* Section Navigation */}
-          <aside className="lg:col-span-3">
-            <nav className="sticky top-24 rounded-xl border border-slate-200 bg-white p-3 space-y-1 text-xs font-semibold">
-              {[
-                { href: '#basic', label: '1. Basic Information' },
-                { href: '#pricing', label: '2. Pricing, SKU & Stock' },
-                { href: '#categories', label: '3. Categories & Collections' },
-                { href: '#specs', label: '4. Eyewear Specifications' },
-                { href: '#variants', label: '5. Frame Colours & Galleries' },
-                { href: '#media', label: '6. Main Product Gallery' },
-              ].map((item) => (
-                <a
-                  key={item.href}
-                  href={item.href}
-                  className="block px-3 py-2 rounded-lg text-slate-600 hover:bg-[#E3F2F6] hover:text-[#054A50] transition-colors"
-                >
-                  {item.label}
-                </a>
-              ))}
+        {/* Mobile horizontal section jump strip */}
+        <nav
+          aria-label="Product editor sections"
+          className="flex lg:hidden items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
+        >
+          {SECTION_NAV.map((item) => {
+            const count = sectionErrorCounts[item.id] ?? 0;
+            return (
+              <a
+                key={item.id}
+                href={`#${item.id}`}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold whitespace-nowrap shrink-0 transition-colors ${
+                  count > 0
+                    ? 'bg-rose-50 border-rose-200 text-rose-800'
+                    : 'bg-white border-slate-200 text-slate-700 hover:border-[#054A50] hover:text-[#054A50]'
+                }`}
+              >
+                <span className="font-display tabular-nums text-[11px] opacity-70">
+                  {item.num}
+                </span>
+                <span>{item.label}</span>
+              </a>
+            );
+          })}
+        </nav>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Minimal Sticky Outline Rail */}
+          <aside className="hidden lg:block lg:col-span-3 sticky top-[5.5rem]">
+            <nav
+              aria-label="Product editor outline"
+              className="rounded-2xl border border-slate-200/90 bg-white p-2.5 space-y-0.5 shadow-[0_1px_2px_rgba(15,23,42,0.03)]"
+            >
+              {SECTION_NAV.map((item) => {
+                const count = sectionErrorCounts[item.id] ?? 0;
+                return (
+                  <a
+                    key={item.id}
+                    href={`#${item.id}`}
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition-colors ${
+                      count > 0
+                        ? 'text-rose-800 bg-rose-50/70 hover:bg-rose-50'
+                        : 'text-slate-600 hover:bg-[#E3F2F6]/65 hover:text-[#054A50]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <span className="font-display font-bold text-[11px] tabular-nums text-slate-400">
+                        {item.num}
+                      </span>
+                      <span className="truncate">{item.label}</span>
+                    </span>
+                    {count > 0 && (
+                      <span className="text-[10px] font-bold text-rose-700 tabular-nums shrink-0">
+                        {count}
+                      </span>
+                    )}
+                  </a>
+                );
+              })}
             </nav>
           </aside>
 
-          {/* Main Editor Sections */}
+          {/* Main 7-Section Column */}
           <div className="lg:col-span-9 space-y-6">
-            {/* 1. Basic Information */}
-            <section id="basic" className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
-              <h2 className="font-display font-bold text-base text-slate-950">
-                1. Basic Information &amp; Descriptions
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800 mb-1">
-                    Product Name <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={name}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setName(val);
-                      if (!slugTouched) setSlug(toSlug(val));
-                    }}
-                    placeholder="e.g. Marseille Round"
-                    className={inputClass}
-                  />
-                  {errors.name && <p className="text-xs text-rose-600 mt-1">{errors.name}</p>}
+            {/* 01 — Product Information */}
+            <EditorSectionCard
+              id="section-info"
+              number="01"
+              title="Product Information"
+              hasError={Boolean(sectionErrorCounts['section-info'])}
+              errorCount={sectionErrorCounts['section-info']}
+            >
+              <div className="space-y-5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                      Product name
+                    </label>
+                    <input
+                      type="text"
+                      value={name}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setName(val);
+                        if (!slugTouched) setSlug(toSlug(val));
+                      }}
+                      placeholder="Enter product name"
+                      className={inputClass}
+                    />
+                    {errors.name && (
+                      <p className="text-xs text-rose-600 mt-1">{errors.name}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                      URL slug
+                    </label>
+                    <input
+                      type="text"
+                      value={slug}
+                      onChange={(e) => {
+                        setSlugTouched(true);
+                        setSlug(e.target.value);
+                      }}
+                      placeholder="auto-generated-from-name"
+                      className={inputClass}
+                    />
+                    {toSlug(slug) && (
+                      <p className="text-[11px] text-slate-500 mt-1 font-mono truncate">
+                        /products/{toSlug(slug)}
+                      </p>
+                    )}
+                    {errors.slug && (
+                      <p className="text-xs text-rose-600 mt-1">{errors.slug}</p>
+                    )}
+                  </div>
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800 mb-1">
-                    URL Slug <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={slug}
-                    onChange={(e) => {
-                      setSlugTouched(true);
-                      setSlug(e.target.value);
-                    }}
-                    placeholder="marseille-round"
-                    className={inputClass}
-                  />
-                  {errors.slug && <p className="text-xs text-rose-600 mt-1">{errors.slug}</p>}
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800 mb-1">
-                    Brand Line
-                  </label>
-                  <input
-                    type="text"
-                    value={brandLine}
-                    onChange={(e) => setBrandLine(e.target.value)}
-                    className={inputClass}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800 mb-1">
-                    Badge Label
-                  </label>
-                  <input
-                    type="text"
-                    value={badge}
-                    onChange={(e) => setBadge(e.target.value)}
-                    placeholder="BEST SELLER, NEW, POLARIZED..."
-                    className={inputClass}
-                  />
+
+                {/* Collapsible optional merchandising details */}
+                <div className="pt-4 border-t border-slate-100">
+                  <button
+                    type="button"
+                    aria-expanded={showMerchandising}
+                    onClick={() => setShowMerchandising((prev) => !prev)}
+                    className="flex items-center justify-between w-full text-left text-xs font-semibold text-slate-700 hover:text-[#054A50] cursor-pointer transition-colors"
+                  >
+                    <span>
+                      Brand, badge &amp; delivery
+                      <span className="ml-2 font-normal text-slate-400">
+                        {brandLine || 'Lumen Studio'}
+                        {badge ? ` · ${badge}` : ''}
+                      </span>
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-400 transition-transform ${
+                        showMerchandising ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {showMerchandising && (
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Brand line
+                        </label>
+                        <input
+                          type="text"
+                          value={brandLine}
+                          onChange={(e) => setBrandLine(e.target.value)}
+                          placeholder="Lumen Studio"
+                          className={inputClass}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Badge <span className="text-slate-400 font-normal">(optional)</span>
+                        </label>
+                        <input
+                          type="text"
+                          value={badge}
+                          onChange={(e) => setBadge(e.target.value)}
+                          placeholder="e.g. NEW"
+                          className={inputClass}
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Delivery note
+                        </label>
+                        <input
+                          type="text"
+                          value={deliveryNote}
+                          onChange={(e) => setDeliveryNote(e.target.value)}
+                          placeholder="Ships in 48 hours"
+                          className={inputClass}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-800 mb-1">
-                  Delivery Note
-                </label>
-                <input
-                  type="text"
-                  value={deliveryNote}
-                  onChange={(e) => setDeliveryNote(e.target.value)}
-                  className={inputClass}
-                />
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            </EditorSectionCard>
+
+            {/* 02 — Product Description */}
+            <EditorSectionCard
+              id="section-description"
+              number="02"
+              title="Description"
+              hasError={Boolean(sectionErrorCounts['section-description'])}
+              errorCount={sectionErrorCounts['section-description']}
+            >
+              <div className="space-y-5">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-800 mb-1">
-                    Product Description <span className="text-rose-600">*</span>
-                  </label>
                   <textarea
                     rows={4}
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
-                    className="w-full p-3 rounded-lg border border-slate-300 text-sm text-slate-950 focus:outline-none focus:border-[#054A50]"
+                    placeholder="Write a clear overview of the frame..."
+                    aria-label="Product description"
+                    className="w-full p-3.5 rounded-xl border border-slate-200 bg-[#F8FAFB] text-sm text-slate-950 placeholder:text-slate-400 leading-relaxed focus:bg-white focus:outline-none focus:border-[#054A50] focus:ring-2 focus:ring-[#054A50]/15 transition-colors"
                   />
                   {errors.description && (
                     <p className="text-xs text-rose-600 mt-1">{errors.description}</p>
                   )}
                 </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800 mb-1">
-                    Frame Features <span className="text-slate-400 font-normal">(one per line)</span>
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={featuresText}
-                    onChange={(e) => setFeaturesText(e.target.value)}
-                    className="w-full p-3 rounded-lg border border-slate-300 text-sm text-slate-950 focus:outline-none focus:border-[#054A50]"
-                  />
-                </div>
-              </div>
-            </section>
 
-            {/* 2. Pricing, SKU & Stock (pooled or per-colour) */}
-            <section id="pricing" className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-3">
-                <h2 className="font-display font-bold text-base text-slate-950">
-                  2. Pricing, Primary SKU &amp; Stock
-                </h2>
-                <div className="inline-flex rounded-lg border border-slate-200 overflow-hidden self-start">
+                {/* Collapsible Features list */}
+                <div className="pt-4 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={() => handleStockModeChange('pooled')}
-                    aria-pressed={stockMode === 'pooled'}
-                    className={`px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer ${
-                      stockMode === 'pooled'
-                        ? 'bg-[#054A50] text-white'
-                        : 'bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
+                    aria-expanded={showFeatures}
+                    onClick={() => setShowFeatures((prev) => !prev)}
+                    className="flex items-center justify-between w-full text-left text-xs font-semibold text-slate-700 hover:text-[#054A50] cursor-pointer transition-colors"
                   >
-                    Single stock pool
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleStockModeChange('variant')}
-                    aria-pressed={stockMode === 'variant'}
-                    className={`px-3.5 py-2 text-xs font-bold transition-colors cursor-pointer border-l border-slate-200 ${
-                      stockMode === 'variant'
-                        ? 'bg-[#054A50] text-white'
-                        : 'bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    Stock per colour
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800 mb-1">
-                    Base Price (USD) <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    value={price}
-                    onChange={(e) => setPrice(e.target.value)}
-                    className={inputClass}
-                  />
-                  {errors.price && <p className="text-xs text-rose-600 mt-1">{errors.price}</p>}
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800 mb-1">
-                    Compare-At Price
-                  </label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    value={originalPrice}
-                    onChange={(e) => setOriginalPrice(e.target.value)}
-                    placeholder="Optional"
-                    className={inputClass}
-                  />
-                  {discountPct !== null && (
-                    <p className="text-[11px] font-semibold text-emerald-700 mt-1">
-                      {discountPct}% off sale
-                    </p>
-                  )}
-                  {errors.originalPrice && (
-                    <p className="text-xs text-rose-600 mt-1">{errors.originalPrice}</p>
-                  )}
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800 mb-1">
-                    Primary SKU <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={sku}
-                    onChange={(e) => setSku(e.target.value)}
-                    placeholder="e.g. 1124125"
-                    className={inputClass}
-                  />
-                  {errors.sku && <p className="text-xs text-rose-600 mt-1">{errors.sku}</p>}
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800 mb-1">
-                    {stockMode === 'variant'
-                      ? 'Product Stock (sum)'
-                      : isNew
-                        ? 'Initial Pooled Stock'
-                        : 'Current Pooled Stock'}
-                  </label>
-                  {stockMode === 'variant' ? (
-                    <div className="h-10 px-3 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between text-sm font-bold text-slate-900 tabular-nums">
-                      <span>{variantStockComplete ? variantStockTotal : '—'}</span>
-                      <Link
-                        href="/admin/inventory"
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#054A50] hover:underline"
-                      >
-                        <Boxes className="w-3 h-3" />
-                        History
-                      </Link>
-                    </div>
-                  ) : isNew ? (
-                    <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      value={stock}
-                      onChange={(e) => setStock(e.target.value)}
-                      className={inputClass}
-                    />
-                  ) : (
-                    <div className="h-10 px-3 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-between text-sm font-bold text-slate-900 tabular-nums">
-                      <span>{savedProduct?.stock ?? stock}</span>
-                      <Link
-                        href="/admin/inventory"
-                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#054A50] hover:underline"
-                      >
-                        <Boxes className="w-3 h-3" />
-                        Adjust
-                      </Link>
-                    </div>
-                  )}
-                  {errors.stock && <p className="text-xs text-rose-600 mt-1">{errors.stock}</p>}
-                </div>
-              </div>
-
-              <p className="text-[11px] text-slate-500">
-                {stockMode === 'variant' ? (
-                  <>
-                    Every frame colour carries its own quantity — set them inside
-                    each colour card below. The product total is their sum and
-                    updates live. Use the{' '}
-                    <Link href="/admin/inventory" className="text-[#054A50] font-semibold hover:underline">
-                      Inventory
-                    </Link>{' '}
-                    page for per-colour adjustments and movement history.
-                  </>
-                ) : (
-                  <>
-                    Stock is pooled at the product level across all frame colors. Use the{' '}
-                    <Link href="/admin/inventory" className="text-[#054A50] font-semibold hover:underline">
-                      Inventory
-                    </Link>{' '}
-                    page for everyday stock adjustments and movement history.
-                  </>
-                )}
-              </p>
-            </section>
-
-            {/* 3. Categories, Tags & Live Collection Matching */}
-            <section id="categories" className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-5">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800 mb-1">
-                    Frame Shape
-                  </label>
-                  <select
-                    value={shape}
-                    onChange={(e) => setShape(e.target.value as FrameShape)}
-                    className={`${inputClass} capitalize`}
-                  >
-                    {SHAPES.map((s) => (
-                      <option key={s} value={s}>
-                        {s.replace('-', ' ')}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-800 mb-1">
-                    Default Lens Tint
-                  </label>
-                  <select
-                    value={lensType}
-                    onChange={(e) => setLensType(e.target.value as LensTintType)}
-                    className={inputClass}
-                  >
-                    {LENS_TINTS.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-
-              {(['category', 'merchandising', 'collection'] as const).map((group) => (
-                <div key={group} className="space-y-2">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                    {group === 'category'
-                      ? 'Categories'
-                      : group === 'merchandising'
-                        ? 'Merchandising Tags'
-                        : 'Storefront Collections'}
-                  </p>
-                  <div className="flex flex-wrap gap-2">
-                    {groupedTags[group].map((opt) => {
-                      const selected = categoryTags.includes(opt.tag);
-                      return (
-                        <button
-                          key={opt.tag}
-                          type="button"
-                          onClick={() => toggleTag(opt.tag)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                            selected
-                              ? 'bg-[#054A50] text-white border-[#054A50]'
-                              : 'bg-white text-slate-700 border-slate-200 hover:border-slate-400'
-                          }`}
-                        >
-                          {opt.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              ))}
-
-              <div className="flex gap-2 max-w-sm">
-                <input
-                  type="text"
-                  value={customTagInput}
-                  onChange={(e) => setCustomTagInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      addCustomTag();
-                    }
-                  }}
-                  placeholder="Add custom tag (e.g. spring-edit)"
-                  className={inputClass}
-                />
-                <button
-                  type="button"
-                  onClick={addCustomTag}
-                  className="px-3.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer shrink-0"
-                >
-                  Add
-                </button>
-              </div>
-              {errors.categoryTags && (
-                <p className="text-xs text-rose-600">{errors.categoryTags}</p>
-              )}
-
-              {/* Live Storefront Collection Match Preview */}
-              <div className="rounded-xl border border-slate-200 bg-[#F8FAFB] p-4 space-y-2">
-                <p className="text-xs font-bold text-slate-900">
-                  Matches {matchingCollections.length} Storefront Collection
-                  {matchingCollections.length === 1 ? '' : 's'}
-                </p>
-                <div className="flex flex-wrap gap-1.5">
-                  {matchingCollections.map((col) => (
-                    <span
-                      key={col.slug}
-                      className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-medium text-slate-700"
-                    >
-                      {col.title}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            </section>
-
-            {/* 4. Eyewear Specifications */}
-            <section id="specs" className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
-              <h2 className="font-display font-bold text-base text-slate-950">
-                4. Eyewear Specifications
-              </h2>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Size Fit
-                  </label>
-                  <select
-                    value={sizeLabel}
-                    onChange={(e) =>
-                      setSizeLabel(e.target.value as 'Narrow' | 'Medium' | 'Wide')
-                    }
-                    className={inputClass}
-                  >
-                    <option value="Narrow">Narrow</option>
-                    <option value="Medium">Medium</option>
-                    <option value="Wide">Wide</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Material
-                  </label>
-                  <input type="text" value={material} onChange={(e) => setMaterial(e.target.value)} className={inputClass} />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Rim Type
-                  </label>
-                  <input type="text" value={rimType} onChange={(e) => setRimType(e.target.value)} className={inputClass} />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Nose Pads
-                  </label>
-                  <input type="text" value={nosePads} onChange={(e) => setNosePads(e.target.value)} className={inputClass} />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Frame Width (mm)
-                  </label>
-                  <input type="number" value={frameWidthMm} onChange={(e) => setFrameWidthMm(e.target.value)} className={inputClass} />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Lens Width (mm)
-                  </label>
-                  <input type="number" value={lensWidthMm} onChange={(e) => setLensWidthMm(e.target.value)} className={inputClass} />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Bridge (mm)
-                  </label>
-                  <input type="number" value={bridgeWidthMm} onChange={(e) => setBridgeWidthMm(e.target.value)} className={inputClass} />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Temple (mm)
-                  </label>
-                  <input type="number" value={templeLengthMm} onChange={(e) => setTempleLengthMm(e.target.value)} className={inputClass} />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Lens Height (mm)
-                  </label>
-                  <input type="number" value={lensHeightMm} onChange={(e) => setLensHeightMm(e.target.value)} className={inputClass} />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    Weight (g)
-                  </label>
-                  <input type="number" value={weightGrams} onChange={(e) => setWeightGrams(e.target.value)} className={inputClass} />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                    PD Range
-                  </label>
-                  <input type="text" value={pdRange} onChange={(e) => setPdRange(e.target.value)} className={inputClass} />
-                </div>
-                <div className="flex items-end pb-2">
-                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={springHinges}
-                      onChange={(e) => setSpringHinges(e.target.checked)}
-                      className="w-4 h-4 rounded border-slate-300 text-[#054A50]"
-                    />
-                    <span>Spring Hinges</span>
-                  </label>
-                </div>
-              </div>
-            </section>
-
-            {/* 5. Frame Colour Variants — expandable cards with own galleries */}
-            <section id="variants" className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h2 className="font-display font-bold text-base text-slate-950">
-                    5. Frame Colours &amp; Variant Galleries ({swatches.length})
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Each colour is its own expandable card with its own SKU, price
-                    adjustment, stock{stockMode === 'variant' ? ' quantity' : ''} and
-                    independent image gallery.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={addSwatch}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-semibold text-[#054A50] hover:bg-[#E3F2F6] cursor-pointer shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Add Colour</span>
-                </button>
-              </div>
-
-              <div className="space-y-3">
-                {swatches.map((sw, index) => {
-                  const effectivePrice = resolveSwatchFramePrice(
-                    Number.isFinite(parsedPriceNum) ? parsedPriceNum : 0,
-                    sw
-                  );
-                  const open = openSwatches.includes(sw.id);
-                  const savedSwatch = savedProduct?.swatches.find(
-                    (s) => s.id === sw.id
-                  );
-                  const galleryAssets = savedSwatch?.images ?? sw.images ?? [];
-                  const galleryCover =
-                    savedSwatch?.coverImageId ?? sw.coverImageId;
-                  const swatchError =
-                    errors[`swatch-${sw.id}`] ?? errors[`stock-${sw.id}`];
-                  const queuedForSwatch = queued.filter(
-                    (q) => q.scope === sw.id
-                  ).length;
-
-                  return (
-                    <div
-                      key={sw.id || index}
-                      className="rounded-xl border border-slate-200 bg-white overflow-hidden"
-                    >
-                      {/* Collapsed header */}
-                      <div className="flex items-center gap-3 p-3 bg-slate-50/70">
-                        <button
-                          type="button"
-                          onClick={() => toggleSwatchOpen(sw.id)}
-                          aria-expanded={open}
-                          className="flex items-center gap-3 flex-1 min-w-0 text-left cursor-pointer"
-                        >
-                          <ChevronDown
-                            className={`w-4 h-4 text-slate-400 shrink-0 transition-transform ${
-                              open ? '' : '-rotate-90'
-                            }`}
-                          />
-                          <div className="w-16 h-10 rounded-lg bg-white border border-slate-200 p-1 flex items-center justify-center shrink-0">
-                            <EyewearFrameSVG
-                              shape={shape}
-                              swatch={sw ?? DEFAULT_EYEWEAR_SWATCH}
-                              lensType={lensType}
-                              variant="front"
-                            />
-                          </div>
-                          <div className="flex-1 min-w-0">
-                            <p className="text-xs font-bold text-slate-900 truncate">
-                              {sw.name || `Color ${index + 1}`}
-                              <span className="ml-2 inline-flex items-center gap-1 align-middle">
-                                <span
-                                  className="w-3 h-3 rounded-full border border-black/15 inline-block"
-                                  style={{
-                                    background: sw.secondaryHex
-                                      ? `linear-gradient(135deg, ${sw.hex} 50%, ${sw.secondaryHex} 50%)`
-                                      : sw.hex,
-                                  }}
-                                />
-                                {sw.pattern && (
-                                  <span className="text-[10px] font-medium text-slate-500 capitalize">
-                                    {sw.pattern}
-                                  </span>
-                                )}
-                              </span>
-                            </p>
-                            <p className="text-[11px] text-slate-500 tabular-nums truncate">
-                              ${effectivePrice.toFixed(2)}
-                              {sw.sku ? ` · SKU ${sw.sku}` : sku ? ` · inherits SKU ${sku}` : ''}
-                              {' · '}
-                              {galleryAssets.length} image
-                              {galleryAssets.length === 1 ? '' : 's'}
-                              {queuedForSwatch > 0 &&
-                                ` (+${queuedForSwatch} queued)`}
-                              {stockMode === 'variant' &&
-                                ` · ${
-                                  swatchStockValid(sw)
-                                    ? `${sw.stock} in stock`
-                                    : 'stock not set'
-                                }`}
-                            </p>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          disabled={swatches.length <= 1}
-                          onClick={() => removeSwatch(index)}
-                          aria-label="Remove colour variant"
-                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 disabled:opacity-30 cursor-pointer shrink-0"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-
-                      {/* Expanded content */}
-                      {open && (
-                        <div className="p-4 space-y-4 border-t border-slate-100">
-                          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
-                            <div className="sm:col-span-2">
-                              <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                                Colour Name
-                              </label>
-                              <input
-                                type="text"
-                                value={sw.name}
-                                onChange={(e) =>
-                                  updateSwatch(index, { name: e.target.value })
-                                }
-                                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                                Primary Colour
-                              </label>
-                              <div className="flex gap-1.5">
-                                <input
-                                  type="color"
-                                  value={
-                                    HEX_COLOR_PATTERN.test(sw.hex)
-                                      ? sw.hex
-                                      : '#000000'
-                                  }
-                                  onChange={(e) =>
-                                    updateSwatch(index, { hex: e.target.value })
-                                  }
-                                  aria-label="Primary colour picker"
-                                  className="w-9 h-9 shrink-0 rounded-lg border border-slate-300 bg-white p-0.5 cursor-pointer"
-                                />
-                                <input
-                                  type="text"
-                                  value={sw.hex}
-                                  onChange={(e) =>
-                                    updateSwatch(index, { hex: e.target.value })
-                                  }
-                                  className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-900"
-                                />
-                              </div>
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                                Secondary Colour
-                                <span className="text-slate-400 font-normal"> (opt)</span>
-                              </label>
-                              <div className="flex gap-1.5">
-                                <input
-                                  type="color"
-                                  value={
-                                    sw.secondaryHex &&
-                                    HEX_COLOR_PATTERN.test(sw.secondaryHex)
-                                      ? sw.secondaryHex
-                                      : '#000000'
-                                  }
-                                  onChange={(e) =>
-                                    updateSwatch(index, {
-                                      secondaryHex: e.target.value,
-                                    })
-                                  }
-                                  aria-label="Secondary colour picker"
-                                  className="w-9 h-9 shrink-0 rounded-lg border border-slate-300 bg-white p-0.5 cursor-pointer"
-                                />
-                                <input
-                                  type="text"
-                                  value={sw.secondaryHex ?? ''}
-                                  onChange={(e) =>
-                                    updateSwatch(index, {
-                                      secondaryHex:
-                                        e.target.value || undefined,
-                                    })
-                                  }
-                                  placeholder="None"
-                                  className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white text-xs font-mono text-slate-900"
-                                />
-                              </div>
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                                Pattern
-                              </label>
-                              <select
-                                value={sw.pattern || 'solid'}
-                                onChange={(e) =>
-                                  updateSwatch(index, {
-                                    pattern: e.target.value as FrameSwatch['pattern'],
-                                  })
-                                }
-                                className="w-full h-9 px-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
-                              >
-                                <option value="solid">Solid</option>
-                                <option value="tortoise">Tortoise</option>
-                                <option value="crystal">Crystal</option>
-                                <option value="two-tone">Two-Tone</option>
-                              </select>
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                                Variant SKU (opt)
-                              </label>
-                              <input
-                                type="text"
-                                value={sw.sku || ''}
-                                onChange={(e) =>
-                                  updateSwatch(index, { sku: e.target.value || undefined })
-                                }
-                                placeholder="Optional"
-                                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                                Price Δ (USD)
-                              </label>
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={
-                                  typeof sw.priceDelta === 'number' ? String(sw.priceDelta) : ''
-                                }
-                                onChange={(e) => {
-                                  const raw = e.target.value;
-                                  updateSwatch(index, {
-                                    priceDelta: raw === '' ? undefined : Number(raw),
-                                  });
-                                }}
-                                placeholder="0.00"
-                                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 tabular-nums"
-                              />
-                            </div>
-                            {stockMode === 'variant' && (
-                              <div>
-                                <label className="block text-[10px] font-semibold text-slate-600 mb-1">
-                                  Stock (units) <span className="text-rose-600">*</span>
-                                </label>
-                                <input
-                                  type="number"
-                                  step="1"
-                                  min="0"
-                                  value={
-                                    typeof sw.stock === 'number' ? String(sw.stock) : ''
-                                  }
-                                  onChange={(e) => {
-                                    const raw = e.target.value;
-                                    updateSwatch(index, {
-                                      stock:
-                                        raw === '' ? undefined : Number(raw),
-                                    });
-                                  }}
-                                  placeholder="Required"
-                                  className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900 tabular-nums"
-                                />
-                              </div>
-                            )}
-                          </div>
-
-                          {swatchError && (
-                            <p className="text-xs text-rose-600">{swatchError}</p>
-                          )}
-
-                          {/* Independent per-colour gallery */}
-                          <div className="space-y-2">
-                            <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
-                              {sw.name || `Colour ${index + 1}`} images (
-                              {galleryAssets.length})
-                            </p>
-                            <ProductGalleryPanel
-                              hasProduct={Boolean(savedProduct)}
-                              scope={sw.id}
-                              scopeLabel={`the ${sw.name || 'colour'} gallery`}
-                              shape={shape}
-                              lensType={lensType}
-                              previewSwatch={sw}
-                              assets={galleryAssets}
-                              coverImageId={galleryCover}
-                              queued={queued.filter((q) => q.scope === sw.id)}
-                              metaDrafts={metaDrafts}
-                              busy={mediaBusy}
-                              error={
-                                mediaError?.scope === sw.id
-                                  ? mediaError.message
-                                  : null
-                              }
-                              onPickFiles={(files, meta) =>
-                                enqueueFiles(sw.id, files, meta, galleryAssets.length)
-                              }
-                              onRemoveQueued={removeQueued}
-                              onReorder={(ids) => handleReorder(sw.id, ids)}
-                              onSetCover={(assetId) => handleSetCover(sw.id, assetId)}
-                              onDeleteAsset={(assetId) =>
-                                handleDeleteAsset(sw.id, assetId)
-                              }
-                              onMetaDraftChange={handleMetaDraftChange}
-                              onSaveMeta={(assetId) =>
-                                handleSaveMeta(sw.id, assetId)
-                              }
-                            />
-                          </div>
-                        </div>
+                    <span>
+                      Product features
+                      {featureCount > 0 && (
+                        <span className="ml-2 font-normal text-slate-400 tabular-nums">
+                          {featureCount}
+                        </span>
                       )}
-                    </div>
-                  );
-                })}
-              </div>
-            </section>
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-400 transition-transform ${
+                        showFeatures ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
 
-            {/* 6. Main Product Gallery */}
-            <section id="media" className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
-              <div className="flex items-center gap-2">
-                <ImageIcon className="w-4 h-4 text-[#054A50]" />
-                <div>
-                  <h2 className="font-display font-bold text-base text-slate-950">
-                    6. Main Product Gallery
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    General product photos shared across the storefront — upload,
-                    preview, reorder, pick the cover and delete. Colour-specific
-                    photos live inside each colour card above.
-                  </p>
+                  {showFeatures && (
+                    <div className="pt-4">
+                      <FeaturesListEditor
+                        value={featuresText}
+                        onChange={setFeaturesText}
+                        disabled={isSaving}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
+            </EditorSectionCard>
+
+            {/* 03 — Main Product Images */}
+            <EditorSectionCard
+              id="section-images"
+              number="03"
+              title="Main Product Images"
+              action={
+                mainAssets.length + queuedMain.length > 0 ? (
+                  <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                    {mainAssets.length + queuedMain.length}
+                  </span>
+                ) : undefined
+              }
+            >
               <ProductGalleryPanel
                 hasProduct={Boolean(savedProduct)}
                 scope="product"
-                scopeLabel="the main product gallery"
-                shape={shape}
-                lensType={lensType}
-                previewSwatch={swatches[0]}
+                scopeLabel="Main product images"
                 assets={mainAssets}
                 coverImageId={savedProduct?.coverImageId}
                 queued={queuedMain}
@@ -1903,7 +1700,804 @@ export function ProductEditorPageClient({
                 onMetaDraftChange={handleMetaDraftChange}
                 onSaveMeta={(assetId) => handleSaveMeta('product', assetId)}
               />
-            </section>
+            </EditorSectionCard>
+
+            {/* 04 — Pricing & Inventory */}
+            <EditorSectionCard
+              id="section-pricing"
+              number="04"
+              title="Pricing & Inventory"
+              hasError={Boolean(sectionErrorCounts['section-pricing'])}
+              errorCount={sectionErrorCounts['section-pricing']}
+              action={
+                <div className="inline-flex rounded-xl border border-slate-200 bg-[#F8FAFB] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => handleStockModeChange('pooled')}
+                    aria-pressed={stockMode === 'pooled'}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      stockMode === 'pooled'
+                        ? 'bg-[#054A50] text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Pooled
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleStockModeChange('variant')}
+                    aria-pressed={stockMode === 'variant'}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-colors cursor-pointer whitespace-nowrap ${
+                      stockMode === 'variant'
+                        ? 'bg-[#054A50] text-white'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    Per Variant
+                  </button>
+                </div>
+              }
+            >
+              {pendingPooledSwitch && (
+                <div className="mb-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-900">
+                  <span>
+                    Switching to <strong>Pooled</strong> stock will clear the stock quantities entered on your variants.
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setPendingPooledSwitch(false)}
+                      className="px-3 py-1.5 rounded-lg border border-amber-300 bg-white font-semibold text-amber-900 hover:bg-amber-100 cursor-pointer"
+                    >
+                      Keep Per Variant
+                    </button>
+                    <button
+                      type="button"
+                      onClick={confirmPooledStockSwitch}
+                      className="px-3 py-1.5 rounded-lg bg-amber-700 font-semibold text-white hover:bg-amber-800 cursor-pointer"
+                    >
+                      Clear &amp; Switch
+                    </button>
+                  </div>
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                    Price (USD)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={price}
+                    onChange={(e) => setPrice(e.target.value)}
+                    placeholder="0.00"
+                    className={`${inputClass} tabular-nums`}
+                  />
+                  {errors.price && (
+                    <p className="text-xs text-rose-600 mt-1">{errors.price}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                    Compare-at price
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={originalPrice}
+                    onChange={(e) => setOriginalPrice(e.target.value)}
+                    placeholder="Optional"
+                    className={`${inputClass} tabular-nums`}
+                  />
+                  {discountPct !== null && (
+                    <p className="text-[11px] font-semibold text-emerald-700 mt-1 tabular-nums">
+                      {discountPct}% off
+                    </p>
+                  )}
+                  {errors.originalPrice && (
+                    <p className="text-xs text-rose-600 mt-1">
+                      {errors.originalPrice}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                    Primary SKU
+                  </label>
+                  <input
+                    type="text"
+                    value={sku}
+                    onChange={(e) => setSku(e.target.value)}
+                    placeholder="Enter SKU"
+                    className={inputClass}
+                  />
+                  {errors.sku && (
+                    <p className="text-xs text-rose-600 mt-1">{errors.sku}</p>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                    {stockMode === 'variant' ? 'Total stock' : 'Stock quantity'}
+                  </label>
+                  {stockMode === 'variant' ? (
+                    <div className="h-10 px-3.5 rounded-xl border border-slate-200 bg-[#F8FAFB] flex items-center justify-between text-sm font-bold text-slate-900 tabular-nums">
+                      <span>{variantStockComplete ? variantStockTotal : '—'}</span>
+                      {swatches.length > 0 && (
+                        <span className="text-[11px] font-medium text-slate-500">
+                          {variantStockSetCount}/{swatches.length}
+                        </span>
+                      )}
+                    </div>
+                  ) : isNew ? (
+                    <input
+                      type="number"
+                      step="1"
+                      min="0"
+                      value={stock}
+                      onChange={(e) => setStock(e.target.value)}
+                      placeholder="0"
+                      className={`${inputClass} tabular-nums`}
+                    />
+                  ) : (
+                    <div className="h-10 px-3.5 rounded-xl border border-slate-200 bg-[#F8FAFB] flex items-center justify-between text-sm font-bold text-slate-900 tabular-nums">
+                      <span>{savedProduct?.stock ?? (stock || '0')}</span>
+                      <Link
+                        href="/admin/inventory"
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#054A50] hover:underline"
+                      >
+                        <Boxes className="w-3 h-3" />
+                        Adjust
+                      </Link>
+                    </div>
+                  )}
+                  {errors.stock && (
+                    <p className="text-xs text-rose-600 mt-1">{errors.stock}</p>
+                  )}
+                </div>
+              </div>
+            </EditorSectionCard>
+
+            {/* 05 — Frame Colour Variants */}
+            <EditorSectionCard
+              id="section-variants"
+              number="05"
+              title="Frame Colour Variants"
+              hasError={Boolean(sectionErrorCounts['section-variants'])}
+              errorCount={sectionErrorCounts['section-variants']}
+              action={
+                <div className="flex items-center gap-2">
+                  {swatches.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={toggleAllSwatches}
+                      className="h-9 px-3 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:border-slate-300 hover:text-slate-900 cursor-pointer transition-colors whitespace-nowrap"
+                    >
+                      {allSwatchesExpanded ? 'Collapse all' : 'Expand all'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={addSwatch}
+                    className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-[#E3F2F6] text-xs font-bold text-[#054A50] hover:bg-[#CBE6EE] cursor-pointer transition-colors whitespace-nowrap"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Variant</span>
+                  </button>
+                </div>
+              }
+            >
+              {swatches.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-slate-200 bg-[#F8FAFB]/60 py-10 px-6 text-center space-y-3">
+                  <p className="text-sm font-medium text-slate-600">
+                    No colour variants added yet.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={addSwatch}
+                    className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] cursor-pointer transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Add Variant</span>
+                  </button>
+                  {errors.swatches && (
+                    <p className="text-xs font-medium text-rose-600 pt-1">
+                      {errors.swatches}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {swatches.map((sw, index) => {
+                    const effectivePrice = resolveSwatchFramePrice(
+                      safeBasePrice,
+                      sw
+                    );
+                    const savedSwatch = savedProduct?.swatches.find(
+                      (s) => s.id === sw.id
+                    );
+                    const galleryAssets = savedSwatch?.images ?? sw.images ?? [];
+                    const galleryCover =
+                      savedSwatch?.coverImageId ?? sw.coverImageId;
+                    const swatchError =
+                      errors[`swatch-${sw.id}`] ?? errors[`stock-${sw.id}`];
+
+                    return (
+                      <VariantCard
+                        key={sw.id || index}
+                        swatch={sw}
+                        index={index}
+                        isOpen={openSwatches.includes(sw.id)}
+                        canRemove
+                        basePrice={safeBasePrice}
+                        effectivePrice={effectivePrice}
+                        primarySku={sku}
+                        stockMode={stockMode}
+                        stockValid={swatchStockValid(sw)}
+                        hasProduct={Boolean(savedProduct)}
+                        galleryAssets={galleryAssets}
+                        galleryCover={galleryCover}
+                        queued={queued.filter((q) => q.scope === sw.id)}
+                        metaDrafts={metaDrafts}
+                        mediaBusy={mediaBusy}
+                        mediaError={
+                          mediaError?.scope === sw.id ? mediaError.message : null
+                        }
+                        validationError={swatchError}
+                        onToggleOpen={() => toggleSwatchOpen(sw.id)}
+                        onUpdate={(patch) => updateSwatch(index, patch)}
+                        onRemove={() => removeSwatch(index)}
+                        onPickFiles={(files, meta) =>
+                          enqueueFiles(sw.id, files, meta, galleryAssets.length)
+                        }
+                        onRemoveQueued={removeQueued}
+                        onReorder={(ids) => handleReorder(sw.id, ids)}
+                        onSetCover={(assetId) => handleSetCover(sw.id, assetId)}
+                        onDeleteAsset={(assetId) =>
+                          handleDeleteAsset(sw.id, assetId)
+                        }
+                        onMetaDraftChange={handleMetaDraftChange}
+                        onSaveMeta={(assetId) => handleSaveMeta(sw.id, assetId)}
+                      />
+                    );
+                  })}
+                </div>
+              )}
+            </EditorSectionCard>
+
+            {/* 06 — Eyewear Specifications (Product-level: Essential + Optional Advanced) */}
+            <EditorSectionCard
+              id="section-specs"
+              number="06"
+              title="Eyewear Specifications"
+              hasError={Boolean(sectionErrorCounts['section-specs'])}
+              errorCount={sectionErrorCounts['section-specs']}
+            >
+              <div className="space-y-5">
+                {/* Essential specs */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                      Frame shape
+                    </label>
+                    <select
+                      value={shape}
+                      onChange={(e) => setShape(e.target.value as FrameShape | '')}
+                      className={`${inputClass} capitalize`}
+                    >
+                      <option value="">Select shape</option>
+                      {SHAPES.map((s) => (
+                        <option key={s} value={s}>
+                          {s.replace('-', ' ')}
+                        </option>
+                      ))}
+                    </select>
+                    {errors.shape && (
+                      <p className="text-xs text-rose-600 mt-1">{errors.shape}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                      Lens tint
+                    </label>
+                    <select
+                      value={lensType}
+                      onChange={(e) => setLensType(e.target.value as LensTintType)}
+                      className={inputClass}
+                    >
+                      {LENS_TINTS.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                      Size fit
+                    </label>
+                    <select
+                      value={sizeLabel}
+                      onChange={(e) =>
+                        setSizeLabel(
+                          e.target.value as 'Narrow' | 'Medium' | 'Wide' | ''
+                        )
+                      }
+                      className={inputClass}
+                    >
+                      <option value="">Select fit</option>
+                      <option value="Narrow">Narrow</option>
+                      <option value="Medium">Medium</option>
+                      <option value="Wide">Wide</option>
+                    </select>
+                    {errors.sizeLabel && (
+                      <p className="text-xs text-rose-600 mt-1">{errors.sizeLabel}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                      Material
+                    </label>
+                    <input
+                      type="text"
+                      value={material}
+                      onChange={(e) => setMaterial(e.target.value)}
+                      placeholder="e.g. Acetate"
+                      className={inputClass}
+                    />
+                    {errors.material && (
+                      <p className="text-xs text-rose-600 mt-1">{errors.material}</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Essential temple measurements */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                      Lens width (mm)
+                    </label>
+                    <input
+                      type="number"
+                      value={lensWidthMm}
+                      onChange={(e) => setLensWidthMm(e.target.value)}
+                      placeholder="e.g. 50"
+                      className={`${inputClass} tabular-nums`}
+                    />
+                    {errors.lensWidthMm && (
+                      <p className="text-xs text-rose-600 mt-1">{errors.lensWidthMm}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                      Bridge width (mm)
+                    </label>
+                    <input
+                      type="number"
+                      value={bridgeWidthMm}
+                      onChange={(e) => setBridgeWidthMm(e.target.value)}
+                      placeholder="e.g. 19"
+                      className={`${inputClass} tabular-nums`}
+                    />
+                    {errors.bridgeWidthMm && (
+                      <p className="text-xs text-rose-600 mt-1">{errors.bridgeWidthMm}</p>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-800 mb-1.5">
+                      Temple length (mm)
+                    </label>
+                    <input
+                      type="number"
+                      value={templeLengthMm}
+                      onChange={(e) => setTempleLengthMm(e.target.value)}
+                      placeholder="e.g. 145"
+                      className={`${inputClass} tabular-nums`}
+                    />
+                    {errors.templeLengthMm && (
+                      <p className="text-xs text-rose-600 mt-1">{errors.templeLengthMm}</p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Advanced optional specifications (collapsed by default) */}
+                <div className="pt-4 border-t border-slate-100">
+                  <button
+                    type="button"
+                    aria-expanded={showAdvancedSpecs}
+                    onClick={() => setShowAdvancedSpecs((prev) => !prev)}
+                    className="flex items-center justify-between w-full text-left text-xs font-semibold text-slate-700 hover:text-[#054A50] cursor-pointer transition-colors"
+                  >
+                    <span>
+                      Advanced specifications
+                      <span className="ml-2 font-normal text-slate-400 tabular-nums">
+                        {advancedSpecCount > 0 ? `${advancedSpecCount} set` : 'Optional'}
+                      </span>
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-400 transition-transform ${
+                        showAdvancedSpecs ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {showAdvancedSpecs && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-4">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Frame width (mm)
+                        </label>
+                        <input
+                          type="number"
+                          value={frameWidthMm}
+                          onChange={(e) => setFrameWidthMm(e.target.value)}
+                          placeholder="Optional"
+                          className={`${inputClass} tabular-nums`}
+                        />
+                        {errors.frameWidthMm && (
+                          <p className="text-xs text-rose-600 mt-1">{errors.frameWidthMm}</p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Lens height (mm)
+                        </label>
+                        <input
+                          type="number"
+                          value={lensHeightMm}
+                          onChange={(e) => setLensHeightMm(e.target.value)}
+                          placeholder="Optional"
+                          className={`${inputClass} tabular-nums`}
+                        />
+                        {errors.lensHeightMm && (
+                          <p className="text-xs text-rose-600 mt-1">{errors.lensHeightMm}</p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Weight (g)
+                        </label>
+                        <input
+                          type="number"
+                          value={weightGrams}
+                          onChange={(e) => setWeightGrams(e.target.value)}
+                          placeholder="Optional"
+                          className={`${inputClass} tabular-nums`}
+                        />
+                        {errors.weightGrams && (
+                          <p className="text-xs text-rose-600 mt-1">{errors.weightGrams}</p>
+                        )}
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          PD range
+                        </label>
+                        <input
+                          type="text"
+                          value={pdRange}
+                          onChange={(e) => setPdRange(e.target.value)}
+                          placeholder="e.g. 57–75 mm"
+                          className={inputClass}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Rim type
+                        </label>
+                        <input
+                          type="text"
+                          value={rimType}
+                          onChange={(e) => setRimType(e.target.value)}
+                          placeholder="e.g. Full Rim"
+                          className={inputClass}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Nose pads
+                        </label>
+                        <input
+                          type="text"
+                          value={nosePads}
+                          onChange={(e) => setNosePads(e.target.value)}
+                          placeholder="e.g. Adjustable Silicone"
+                          className={inputClass}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                          Spring hinges
+                        </label>
+                        <select
+                          value={springHinges}
+                          onChange={(e) =>
+                            setSpringHinges(e.target.value as 'unset' | 'yes' | 'no')
+                          }
+                          className={inputClass}
+                        >
+                          <option value="unset">Not specified</option>
+                          <option value="yes">Yes</option>
+                          <option value="no">No</option>
+                        </select>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </EditorSectionCard>
+
+            {/* 07 — Categories & Collections */}
+            <EditorSectionCard
+              id="section-categories"
+              number="07"
+              title="Categories & Collections"
+              hasError={Boolean(sectionErrorCounts['section-categories'])}
+              errorCount={sectionErrorCounts['section-categories']}
+            >
+              <div className="space-y-5">
+                {/* Primary Categories */}
+                <div className="space-y-2.5">
+                  <div className="flex flex-wrap gap-2">
+                    {groupedTags.category.map((opt) => {
+                      const selected = categoryTags.includes(opt.tag);
+                      return (
+                        <button
+                          key={opt.tag}
+                          type="button"
+                          aria-pressed={selected}
+                          onClick={() => toggleTag(opt.tag)}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                            selected
+                              ? 'bg-[#054A50] text-white border-[#054A50]'
+                              : 'bg-[#F8FAFB] text-slate-700 border-slate-200 hover:border-[#054A50]/50 hover:text-[#054A50]'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {errors.categoryTags && (
+                    <p className="text-xs text-rose-600">{errors.categoryTags}</p>
+                  )}
+                </div>
+
+                {/* Selected secondary/collection/custom chips (always visible when active) */}
+                {selectedExtraTags.length > 0 && !showExtraTags && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedExtraTags.map((tag) => {
+                      const label =
+                        ADMIN_CATEGORY_TAG_OPTIONS.find((o) => o.tag === tag)?.label ?? tag;
+                      return (
+                        <span
+                          key={tag}
+                          className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg bg-[#E3F2F6] text-xs font-semibold text-[#054A50]"
+                        >
+                          <span>{label}</span>
+                          <button
+                            type="button"
+                            onClick={() => toggleTag(tag)}
+                            aria-label={`Remove ${label}`}
+                            className="p-0.5 rounded hover:bg-[#054A50]/10 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Collapsible Collections, Merchandising & Custom Tags */}
+                <div className="pt-4 border-t border-slate-100 space-y-4">
+                  <button
+                    type="button"
+                    aria-expanded={showExtraTags}
+                    onClick={() => setShowExtraTags((prev) => !prev)}
+                    className="flex items-center justify-between w-full text-left text-xs font-semibold text-slate-700 hover:text-[#054A50] cursor-pointer transition-colors"
+                  >
+                    <span>
+                      Collections, merchandising &amp; custom tags
+                      {selectedExtraTags.length > 0 && (
+                        <span className="ml-2 font-normal text-slate-400 tabular-nums">
+                          {selectedExtraTags.length} selected
+                        </span>
+                      )}
+                    </span>
+                    <ChevronDown
+                      className={`w-4 h-4 text-slate-400 transition-transform ${
+                        showExtraTags ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {showExtraTags && (
+                    <div className="space-y-4">
+                      {(['collection', 'merchandising'] as const).map((group) => (
+                        <div key={group} className="space-y-2">
+                          <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                            {group === 'collection' ? 'Collections' : 'Merchandising'}
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {groupedTags[group].map((opt) => {
+                              const selected = categoryTags.includes(opt.tag);
+                              return (
+                                <button
+                                  key={opt.tag}
+                                  type="button"
+                                  aria-pressed={selected}
+                                  onClick={() => toggleTag(opt.tag)}
+                                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                                    selected
+                                      ? 'bg-[#054A50] text-white border-[#054A50]'
+                                      : 'bg-white text-slate-700 border-slate-200 hover:border-[#054A50]/50 hover:text-[#054A50]'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      ))}
+
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                          Custom tags
+                        </p>
+                        <div className="flex items-center gap-2 max-w-md">
+                          <input
+                            type="text"
+                            value={customTagInput}
+                            onChange={(e) => setCustomTagInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                addCustomTag();
+                              }
+                            }}
+                            placeholder="Add custom tag"
+                            className={inputClass}
+                          />
+                          <button
+                            type="button"
+                            disabled={!customTagInput.trim()}
+                            onClick={addCustomTag}
+                            className="inline-flex items-center gap-1 h-10 px-4 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-800 hover:border-[#054A50] hover:text-[#054A50] disabled:opacity-45 cursor-pointer transition-colors shrink-0"
+                          >
+                            <Tag className="w-3.5 h-3.5" />
+                            <span>Add</span>
+                          </button>
+                        </div>
+
+                        {customTags.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {customTags.map((tag) => (
+                              <span
+                                key={tag}
+                                className="inline-flex items-center gap-1.5 pl-2.5 pr-1.5 py-1 rounded-lg bg-[#E3F2F6] text-xs font-semibold text-[#054A50]"
+                              >
+                                <span>{tag}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleTag(tag)}
+                                  aria-label={`Remove tag ${tag}`}
+                                  className="p-0.5 rounded hover:bg-[#054A50]/10 cursor-pointer"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Compact expandable matching collections summary */}
+                {matchingCollections.length > 0 && (
+                  <div className="pt-4 border-t border-slate-100">
+                    <button
+                      type="button"
+                      aria-expanded={showMatchedCollections}
+                      onClick={() => setShowMatchedCollections((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#054A50] hover:underline cursor-pointer tabular-nums"
+                    >
+                      <span>
+                        Matches {matchingCollections.length} storefront collection
+                        {matchingCollections.length === 1 ? '' : 's'}
+                      </span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          showMatchedCollections ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+
+                    {showMatchedCollections && (
+                      <div className="flex flex-wrap gap-1.5 pt-3">
+                        {matchingCollections.map((col) => (
+                          <span
+                            key={col.slug}
+                            className="px-2.5 py-1 rounded-lg bg-[#F8FAFB] border border-slate-200 text-[11px] font-medium text-slate-700"
+                          >
+                            {col.title}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </EditorSectionCard>
+          </div>
+        </div>
+
+        {/* Single Sticky Bottom Action Bar */}
+        <div className="sticky bottom-3 z-20 rounded-2xl border border-slate-200/90 bg-white/95 backdrop-blur shadow-[0_8px_24px_rgba(15,23,42,0.06)] overflow-hidden">
+          {isSaving && savePhase === 'uploads' && (
+            <div className="h-1 w-full bg-slate-100 overflow-hidden">
+              <div
+                className="h-full bg-[#054A50] transition-[width] duration-200"
+                style={{ width: `${activeUploadProgress}%` }}
+              />
+            </div>
+          )}
+          <div className="px-5 py-3 flex items-center justify-between gap-3">
+            <span
+              role="status"
+              className={`text-xs font-semibold truncate ${
+                isSaving
+                  ? 'text-[#054A50]'
+                  : dirty
+                    ? 'text-slate-800'
+                    : 'text-slate-500'
+              }`}
+            >
+              {statusText}
+            </span>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => void handleSave('inactive')}
+                className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{isNew ? 'Save Draft' : 'Save as Draft'}</span>
+              </button>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => void handleSave('active')}
+                className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] disabled:opacity-60 cursor-pointer transition-colors whitespace-nowrap"
+              >
+                {isSaving && savePhase !== 'uploads' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                )}
+                <span>{publishLabel}</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

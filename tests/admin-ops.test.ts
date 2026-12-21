@@ -910,11 +910,11 @@ describe('Phase 9 Stage 3 — Admin Orders, Analytics, Customers & Audit Logging
           rating: 0,
           reviewCount: '0',
           deliveryNote: input.deliveryNote,
-          shape: input.shape,
+          shape: input.shape as EyewearProduct['shape'],
           lensType: input.lensType,
           categoryTags: input.categoryTags,
           features: input.features,
-          specifications: input.specifications,
+          specifications: input.specifications as EyewearProduct['specifications'],
           swatches: input.swatches,
           galleryImages: input.galleryImages,
         };

@@ -1,13 +1,14 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
-import { resolveSwatchCoverImage } from '@/lib/productMedia';
+import { resolveImageFallbackCandidates } from '@/lib/productMedia';
 import type { EyewearProduct, FrameSwatch, LensTintType } from '@/types/eyewear';
 
 interface EyewearThumbnailProps {
   product: EyewearProduct;
-  swatch: FrameSwatch;
+  swatch?: FrameSwatch | null;
+  preferSwatch?: boolean;
   lensType?: LensTintType;
   variant?: 'front' | 'angled';
   imgClassName?: string;
@@ -18,23 +19,36 @@ interface EyewearThumbnailProps {
 export function EyewearThumbnail({
   product,
   swatch,
+  preferSwatch = true,
   lensType,
   variant = 'front',
   imgClassName = 'w-full h-full object-contain',
   svgClassName,
   alt,
 }: EyewearThumbnailProps) {
-  const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const resolvedUrl = resolveSwatchCoverImage(product, swatch);
-  const activeUrl = resolvedUrl && resolvedUrl !== failedUrl ? resolvedUrl : null;
+  const [failedUrls, setFailedUrls] = useState<Record<string, true>>({});
+  const candidates = useMemo(
+    () => resolveImageFallbackCandidates(product, swatch, { preferSwatch }),
+    [product, swatch, preferSwatch]
+  );
+  const activeUrl = candidates.find((url) => !failedUrls[url]) ?? null;
 
   if (activeUrl) {
     return (
       <img
         src={activeUrl}
-        alt={alt || `${product.name} — ${swatch.name}`}
+        alt={
+          alt ||
+          (preferSwatch && swatch
+            ? `${product.name} — ${swatch.name}`
+            : product.name)
+        }
         referrerPolicy="no-referrer"
-        onError={() => setFailedUrl(activeUrl)}
+        onError={() =>
+          setFailedUrls((prev) =>
+            prev[activeUrl] ? prev : { ...prev, [activeUrl]: true }
+          )
+        }
         className={imgClassName}
       />
     );
@@ -43,7 +57,7 @@ export function EyewearThumbnail({
   return (
     <EyewearFrameSVG
       shape={product.shape}
-      swatch={swatch}
+      swatch={swatch ?? product.swatches[0]}
       lensType={lensType ?? product.lensType ?? 'clear'}
       variant={variant}
       className={svgClassName}

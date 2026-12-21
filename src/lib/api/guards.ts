@@ -1,4 +1,5 @@
 import { ApiError, errorToResponse } from '@/lib/api/response';
+import { applyCorsHeaders } from '@/lib/api/cors';
 import { assertSameOrigin } from '@/lib/api/security';
 import { applyNoStoreHeaders } from '@/lib/api/securityHeaders';
 import {
@@ -77,9 +78,9 @@ export function withSession<RouteContext = unknown>(
       assertSameOrigin(request);
       const ctx = await resolveSessionContext(request, deps);
       const response = await handler(ctx, request, routeContext);
-      return applyNoStoreHeaders(response);
+      return applyCorsHeaders(applyNoStoreHeaders(response), request);
     } catch (error) {
-      return applyNoStoreHeaders(errorToResponse(error));
+      return applyCorsHeaders(applyNoStoreHeaders(errorToResponse(error)), request);
     }
   };
 }

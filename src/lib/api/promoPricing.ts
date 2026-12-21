@@ -6,7 +6,7 @@ import {
   formatPromoDiscountTag,
   getShippingPrice,
 } from '@/lib/checkout';
-import { resolveProductStock } from '@/lib/cartStock';
+import { hasVariantStock, resolveProductStock, resolveSwatchStock } from '@/lib/cartStock';
 import {
   QUICK_VIEW_LENS_OPTIONS,
   calculateQuickViewUnitPrice,
@@ -431,13 +431,22 @@ function validateServerItemsAndStock(
   }
 
   const lineItems: OrderPreviewLineItem[] = [];
-  const qtyByProductId = new Map<string, number>();
+  const requestedByScope = new Map<
+    string,
+    { product: EyewearProduct; swatchId: string; perColour: boolean; qty: number }
+  >();
   const stockErrors: string[] = [];
 
   for (const item of items) {
     const product = productMap.get(item.productId);
     if (!product || product.status === 'inactive') {
       stockErrors.push('One or more frames in your bag are no longer available.');
+      continue;
+    }
+
+    const swatch = product.swatches.find((s) => s.id === item.swatchId);
+    if (!swatch) {
+      stockErrors.push(`Selected frame finish is unavailable for ${product.name}.`);
       continue;
     }
 
@@ -451,22 +460,40 @@ function validateServerItemsAndStock(
       entrySource: item.entrySource,
       unitPrice,
       lineTotal,
+      ...(item.customization?.configKey
+        ? { configKey: item.customization.configKey }
+        : {}),
+      ...(item.lensOption ? { lensOption: item.lensOption } : {}),
     });
 
-    qtyByProductId.set(product.id, (qtyByProductId.get(product.id) ?? 0) + item.quantity);
+    const perColour = hasVariantStock(product);
+    const scopeKey = perColour ? `${product.id}::${item.swatchId}` : product.id;
+    const existing = requestedByScope.get(scopeKey);
+    if (existing) {
+      existing.qty += item.quantity;
+    } else {
+      requestedByScope.set(scopeKey, {
+        product,
+        swatchId: item.swatchId,
+        perColour,
+        qty: item.quantity,
+      });
+    }
   }
 
-  for (const [productId, requestedQty] of qtyByProductId.entries()) {
-    const product = productMap.get(productId);
-    if (!product) continue;
-    const availableStock = resolveProductStock(product);
+  for (const { product, swatchId, perColour, qty } of requestedByScope.values()) {
+    const swatch = product.swatches.find((s) => s.id === swatchId);
+    const availableStock = perColour
+      ? resolveSwatchStock(product, swatch)
+      : resolveProductStock(product);
+    const colourSuffix = perColour && swatch ? ` (${swatch.name})` : '';
     if (availableStock <= 0) {
-      stockErrors.push(`${product.name} is out of stock and cannot be ordered.`);
-    } else if (requestedQty > availableStock) {
+      stockErrors.push(`${product.name}${colourSuffix} is out of stock and cannot be ordered.`);
+    } else if (qty > availableStock) {
       stockErrors.push(
         `Only ${availableStock} unit${
           availableStock === 1 ? '' : 's'
-        } of ${product.name} available (requested ${requestedQty}).`
+        } of ${product.name}${colourSuffix} available (requested ${qty}).`
       );
     }
   }

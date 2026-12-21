@@ -1,4 +1,5 @@
 import { ApiError } from '@/lib/api/response';
+import { isExplicitlyAllowedOrigin } from '@/lib/api/cors';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
@@ -29,14 +30,19 @@ function expectedHost(request: Request): string {
  *
  * Unsafe requests are therefore only accepted when:
  *  - the URL authority is usable and any `Host` header agrees with it, and
- *  - `Origin` is present and matches that authority, or
+ *  - `Origin` is present and matches that authority, OR is explicitly trusted
+ *    in `getAllowedOrigins(env)` (e.g., AI Studio preview behind nginx or
+ *    explicitly allowed local dev / production origins — never wildcard `*`), or
  *  - `Origin` is absent and `Sec-Fetch-Site: same-origin` (browser-controlled,
  *    unforgeable by a cross-origin page) confirms the request is same-origin.
  *
  * Missing, unparsable (`null`, garbage), or mismatching information rejects the
  * request instead of being skipped.
  */
-export function assertSameOrigin(request: Request): void {
+export function assertSameOrigin(
+  request: Request,
+  env: Record<string, string | undefined> = process.env
+): void {
   if (SAFE_METHODS.has(request.method.toUpperCase())) return;
 
   const host = expectedHost(request);
@@ -53,8 +59,9 @@ export function assertSameOrigin(request: Request): void {
       return blocked();
     }
     if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return blocked();
-    if (parsed.host !== host) return blocked();
-    return;
+    if (parsed.host === host) return;
+    if (isExplicitlyAllowedOrigin(parsed.origin, env)) return;
+    return blocked();
   }
 
   // No Origin: only a browser-controlled fetch metadata header can vouch for it.

@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import type { Metadata } from 'next';
 import { cookies } from 'next/headers';
 import { appConfig } from '@/config/env';
@@ -23,10 +24,26 @@ function decodeSlug(raw: string): string {
   }
 }
 
+/** Per-request memoization so generateMetadata and ProductPage share one lookup. */
+const getCachedProductBySlug = cache((slug: string) =>
+  mongoCatalog.getProductBySlug(slug)
+);
+
+async function resolveViewerUserId(): Promise<string | null> {
+  try {
+    const cookieStore = await cookies();
+    const sessionCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    const session = await resolveSession(mongoSessionStore, sessionCookie);
+    return session?.userId ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export async function generateMetadata({ params }: ProductRouteProps): Promise<Metadata> {
   const { slug } = await params;
   // D11: server components read Mongo directly through the shared data layer.
-  const product = await mongoCatalog.getProductBySlug(decodeSlug(slug));
+  const product = await getCachedProductBySlug(decodeSlug(slug));
 
   if (!product) {
     return {
@@ -48,25 +65,16 @@ export async function generateMetadata({ params }: ProductRouteProps): Promise<M
 }
 
 export default async function ProductPage({ params, searchParams }: ProductRouteProps) {
-  const { slug } = await params;
-  const resolvedSearchParams = await searchParams;
+  const [{ slug }, resolvedSearchParams] = await Promise.all([params, searchParams]);
   const decodedSlug = decodeSlug(slug);
   const rawColor = resolvedSearchParams?.color ?? resolvedSearchParams?.swatch;
   const initialSwatchId = Array.isArray(rawColor) ? rawColor[0] ?? null : rawColor ?? null;
 
-  const product = await mongoCatalog.getProductBySlug(decodedSlug);
-
-  let viewerUserId: string | null = null;
-  if (product) {
-    try {
-      const cookieStore = await cookies();
-      const sessionCookie = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-      const session = await resolveSession(mongoSessionStore, sessionCookie);
-      viewerUserId = session?.userId ?? null;
-    } catch {
-      viewerUserId = null;
-    }
-  }
+  const [product, resolvedViewerUserId] = await Promise.all([
+    getCachedProductBySlug(decodedSlug),
+    resolveViewerUserId(),
+  ]);
+  const viewerUserId = product ? resolvedViewerUserId : null;
 
   const [related, initialReviews] = product
     ? await Promise.all([

@@ -13,6 +13,7 @@ import type {
   AdminInventoryThresholdInput,
   AdminStockMovementsQueryParams,
 } from '@/lib/adminInventoryShared';
+import { catalogKeys } from '@/hooks/useCatalog';
 
 export const ADMIN_INVENTORY_QUERY_KEY = ['admin', 'inventory'] as const;
 export const ADMIN_STOCK_MOVEMENTS_QUERY_KEY = ['admin', 'inventory', 'movements'] as const;
@@ -55,6 +56,7 @@ export function useAdminAdjustInventoryMutation() {
       void queryClient.invalidateQueries({ queryKey: ADMIN_INVENTORY_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ADMIN_STOCK_MOVEMENTS_QUERY_KEY });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'products'] });
+      void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'analytics'] });
     },
   });

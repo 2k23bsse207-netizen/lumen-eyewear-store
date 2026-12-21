@@ -1,6 +1,10 @@
-import type { QueryFilter, Types } from 'mongoose';
+import { Types, type QueryFilter } from 'mongoose';
 import { connectToDatabase } from '@/lib/db/mongoose';
 import { OrderModel, type IOrder, type IOrderItemSnapshot } from '@/models/Order';
+import { ProductModel } from '@/models/Product';
+import { StockMovementModel } from '@/models/StockMovement';
+import { variantStockTotal } from '@/lib/db/adminProductStore';
+import { resolveVariantSku } from '@/lib/productVariants';
 import { toCustomizationDto } from '@/lib/api/dto/customization';
 import { toSwatchDto } from '@/lib/api/dto/product';
 import { getAllowedNextOrderStatuses, type CanonicalOrderStatus } from '@/lib/orderStatus';
@@ -11,6 +15,7 @@ import type {
   AdminOrderSummary,
 } from '@/lib/adminOpsShared';
 import type { AdminOrderListInput, AdminOrderStore } from '@/lib/api/adminOrderService';
+import type { AuditActor } from '@/lib/api/auditLog';
 
 type OrderDoc = IOrder & { _id: Types.ObjectId };
 
@@ -189,6 +194,154 @@ function emptyStatusCounts(): AdminOrderStatusCounts {
   };
 }
 
+interface AppliedOrderRestock {
+  productId: Types.ObjectId;
+  perColour: boolean;
+  swatchId?: string;
+  qty: number;
+}
+
+async function restoreStockForCancelledOrder(params: {
+  orderNumber: string;
+  items: IOrderItemSnapshot[];
+  now: Date;
+  actor?: AuditActor;
+}): Promise<void> {
+  const { orderNumber, items, now, actor } = params;
+  const applied: AppliedOrderRestock[] = [];
+  const movementEntries: Array<Record<string, unknown>> = [];
+
+  try {
+    // Group by (productId, swatchId) so multi-line orders apply one atomic increment per scope.
+    const grouped = new Map<
+      string,
+      { productId: Types.ObjectId; swatchId?: string; swatchName?: string; productName: string; qty: number }
+    >();
+
+    for (const item of items) {
+      if (!item || !Number.isInteger(item.quantity) || item.quantity <= 0) continue;
+      const pidStr = String(item.productId);
+      const swatchId = item.swatchSnapshot?.id;
+      const key = swatchId ? `${pidStr}::${swatchId}` : pidStr;
+      const existing = grouped.get(key);
+      if (existing) {
+        existing.qty += item.quantity;
+      } else {
+        grouped.set(key, {
+          productId: item.productId,
+          swatchId,
+          swatchName: item.swatchSnapshot?.name,
+          productName: item.productSnapshot?.name || 'Eyewear Frame',
+          qty: item.quantity,
+        });
+      }
+    }
+
+    const entries = Array.from(grouped.values()).sort((a, b) =>
+      String(a.productId).localeCompare(String(b.productId))
+    );
+
+    for (const entry of entries) {
+      const productDoc = await ProductModel.findById(entry.productId)
+        .select('_id sourceId sku name stock swatches.id swatches.name swatches.sku swatches.stock')
+        .lean();
+      if (!productDoc) continue;
+
+      const isVariantTracked =
+        variantStockTotal(productDoc.swatches) !== null &&
+        Boolean(entry.swatchId) &&
+        productDoc.swatches.some((sw) => sw.id === entry.swatchId);
+
+      const updatedProduct = await ProductModel.findOneAndUpdate(
+        isVariantTracked
+          ? {
+              _id: entry.productId,
+              swatches: { $elemMatch: { id: entry.swatchId } },
+            }
+          : { _id: entry.productId },
+        isVariantTracked
+          ? { $inc: { stock: entry.qty, 'swatches.$.stock': entry.qty } }
+          : { $inc: { stock: entry.qty } },
+        { new: true }
+      ).lean();
+
+      if (!updatedProduct) continue;
+
+      applied.push({
+        productId: entry.productId,
+        perColour: isVariantTracked,
+        ...(isVariantTracked && entry.swatchId ? { swatchId: entry.swatchId } : {}),
+        qty: entry.qty,
+      });
+
+      const restoredSwatch = isVariantTracked && entry.swatchId
+        ? updatedProduct.swatches?.find((sw) => sw.id === entry.swatchId)
+        : undefined;
+      const newStock =
+        isVariantTracked && typeof restoredSwatch?.stock === 'number'
+          ? restoredSwatch.stock
+          : updatedProduct.stock ?? entry.qty;
+      const movementSku = resolveVariantSku(
+        updatedProduct.sku || 'UNKNOWN',
+        restoredSwatch
+      );
+
+      movementEntries.push({
+        productId: entry.productId,
+        productPublicId: updatedProduct.sourceId || String(entry.productId),
+        productName: updatedProduct.name || entry.productName,
+        sku: movementSku,
+        ...(isVariantTracked && entry.swatchId ? { swatchId: entry.swatchId } : {}),
+        ...(isVariantTracked && (restoredSwatch?.name || entry.swatchName)
+          ? { swatchName: restoredSwatch?.name || entry.swatchName }
+          : {}),
+        type: 'order_rollback' as const,
+        delta: entry.qty,
+        previousStock: Math.max(0, newStock - entry.qty),
+        newStock,
+        reason: `Order cancelled (${orderNumber})`,
+        orderNumber,
+        actorId:
+          actor?.id && Types.ObjectId.isValid(actor.id)
+            ? new Types.ObjectId(actor.id)
+            : null,
+        actorEmail: actor?.email ?? null,
+        actorName: actor?.name ?? null,
+        createdAt: now,
+      });
+    }
+  } catch (error) {
+    // Compensate any partial stock increments so caller can also revert order status.
+    for (const rev of applied) {
+      try {
+        await ProductModel.findOneAndUpdate(
+          rev.perColour && rev.swatchId
+            ? {
+                _id: rev.productId,
+                stock: { $gte: rev.qty },
+                swatches: { $elemMatch: { id: rev.swatchId, stock: { $gte: rev.qty } } },
+              }
+            : { _id: rev.productId, stock: { $gte: rev.qty } },
+          rev.perColour && rev.swatchId
+            ? { $inc: { stock: -rev.qty, 'swatches.$.stock': -rev.qty } }
+            : { $inc: { stock: -rev.qty } }
+        );
+      } catch {
+        // Best-effort compensation
+      }
+    }
+    throw error;
+  }
+
+  if (movementEntries.length > 0) {
+    try {
+      await StockMovementModel.insertMany(movementEntries);
+    } catch {
+      // Best-effort ledger write after atomic stock restoration succeeded
+    }
+  }
+}
+
 export const mongoAdminOrderStore: AdminOrderStore = {
   async listOrders(input) {
     await connectToDatabase();
@@ -233,19 +386,28 @@ export const mongoAdminOrderStore: AdminOrderStore = {
     return toAdminOrderDetail(doc as OrderDoc);
   },
 
-  async transitionStatus({ orderNumber, expectedCurrentStatus, nextStatus, note, now }) {
+  async transitionStatus({ orderNumber, expectedCurrentStatus, nextStatus, note, now, actor }) {
     await connectToDatabase();
+    if (nextStatus === 'Cancelled' && expectedCurrentStatus === 'Cancelled') {
+      return null;
+    }
+
     const historyEntry = {
       status: nextStatus,
       timestamp: now,
       ...(note ? { note } : {}),
     };
 
+    const filter: Record<string, unknown> = {
+      orderNumber: orderNumber.toUpperCase(),
+      status:
+        nextStatus === 'Cancelled'
+          ? { $eq: expectedCurrentStatus, $ne: 'Cancelled' }
+          : expectedCurrentStatus,
+    };
+
     const updated = await OrderModel.findOneAndUpdate(
-      {
-        orderNumber: orderNumber.toUpperCase(),
-        status: expectedCurrentStatus,
-      },
+      filter,
       {
         $set: { status: nextStatus },
         $push: { statusHistory: historyEntry },
@@ -259,6 +421,32 @@ export const mongoAdminOrderStore: AdminOrderStore = {
     ).lean();
 
     if (!updated) return null;
+
+    if (nextStatus === 'Cancelled') {
+      try {
+        await restoreStockForCancelledOrder({
+          orderNumber: updated.orderNumber,
+          items: updated.items ?? [],
+          now,
+          actor,
+        });
+      } catch (err) {
+        // Revert the order transition so status and inventory remain consistent.
+        try {
+          await OrderModel.updateOne(
+            { orderNumber: updated.orderNumber, status: 'Cancelled' },
+            {
+              $set: { status: expectedCurrentStatus },
+              $pop: { statusHistory: 1 },
+            }
+          );
+        } catch {
+          // Best-effort revert
+        }
+        throw err;
+      }
+    }
+
     return toAdminOrderDetail(updated as OrderDoc);
   },
 };

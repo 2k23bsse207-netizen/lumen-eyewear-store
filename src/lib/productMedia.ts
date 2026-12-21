@@ -279,6 +279,150 @@ export function resolveProductFallbackGalleryImages(
   return [];
 }
 
+export interface ImageDisplayOptions {
+  /**
+   * When `true` (default), prefer the selected swatch's own image before
+   * falling back to the main product cover. When `false`, always prefer the
+   * main product cover image (used by default on product cards and listings).
+   */
+  preferSwatch?: boolean;
+}
+
+export interface StorefrontGalleryResolution {
+  source: 'variant' | 'product' | 'none';
+  images: ProductImageAsset[];
+  /** Main product gallery assets to fall back to if every variant image fails to load. */
+  fallbackImages: ProductImageAsset[];
+}
+
+function getSwatchGalleryAssets(
+  product?: Partial<ProductMediaSource> | null,
+  swatch?: Pick<FrameSwatch, 'id' | 'name' | 'images' | 'coverImageId' | 'coverImageUrl'> | null
+): ProductImageAsset[] {
+  if (!swatch) return [];
+  const swatchImages = sanitizeImageAssets(swatch.images);
+  const swatchCoverUrl = sanitizeImageUrl(swatch.coverImageUrl);
+
+  if (swatchImages.length > 0) {
+    return promoteCoverFirst(swatchImages, swatch.coverImageId, swatchCoverUrl);
+  }
+
+  if (swatchCoverUrl) {
+    return [
+      {
+        id: swatch.coverImageId || `swatch-cover-${swatch.id}`,
+        url: swatchCoverUrl,
+        alt: product?.name ? `${product.name} — ${swatch.name}` : swatch.name,
+        angle: 'front',
+        sortOrder: 0,
+      },
+    ];
+  }
+
+  return [];
+}
+
+/**
+ * Resolves the deduplicated ordered list of candidate cover image URLs for a
+ * product/swatch pair so UI components can gracefully fall back from a broken
+ * variant URL to a valid main product cover before rendering an SVG placeholder.
+ */
+export function resolveImageFallbackCandidates(
+  product?: Partial<ProductMediaSource> | null,
+  swatch?: Pick<FrameSwatch, 'id' | 'name' | 'images' | 'coverImageId' | 'coverImageUrl'> | null,
+  options: ImageDisplayOptions = {}
+): string[] {
+  const preferSwatch = options.preferSwatch ?? true;
+  const candidates: string[] = [];
+  const push = (url: string | null | undefined) => {
+    const safe = sanitizeImageUrl(url ?? undefined);
+    if (safe && !candidates.includes(safe)) {
+      candidates.push(safe);
+    }
+  };
+
+  if (preferSwatch && swatch) {
+    push(resolveSwatchOwnCoverImage(swatch));
+    push(resolveProductFallbackCoverImage(product));
+    if (candidates.length === 0 && Array.isArray(product?.swatches)) {
+      for (const candidateSwatch of product.swatches) {
+        push(resolveSwatchOwnCoverImage(candidateSwatch));
+      }
+    }
+    return candidates;
+  }
+
+  // Main product cover priority (default cards / listings / unchosen variant).
+  push(resolveProductFallbackCoverImage(product));
+  const productGallery = getStoredProductGalleryAssets(product);
+  if (productGallery[0]) {
+    push(productGallery[0].url);
+  }
+  if (Array.isArray(product?.swatches)) {
+    for (const candidateSwatch of product.swatches) {
+      push(resolveSwatchOwnCoverImage(candidateSwatch));
+    }
+  }
+  return candidates;
+}
+
+/**
+ * Shared cover-image resolver for storefront cards, thumbnails, cart, and checkout.
+ */
+export function resolveProductDisplayImage(
+  product?: Partial<ProductMediaSource> | null,
+  swatch?: Pick<FrameSwatch, 'id' | 'name' | 'images' | 'coverImageId' | 'coverImageUrl'> | null,
+  options: ImageDisplayOptions = {}
+): string | null {
+  return resolveImageFallbackCandidates(product, swatch, options)[0] ?? null;
+}
+
+/**
+ * Shared gallery resolver for Product Detail Page.
+ * - When `useVariantGallery` is true and the selected swatch has its own images,
+ *   returns that variant's gallery with the main product gallery as fallback.
+ * - Otherwise returns the main product gallery (cover promoted first).
+ * - Only falls back to swatch images when no main product gallery exists at all.
+ */
+export function resolveStorefrontGallery(
+  product?: Partial<ProductMediaSource> | null,
+  swatch?: Pick<FrameSwatch, 'id' | 'name' | 'images' | 'coverImageId' | 'coverImageUrl'> | null,
+  options: { useVariantGallery?: boolean } = {}
+): StorefrontGalleryResolution {
+  const productImages = resolveProductFallbackGalleryImages(product);
+  const swatchImages = getSwatchGalleryAssets(product, swatch);
+
+  if (options.useVariantGallery && swatchImages.length > 0) {
+    return {
+      source: 'variant',
+      images: swatchImages,
+      fallbackImages: productImages,
+    };
+  }
+
+  if (productImages.length > 0) {
+    return {
+      source: 'product',
+      images: productImages,
+      fallbackImages: swatchImages,
+    };
+  }
+
+  if (swatchImages.length > 0) {
+    return {
+      source: 'variant',
+      images: swatchImages,
+      fallbackImages: [],
+    };
+  }
+
+  return {
+    source: 'none',
+    images: [],
+    fallbackImages: [],
+  };
+}
+
 /**
  * Resolves the ordered gallery images for a selected frame color swatch:
  * swatch.images (cover promoted first) -> swatch.coverImageUrl -> product-level
@@ -288,26 +432,7 @@ export function resolveGalleryImagesForSwatch(
   product?: Partial<ProductMediaSource> | null,
   swatch?: Pick<FrameSwatch, 'id' | 'name' | 'images' | 'coverImageId' | 'coverImageUrl'> | null
 ): ProductImageAsset[] {
-  if (swatch) {
-    const swatchImages = sanitizeImageAssets(swatch.images);
-    const swatchCoverUrl = sanitizeImageUrl(swatch.coverImageUrl);
-
-    if (swatchImages.length > 0) {
-      return promoteCoverFirst(swatchImages, swatch.coverImageId, swatchCoverUrl);
-    }
-
-    if (swatchCoverUrl) {
-      return [
-        {
-          id: swatch.coverImageId || `swatch-cover-${swatch.id}`,
-          url: swatchCoverUrl,
-          alt: product?.name ? `${product.name} — ${swatch.name}` : swatch.name,
-          angle: 'front',
-          sortOrder: 0,
-        },
-      ];
-    }
-  }
-
-  return resolveProductFallbackGalleryImages(product);
+  return resolveStorefrontGallery(product, swatch, {
+    useVariantGallery: Boolean(swatch),
+  }).images;
 }

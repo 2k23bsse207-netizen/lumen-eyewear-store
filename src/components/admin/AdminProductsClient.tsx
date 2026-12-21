@@ -305,7 +305,7 @@ export function AdminProductsClient() {
                                   />
                                 ) : (
                                   <EyewearFrameSVG
-                                    shape={product.shape}
+                                    shape={product.shape || 'round'}
                                     swatch={product.swatches[0]}
                                     lensType={product.lensType || 'clear'}
                                     variant="front"
@@ -317,7 +317,10 @@ export function AdminProductsClient() {
                                   {product.name}
                                 </p>
                                 <p className="text-[11px] text-slate-500 truncate">
-                                  SKU {product.sku} · {product.brandLine} · {product.specifications.sizeLabel}
+                                  SKU {product.sku} · {product.brandLine}
+                                  {product.specifications?.sizeLabel
+                                    ? ` · ${product.specifications.sizeLabel}`
+                                    : ''}
                                 </p>
                               </div>
                             </div>
@@ -325,12 +328,14 @@ export function AdminProductsClient() {
 
                           <td className="py-3.5 px-3">
                             <p className="font-medium text-slate-800 capitalize">
-                              {product.shape.replace('-', ' ')} ·{' '}
+                              {product.shape ? product.shape.replace('-', ' ') : 'Unset'} ·{' '}
                               {product.categoryTags.includes('sunglasses')
                                 ? 'Sunglasses'
                                 : product.categoryTags.includes('sports')
                                 ? 'Sports'
-                                : 'Eyeglasses'}
+                                : product.categoryTags.length > 0
+                                ? 'Eyeglasses'
+                                : 'Draft'}
                             </p>
                             <div className="flex items-center gap-1 mt-1">
                               {product.swatches.map((sw) => (

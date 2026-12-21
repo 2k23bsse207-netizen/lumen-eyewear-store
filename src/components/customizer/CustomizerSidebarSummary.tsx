@@ -16,6 +16,7 @@ import {
   LensTypeId,
 } from '@/types/eyewear';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { resolveVariantSku } from '@/lib/productVariants';
 
 interface CustomizerSidebarSummaryProps {
   product: EyewearProduct;
@@ -129,7 +130,10 @@ export function CustomizerSidebarSummary({
             {product.name}
           </h2>
           <p className="text-xs text-gray-600 mt-0.5">
-            {selectedSwatch.name} &mdash; {product.specifications.sizeLabel} &mdash; {product.sku}
+            {selectedSwatch.name}
+            {product.specifications?.sizeLabel ? ` — ${product.specifications.sizeLabel}` : ''}
+            {' — '}
+            {resolveVariantSku(product.sku, selectedSwatch)}
           </p>
         </div>
 

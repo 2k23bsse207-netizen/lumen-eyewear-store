@@ -17,6 +17,7 @@ import {
   type AuditLogStore,
 } from '@/lib/api/auditLog';
 import { parseOrderNumberParam } from '@/lib/api/orderService';
+import { invalidatePublicCatalogCache } from '@/lib/api/catalogCache';
 import { paginated, resolvePagination } from '@/lib/api/pagination';
 import {
   ADMIN_ORDER_MUTATION_RULE,
@@ -67,6 +68,7 @@ export interface AdminOrderStore {
     nextStatus: CanonicalOrderStatus;
     note?: string;
     now: Date;
+    actor?: AuditActor;
   }): Promise<AdminOrderDetail | null>;
 }
 
@@ -76,6 +78,7 @@ export interface AdminOrderDeps extends AuthDeps {
   findActor: (userId: string) => Promise<AuditActor | null>;
   rateLimiter: RateLimiter;
   now?: () => Date;
+  invalidateCatalogCache?: () => void;
 }
 
 type OrderNumberRouteContext = { params: Promise<{ orderNumber: string }> };
@@ -172,12 +175,14 @@ export function makeAdminUpdateOrderStatusHandler(
     }
 
     const now = deps.now ? deps.now() : new Date();
+    const actor = await resolveActorSafe(deps, ctx.session!.userId);
     const updated = await deps.orderStore.transitionStatus({
       orderNumber,
       expectedCurrentStatus: current.status,
       nextStatus: parsed.status,
       note: parsed.note,
       now,
+      actor,
     });
 
     if (!updated) {
@@ -187,7 +192,10 @@ export function makeAdminUpdateOrderStatusHandler(
       );
     }
 
-    const actor = await resolveActorSafe(deps, ctx.session!.userId);
+    if (parsed.status === 'Cancelled') {
+      deps.invalidateCatalogCache?.();
+    }
+
     await deps.auditLogStore.record({
       actor,
       action: 'order.status',
@@ -225,5 +233,6 @@ export function createDefaultAdminOrderDeps(
     auditLogStore,
     findActor,
     rateLimiter: adminRateLimiter,
+    invalidateCatalogCache: invalidatePublicCatalogCache,
   };
 }

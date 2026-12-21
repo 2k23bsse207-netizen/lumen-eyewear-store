@@ -45,7 +45,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" className={`${dmSans.variable} ${outfit.variable}`}>
+    <html
+      lang="en"
+      data-scroll-behavior="smooth"
+      className={`${dmSans.variable} ${outfit.variable}`}
+    >
       <body className="min-h-screen bg-white text-gray-900 antialiased">
         <AppProviders>{children}</AppProviders>
       </body>

@@ -6,7 +6,7 @@ import { Box, Heart, ShoppingBag, Star } from 'lucide-react';
 import { EyewearProduct, FrameSwatch } from '@/types/eyewear';
 import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
 import { resolveSwatchFramePrice } from '@/lib/productVariants';
-import { isProductOutOfStock } from '@/lib/cartStock';
+import { resolveSwatchStock } from '@/lib/cartStock';
 
 interface ProductCardProps {
   product: EyewearProduct;
@@ -25,28 +25,34 @@ export const ProductCard = memo(function ProductCard({
   onAddToCart,
   onNavigateToProduct,
 }: ProductCardProps) {
-  const [selectedSwatchId, setSelectedSwatchId] = useState<string>(
-    product.swatches[0]?.id || ''
-  );
+  const [explicitSwatchId, setExplicitSwatchId] = useState<string | null>(null);
 
   const selectedSwatch =
-    product.swatches.find((s) => s.id === selectedSwatchId) || product.swatches[0];
+    (explicitSwatchId
+      ? product.swatches.find((s) => s.id === explicitSwatchId)
+      : undefined) || product.swatches[0];
+  const hasUserSelectedSwatch = Boolean(
+    explicitSwatchId && product.swatches.some((s) => s.id === explicitSwatchId)
+  );
   const swatchPrice = resolveSwatchFramePrice(product.price, selectedSwatch);
   const priceDelta = selectedSwatch?.priceDelta ?? 0;
   const adjustedOriginalPrice =
     typeof product.originalPrice === 'number'
       ? Math.max(0.01, Number((product.originalPrice + priceDelta).toFixed(2)))
       : undefined;
-  const isOutOfStock = isProductOutOfStock(product);
+  const isOutOfStock = resolveSwatchStock(product, selectedSwatch) <= 0;
 
-  const productHref = `/products/${product.slug}?color=${encodeURIComponent(
-    selectedSwatch.id
-  )}`;
+  const productHref = hasUserSelectedSwatch && selectedSwatch
+    ? `/products/${product.slug}?color=${encodeURIComponent(selectedSwatch.id)}`
+    : `/products/${product.slug}`;
 
   const handleLinkClick = (e: React.MouseEvent) => {
     if (onNavigateToProduct) {
       e.preventDefault();
-      onNavigateToProduct(product.slug, selectedSwatch.id);
+      onNavigateToProduct(
+        product.slug,
+        hasUserSelectedSwatch && selectedSwatch ? selectedSwatch.id : undefined
+      );
     }
   };
 
@@ -93,9 +99,14 @@ export const ProductCard = memo(function ProductCard({
             <EyewearThumbnail
               product={product}
               swatch={selectedSwatch}
+              preferSwatch={hasUserSelectedSwatch}
               lensType={product.lensType || 'clear'}
               variant="front"
-              alt={`${product.name} in ${selectedSwatch.name}`}
+              alt={
+                hasUserSelectedSwatch && selectedSwatch
+                  ? `${product.name} in ${selectedSwatch.name}`
+                  : product.name
+              }
             />
           </div>
         </Link>
@@ -154,14 +165,14 @@ export const ProductCard = memo(function ProductCard({
         <div className="flex items-center justify-between gap-2 mt-3">
           <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Frame color">
             {product.swatches.map((sw) => {
-              const active = sw.id === selectedSwatch.id;
+              const active = hasUserSelectedSwatch && sw.id === selectedSwatch?.id;
               return (
                 <button
                   key={sw.id}
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setSelectedSwatchId(sw.id);
+                    setExplicitSwatchId(sw.id);
                   }}
                   title={sw.name}
                   aria-label={`Select color ${sw.name}`}

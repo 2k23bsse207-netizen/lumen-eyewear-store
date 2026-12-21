@@ -1,20 +1,30 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
 import {
   EYEWEAR_ANGLE_LABELS,
   formatEyewearAngleLabel,
   getStoredProductGalleryAssets,
   normalizeLegacyImageUrls,
   resolveGalleryImagesForSwatch,
+  resolveImageFallbackCandidates,
   resolveProductCoverImage,
+  resolveProductDisplayImage,
   resolveProductFallbackCoverImage,
   resolveProductFallbackGalleryImages,
+  resolveStorefrontGallery,
   resolveSwatchCoverImage,
   resolveSwatchOwnCoverImage,
   sanitizeImageAssets,
 } from '@/lib/productMedia';
+import { ProductCard } from '@/components/ui/ProductCard';
+import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
+import { ProductGallery } from '@/components/pdp/ProductGallery';
+import { HOLIDAY_BEST_SELLERS } from '@/lib/data';
 import type {
   EyewearImageAngle,
+  EyewearProduct,
   FrameSwatch,
   ProductImageAsset,
 } from '@/types/eyewear';
@@ -362,5 +372,196 @@ describe('productMedia: gallery resolution', () => {
       resolveGalleryImagesForSwatch({ images: [] }, { id: 'x', name: 'X' }),
       []
     );
+  });
+});
+
+describe('Storefront image priority regression (2 main images + 1 variant image)', () => {
+  const mainCover: ProductImageAsset = {
+    id: 'img-main-1',
+    url: '/uploads/main-cover.png',
+    angle: 'front',
+    sortOrder: 0,
+  };
+  const mainSecond: ProductImageAsset = {
+    id: 'img-main-2',
+    url: '/uploads/main-side.png',
+    angle: 'side',
+    sortOrder: 1,
+  };
+  const variantOneImage: ProductImageAsset = {
+    id: 'swimg-green-1',
+    url: '/uploads/variant-green.jpg',
+    angle: 'front',
+    sortOrder: 0,
+  };
+
+  const variantWithImage: FrameSwatch = {
+    id: 'sw-green',
+    name: 'Green',
+    hex: '#166534',
+    coverImageId: variantOneImage.id,
+    coverImageUrl: variantOneImage.url,
+    images: [variantOneImage],
+  };
+  const variantWithoutImage: FrameSwatch = {
+    id: 'sw-black',
+    name: 'Black',
+    hex: '#111827',
+  };
+
+  const product: EyewearProduct = {
+    ...HOLIDAY_BEST_SELLERS[0]!,
+    id: 'prod-ray-ban',
+    slug: 'ray-ban',
+    name: 'Ray Ban',
+    coverImageId: mainCover.id,
+    imageUrl: mainCover.url,
+    galleryImages: [mainCover, mainSecond],
+    swatches: [variantWithImage, variantWithoutImage],
+  };
+
+  it('prefers the main product cover by default and variant image only when explicitly preferred', () => {
+    assert.equal(
+      resolveProductDisplayImage(product, variantWithImage, { preferSwatch: false }),
+      '/uploads/main-cover.png'
+    );
+    assert.equal(
+      resolveProductDisplayImage(product, variantWithImage, { preferSwatch: true }),
+      '/uploads/variant-green.jpg'
+    );
+    assert.equal(
+      resolveProductDisplayImage(product, variantWithoutImage, { preferSwatch: true }),
+      '/uploads/main-cover.png'
+    );
+
+    assert.deepEqual(
+      resolveImageFallbackCandidates(product, variantWithImage, { preferSwatch: true }),
+      ['/uploads/variant-green.jpg', '/uploads/main-cover.png']
+    );
+    assert.deepEqual(
+      resolveImageFallbackCandidates(product, variantWithImage, { preferSwatch: false }),
+      ['/uploads/main-cover.png', '/uploads/variant-green.jpg']
+    );
+  });
+
+  it('resolves main product gallery on initial PDP load and variant gallery on selection', () => {
+    const initial = resolveStorefrontGallery(product, variantWithImage, {
+      useVariantGallery: false,
+    });
+    assert.equal(initial.source, 'product');
+    assert.deepEqual(
+      initial.images.map((a) => a.url),
+      ['/uploads/main-cover.png', '/uploads/main-side.png']
+    );
+
+    const selectedWithMedia = resolveStorefrontGallery(product, variantWithImage, {
+      useVariantGallery: true,
+    });
+    assert.equal(selectedWithMedia.source, 'variant');
+    assert.deepEqual(
+      selectedWithMedia.images.map((a) => a.url),
+      ['/uploads/variant-green.jpg']
+    );
+    assert.deepEqual(
+      selectedWithMedia.fallbackImages.map((a) => a.url),
+      ['/uploads/main-cover.png', '/uploads/main-side.png']
+    );
+
+    const selectedWithoutMedia = resolveStorefrontGallery(product, variantWithoutImage, {
+      useVariantGallery: true,
+    });
+    assert.equal(selectedWithoutMedia.source, 'product');
+    assert.deepEqual(
+      selectedWithoutMedia.images.map((a) => a.url),
+      ['/uploads/main-cover.png', '/uploads/main-side.png']
+    );
+  });
+
+  it('renders ProductCard with the main product cover image and a clean /products/[slug] link', () => {
+    const html = renderToStaticMarkup(
+      React.createElement(ProductCard, {
+        product,
+        isFavorite: false,
+        onToggleFavorite: () => {},
+        onOpenQuickView: () => {},
+        onAddToCart: () => {},
+      })
+    );
+    assert.ok(html.includes('/uploads/main-cover.png'));
+    assert.equal(html.includes('/uploads/variant-green.jpg'), false);
+    assert.ok(html.includes('href="/products/ray-ban"'));
+    assert.equal(html.includes('?color=sw-green'), false);
+  });
+
+  it('renders ProductGallery with both main images on initial load and switches on variant selection', () => {
+    const initialHtml = renderToStaticMarkup(
+      React.createElement(ProductGallery, {
+        product,
+        selectedSwatch: variantWithImage,
+        hasSelectedVariant: false,
+        selectedLensTint: 'clear',
+        isFavorite: false,
+        onToggleFavorite: () => {},
+      })
+    );
+    assert.ok(initialHtml.includes('/uploads/main-cover.png'));
+    assert.ok(initialHtml.includes('/uploads/main-side.png'));
+    assert.equal(initialHtml.includes('/uploads/variant-green.jpg'), false);
+
+    const selectedVariantHtml = renderToStaticMarkup(
+      React.createElement(ProductGallery, {
+        product,
+        selectedSwatch: variantWithImage,
+        hasSelectedVariant: true,
+        selectedLensTint: 'clear',
+        isFavorite: false,
+        onToggleFavorite: () => {},
+      })
+    );
+    assert.ok(selectedVariantHtml.includes('/uploads/variant-green.jpg'));
+    assert.equal(selectedVariantHtml.includes('/uploads/main-cover.png'), false);
+
+    const fallbackVariantHtml = renderToStaticMarkup(
+      React.createElement(ProductGallery, {
+        product,
+        selectedSwatch: variantWithoutImage,
+        hasSelectedVariant: true,
+        selectedLensTint: 'clear',
+        isFavorite: false,
+        onToggleFavorite: () => {},
+      })
+    );
+    assert.ok(fallbackVariantHtml.includes('/uploads/main-cover.png'));
+    assert.ok(fallbackVariantHtml.includes('/uploads/main-side.png'));
+    assert.equal(fallbackVariantHtml.includes('/uploads/variant-green.jpg'), false);
+  });
+
+  it('renders EyewearThumbnail using variant image for cart/checkout when available, else main cover', () => {
+    const cardDefaultHtml = renderToStaticMarkup(
+      React.createElement(EyewearThumbnail, {
+        product,
+        swatch: variantWithImage,
+        preferSwatch: false,
+      })
+    );
+    assert.ok(cardDefaultHtml.includes('/uploads/main-cover.png'));
+
+    const cartWithVariantImgHtml = renderToStaticMarkup(
+      React.createElement(EyewearThumbnail, {
+        product,
+        swatch: variantWithImage,
+        preferSwatch: true,
+      })
+    );
+    assert.ok(cartWithVariantImgHtml.includes('/uploads/variant-green.jpg'));
+
+    const cartWithoutVariantImgHtml = renderToStaticMarkup(
+      React.createElement(EyewearThumbnail, {
+        product,
+        swatch: variantWithoutImage,
+        preferSwatch: true,
+      })
+    );
+    assert.ok(cartWithoutVariantImgHtml.includes('/uploads/main-cover.png'));
   });
 });

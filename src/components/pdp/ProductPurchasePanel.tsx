@@ -130,8 +130,12 @@ export function ProductPurchasePanel({
           </span>
           <span aria-hidden="true">·</span>
           <span className="tabular-nums">SKU #{variantSku}</span>
-          <span aria-hidden="true">·</span>
-          <span>{product.specifications.sizeLabel} Fit</span>
+          {product.specifications?.sizeLabel && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{product.specifications.sizeLabel} Fit</span>
+            </>
+          )}
         </div>
 
         <h1 className="font-display font-extrabold text-3xl sm:text-4xl tracking-tight text-gray-950 mt-1.5 text-balance">
@@ -184,11 +188,18 @@ export function ProductPurchasePanel({
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-gray-600">
-          <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-800 font-semibold tabular-nums">
-            Size: {product.specifications.lensWidthMm} □{' '}
-            {product.specifications.bridgeWidthMm} &ndash;{' '}
-            {product.specifications.templeLengthMm} ({product.specifications.sizeLabel})
-          </span>
+          {typeof product.specifications?.lensWidthMm === 'number' &&
+            typeof product.specifications?.bridgeWidthMm === 'number' &&
+            typeof product.specifications?.templeLengthMm === 'number' && (
+              <span className="px-2 py-0.5 rounded bg-gray-100 text-gray-800 font-semibold tabular-nums">
+                Size: {product.specifications.lensWidthMm} □{' '}
+                {product.specifications.bridgeWidthMm} &ndash;{' '}
+                {product.specifications.templeLengthMm}
+                {product.specifications.sizeLabel
+                  ? ` (${product.specifications.sizeLabel})`
+                  : ''}
+              </span>
+            )}
           <span>·</span>
           <span>FSA / HSA eligible</span>
           {typeof product.stock === 'number' && (

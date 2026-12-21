@@ -24,6 +24,7 @@ import { CartItem, ShippingMethodId } from '@/types/eyewear';
 import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
 import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
 import { resolveSwatchFramePrice, resolveVariantSku } from '@/lib/productVariants';
+import { findMatchingServerPreviewLine } from '@/lib/promoShared';
 
 interface CheckoutOrderSummaryProps {
   items: CartItem[];
@@ -107,9 +108,13 @@ export function CheckoutOrderSummary({
   const renderItemsList = () => (
     <div className="divide-y divide-gray-100">
       {items.map((item, idx) => {
-        const serverLine = serverLineItems?.[idx];
+        const serverLine = findMatchingServerPreviewLine(
+          serverLineItems,
+          item,
+          idx
+        );
         const unitPrice =
-          serverLine && serverLine.productId === item.product.id
+          serverLine
             ? serverLine.unitPrice
             : item.unitPrice ?? resolveSwatchFramePrice(item.product.price, item.swatch);
         const lineTotal = unitPrice * item.quantity;
@@ -145,7 +150,12 @@ export function CheckoutOrderSummary({
                       aria-hidden="true"
                     />
                     <span>
-                      {item.swatch.name} · {item.product.specifications.sizeLabel} · SKU {variantSku}
+                      {item.swatch.name}
+                      {item.product.specifications?.sizeLabel
+                        ? ` · ${item.product.specifications.sizeLabel}`
+                        : ''}
+                      {' · SKU '}
+                      {variantSku}
                     </span>
                   </p>
                 </div>

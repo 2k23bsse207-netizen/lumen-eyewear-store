@@ -56,6 +56,8 @@ export interface OrderPreviewLineItem {
   entrySource: 'direct' | 'quick-view' | 'customizer';
   unitPrice: number;
   lineTotal: number;
+  configKey?: string;
+  lensOption?: string;
 }
 
 export interface OrderPreviewResult {
@@ -137,4 +139,49 @@ export interface OrderPreviewRequestPayload {
   items: PreviewItemInput[];
   promoCode?: string | null;
   shippingMethodId: ShippingMethodId;
+}
+
+/**
+ * Matches a client CartItem to its corresponding server preview line item by
+ * `(productId, swatchId, configKey/lensOption)` so reordered or multi-variant
+ * bags never display another variant's unit price.
+ */
+export function findMatchingServerPreviewLine(
+  serverLines: OrderPreviewLineItem[] | undefined,
+  item: Pick<CartItem, 'product' | 'swatch' | 'quantity' | 'lensOption' | 'customization'>,
+  fallbackIndex?: number
+): OrderPreviewLineItem | undefined {
+  if (!serverLines || serverLines.length === 0) return undefined;
+  const itemConfigKey = item.customization?.configKey;
+
+  if (typeof fallbackIndex === 'number') {
+    const atIndex = serverLines[fallbackIndex];
+    if (
+      atIndex &&
+      atIndex.productId === item.product.id &&
+      atIndex.swatchId === item.swatch.id &&
+      (!itemConfigKey || !atIndex.configKey || atIndex.configKey === itemConfigKey) &&
+      (!item.lensOption || !atIndex.lensOption || atIndex.lensOption === item.lensOption)
+    ) {
+      return atIndex;
+    }
+  }
+
+  const sameVariant = serverLines.filter(
+    (line) =>
+      line.productId === item.product.id && line.swatchId === item.swatch.id
+  );
+  if (sameVariant.length === 0) return undefined;
+
+  if (itemConfigKey) {
+    const exactConfig = sameVariant.find((line) => line.configKey === itemConfigKey);
+    if (exactConfig) return exactConfig;
+  }
+
+  if (item.lensOption) {
+    const exactLens = sameVariant.find((line) => line.lensOption === item.lensOption);
+    if (exactLens) return exactLens;
+  }
+
+  return sameVariant.length === 1 ? sameVariant[0] : undefined;
 }

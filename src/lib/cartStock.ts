@@ -410,12 +410,27 @@ export function applyPlaceOrderState(params: {
   };
 
   const nextCatalog = catalogProducts.map((prod) => {
-    const orderedQty = order.items
-      .filter((i) => i.product.id === prod.id)
-      .reduce((sum, i) => sum + i.quantity, 0);
+    const productOrderItems = order.items.filter((i) => i.product.id === prod.id);
+    const orderedQty = productOrderItems.reduce((sum, i) => sum + i.quantity, 0);
     if (orderedQty === 0) return prod;
+
+    if (hasVariantStock(prod)) {
+      const nextSwatches = prod.swatches.map((sw) => {
+        const swatchOrderedQty = productOrderItems
+          .filter((i) => i.swatch.id === sw.id)
+          .reduce((sum, i) => sum + i.quantity, 0);
+        if (swatchOrderedQty === 0 || typeof sw.stock !== 'number') return sw;
+        return { ...sw, stock: Math.max(0, sw.stock - swatchOrderedQty) };
+      });
+      const nextTotal = nextSwatches.reduce(
+        (sum, sw) => sum + (typeof sw.stock === 'number' ? sw.stock : 0),
+        0
+      );
+      return { ...prod, stock: nextTotal, swatches: nextSwatches };
+    }
+
     const currentStock = resolveProductStock(prod, catalogProducts);
-    return { ...prod, stock: currentStock - orderedQty };
+    return { ...prod, stock: Math.max(0, currentStock - orderedQty) };
   });
 
   return {

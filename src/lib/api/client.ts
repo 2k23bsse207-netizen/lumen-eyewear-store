@@ -156,6 +156,11 @@ export interface AccountSummaryPayload {
   passwordUpdatedAt?: string;
 }
 
+export interface LoginResponsePayload extends AccountSummaryPayload {
+  role?: 'customer' | 'admin';
+  redirectTo?: string;
+}
+
 export function fetchSession(): Promise<AuthSessionPayload> {
   return apiGet<AuthSessionPayload>('/api/auth/session');
 }
@@ -179,8 +184,8 @@ export function apiLogin(input: {
   email: string;
   password: string;
   guestFavoriteIds?: string[];
-}): Promise<AccountSummaryPayload> {
-  return apiPost<AccountSummaryPayload>('/api/auth/login', input);
+}): Promise<LoginResponsePayload> {
+  return apiPost<LoginResponsePayload>('/api/auth/login', input);
 }
 
 export function apiLogout(): Promise<{ loggedOut: boolean; user: null }> {
@@ -489,6 +494,7 @@ export function apiAdminUploadProductMedia(
       'POST',
       `/api/admin/products/${encodeURIComponent(productId)}/media`
     );
+    xhr.withCredentials = true;
     xhr.upload.onprogress = (event) => {
       if (onProgress && event.lengthComputable && event.total > 0) {
         onProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)));

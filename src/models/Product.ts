@@ -67,11 +67,30 @@ const productSchema = new Schema<IProduct>(
     sku: { type: String, required: true, trim: true },
     name: { type: String, required: true, trim: true },
     brandLine: { type: String, required: true, trim: true, default: 'Lumen Studio' },
-    description: { type: String, required: true, trim: true },
+    description: {
+      type: String,
+      trim: true,
+      default: '',
+      required: function (this: { status?: ProductStatus }) {
+        return this.status !== 'inactive';
+      },
+    },
     price: {
       type: Number,
-      required: true,
-      min: [0.01, 'Product price must be greater than zero.'],
+      default: 0,
+      required: function (this: { status?: ProductStatus }) {
+        return this.status !== 'inactive';
+      },
+      validate: {
+        validator: function (this: unknown, value: number | undefined) {
+          const status = (this as { status?: ProductStatus } | undefined)?.status;
+          if (status === 'inactive') {
+            return value === undefined || value >= 0;
+          }
+          return typeof value === 'number' && value >= 0.01;
+        },
+        message: 'Product price must be greater than zero.',
+      },
     },
     originalPrice: {
       type: Number,
@@ -81,7 +100,7 @@ const productSchema = new Schema<IProduct>(
       type: Number,
       required: true,
       min: [0, 'Product stock cannot be negative.'],
-      default: 25,
+      default: 0,
       validate: {
         validator: Number.isInteger,
         message: 'Product stock must be a whole integer.',
@@ -111,16 +130,22 @@ const productSchema = new Schema<IProduct>(
           lowercase: true,
         },
       ],
-      required: true,
+      default: [],
       validate: {
-        validator: (tags: string[]) => Array.isArray(tags) && tags.length > 0,
+        validator: function (this: unknown, tags: string[]) {
+          const status = (this as { status?: ProductStatus } | undefined)?.status;
+          if (status === 'inactive') return Array.isArray(tags);
+          return Array.isArray(tags) && tags.length > 0;
+        },
         message: 'Product must include at least one category tag.',
       },
     },
     shape: {
       type: String,
-      required: true,
       enum: FRAME_SHAPE_ENUM,
+      required: function (this: { status?: ProductStatus }) {
+        return this.status !== 'inactive';
+      },
     },
     lensType: {
       type: String,
@@ -165,14 +190,17 @@ const productSchema = new Schema<IProduct>(
     },
     specifications: {
       type: FrameSpecificationsSchema,
-      required: true,
+      default: () => ({}),
     },
     swatches: {
       type: [FrameSwatchSchema],
-      required: true,
+      default: [],
       validate: {
-        validator: (swatches: StoredFrameSwatch[]) =>
-          Array.isArray(swatches) && swatches.length > 0,
+        validator: function (this: unknown, swatches: StoredFrameSwatch[]) {
+          const status = (this as { status?: ProductStatus } | undefined)?.status;
+          if (status === 'inactive') return Array.isArray(swatches);
+          return Array.isArray(swatches) && swatches.length > 0;
+        },
         message: 'Product must include at least one frame color swatch.',
       },
     },
@@ -200,8 +228,25 @@ const productSchema = new Schema<IProduct>(
 );
 
 productSchema.pre('validate', function () {
+  if (this.status !== 'inactive') {
+    const specs = this.specifications ?? ({} as Partial<FrameSpecifications>);
+    if (
+      typeof specs.lensWidthMm !== 'number' ||
+      typeof specs.bridgeWidthMm !== 'number' ||
+      typeof specs.templeLengthMm !== 'number' ||
+      !specs.sizeLabel ||
+      !specs.material?.trim()
+    ) {
+      throw new Error(
+        'Published products require essential frame specifications (size fit, material, lens width, bridge width, and temple length).'
+      );
+    }
+  }
+
   if (
     typeof this.originalPrice === 'number' &&
+    typeof this.price === 'number' &&
+    this.price > 0 &&
     this.originalPrice <= this.price
   ) {
     throw new Error('originalPrice must be greater than active price.');

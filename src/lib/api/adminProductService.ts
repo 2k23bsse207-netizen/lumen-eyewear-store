@@ -1,6 +1,13 @@
+import { randomUUID } from 'node:crypto';
 import type { QueryFilter } from 'mongoose';
 import type { IProduct, ProductStatus } from '@/models/Product';
-import type { EyewearProduct, FrameSwatch, ProductImageAsset } from '@/types/eyewear';
+import type {
+  EyewearProduct,
+  FrameShape,
+  FrameSpecifications,
+  FrameSwatch,
+  ProductImageAsset,
+} from '@/types/eyewear';
 import {
   ADMIN_LOW_STOCK_THRESHOLD,
   type AdminProductDeletePayload,
@@ -10,18 +17,23 @@ import {
   type AdminProductStatusFilter,
   type AdminProductSummaryCounts,
 } from '@/lib/adminProductShared';
+import { HEX_COLOR_REGEX } from '@/models/subschemas';
 import {
   adminProductCreateSchema,
   adminProductQuerySchema,
   adminProductRestockSchema,
   adminProductStatusSchema,
   adminProductUpdateSchema,
+  isPlaceholderProductName,
+  isPlaceholderProductSku,
+  isPlaceholderProductSlug,
   parseAdminBody,
   parseProductIdParam,
   type AdminProductCreateParsed,
   type AdminProductRestockParsed,
   type AdminProductUpdateParsed,
 } from '@/lib/api/adminProductSchema';
+import { roundCurrency } from '@/lib/quickViewPricing';
 import {
   defaultAuthDeps,
   parseJsonBody,
@@ -44,6 +56,7 @@ import {
   type AuditLogStore,
 } from '@/lib/api/auditLog';
 import { mongoAuditLogStore, mongoFindAuditActor } from '@/lib/db/auditLogStore';
+import { invalidatePublicCatalogCache } from '@/lib/api/catalogCache';
 import { sanitizeImageAssets } from '@/lib/productMedia';
 
 export interface AdminProductFilterInput {
@@ -74,18 +87,48 @@ export interface NormalizedAdminProductSwatch {
 }
 
 export interface NormalizedAdminProductCreate
-  extends Omit<AdminProductCreateParsed, 'originalPrice' | 'badge' | 'imageUrl' | 'coverImageId' | 'galleryImages' | 'swatches'> {
+  extends Omit<
+    AdminProductCreateParsed,
+    | 'name'
+    | 'slug'
+    | 'sku'
+    | 'description'
+    | 'price'
+    | 'originalPrice'
+    | 'shape'
+    | 'badge'
+    | 'imageUrl'
+    | 'coverImageId'
+    | 'galleryImages'
+    | 'specifications'
+    | 'swatches'
+  > {
+  name: string;
+  slug: string;
+  sku: string;
+  description: string;
+  price: number;
   originalPrice?: number;
+  shape?: FrameShape;
   badge?: string;
   imageUrl?: string;
   coverImageId?: string;
   galleryImages: ProductImageAsset[];
+  specifications: Partial<FrameSpecifications>;
   swatches: NormalizedAdminProductSwatch[];
 }
 
+export type FrameSpecificationsPatch = {
+  [K in keyof FrameSpecifications]?: FrameSpecifications[K] | null;
+};
+
 export interface NormalizedAdminProductUpdate
-  extends Omit<AdminProductUpdateParsed, 'swatches' | 'galleryImages'> {
+  extends Omit<
+    AdminProductUpdateParsed,
+    'swatches' | 'galleryImages' | 'specifications'
+  > {
   galleryImages?: ProductImageAsset[];
+  specifications?: FrameSpecificationsPatch;
   swatches?: NormalizedAdminProductSwatch[];
 }
 
@@ -114,6 +157,7 @@ export interface AdminProductDeps extends AuthDeps {
   rateLimiter: RateLimiter;
   auditLogStore?: AuditLogStore;
   findActor?: (userId: string) => Promise<AuditActor | null>;
+  invalidateCatalogCache?: () => void;
 }
 
 type IdRouteContext = { params: Promise<{ id: string }> };
@@ -223,6 +267,224 @@ export function normalizeSwatchForWrite(
   };
 }
 
+function normalizeSpecifications(
+  specs: AdminProductCreateParsed['specifications'] | undefined
+): Partial<FrameSpecifications> {
+  if (!specs) return {};
+  const cleaned: Partial<FrameSpecifications> = {};
+  if (typeof specs.frameWidthMm === 'number') cleaned.frameWidthMm = specs.frameWidthMm;
+  if (typeof specs.lensWidthMm === 'number') cleaned.lensWidthMm = specs.lensWidthMm;
+  if (typeof specs.bridgeWidthMm === 'number') cleaned.bridgeWidthMm = specs.bridgeWidthMm;
+  if (typeof specs.templeLengthMm === 'number') cleaned.templeLengthMm = specs.templeLengthMm;
+  if (typeof specs.lensHeightMm === 'number') cleaned.lensHeightMm = specs.lensHeightMm;
+  if (typeof specs.weightGrams === 'number') cleaned.weightGrams = specs.weightGrams;
+  if (specs.sizeLabel) cleaned.sizeLabel = specs.sizeLabel;
+  if (typeof specs.material === 'string' && specs.material.trim()) {
+    cleaned.material = specs.material.trim();
+  }
+  if (typeof specs.rimType === 'string' && specs.rimType.trim()) {
+    cleaned.rimType = specs.rimType.trim();
+  }
+  if (typeof specs.nosePads === 'string' && specs.nosePads.trim()) {
+    cleaned.nosePads = specs.nosePads.trim();
+  }
+  if (typeof specs.springHinges === 'boolean') cleaned.springHinges = specs.springHinges;
+  if (typeof specs.pdRange === 'string' && specs.pdRange.trim()) {
+    cleaned.pdRange = specs.pdRange.trim();
+  }
+  return cleaned;
+}
+
+function normalizeSpecificationsPatch(
+  specs: AdminProductUpdateParsed['specifications'] | undefined
+): FrameSpecificationsPatch {
+  if (!specs) return {};
+  const cleaned: FrameSpecificationsPatch = {};
+  const numericKeys: ReadonlyArray<
+    | 'frameWidthMm'
+    | 'lensWidthMm'
+    | 'bridgeWidthMm'
+    | 'templeLengthMm'
+    | 'lensHeightMm'
+    | 'weightGrams'
+  > = [
+    'frameWidthMm',
+    'lensWidthMm',
+    'bridgeWidthMm',
+    'templeLengthMm',
+    'lensHeightMm',
+    'weightGrams',
+  ];
+  for (const key of numericKeys) {
+    if (specs[key] === null) {
+      cleaned[key] = null;
+    } else if (typeof specs[key] === 'number') {
+      cleaned[key] = specs[key];
+    }
+  }
+  if (specs.sizeLabel === null) {
+    cleaned.sizeLabel = null;
+  } else if (specs.sizeLabel) {
+    cleaned.sizeLabel = specs.sizeLabel;
+  }
+  const stringKeys: ReadonlyArray<'material' | 'rimType' | 'nosePads' | 'pdRange'> = [
+    'material',
+    'rimType',
+    'nosePads',
+    'pdRange',
+  ];
+  for (const key of stringKeys) {
+    if (specs[key] === null) {
+      cleaned[key] = null;
+    } else if (typeof specs[key] === 'string') {
+      const trimmed = specs[key].trim();
+      cleaned[key] = trimmed.length > 0 ? trimmed : null;
+    }
+  }
+  if (specs.springHinges === null) {
+    cleaned.springHinges = null;
+  } else if (typeof specs.springHinges === 'boolean') {
+    cleaned.springHinges = specs.springHinges;
+  }
+  return cleaned;
+}
+
+export function mergeFrameSpecifications(
+  existing: Partial<FrameSpecifications> | undefined | null,
+  patch: FrameSpecificationsPatch | undefined
+): Partial<FrameSpecifications> {
+  const base: Record<string, unknown> = { ...(existing ?? {}) };
+  if (!patch) return base as Partial<FrameSpecifications>;
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === undefined) continue;
+    if (value === null || (typeof value === 'string' && value.trim().length === 0)) {
+      delete base[key];
+    } else {
+      base[key] = value;
+    }
+  }
+  return base as Partial<FrameSpecifications>;
+}
+
+export function assertProductReadyToPublish(product: EyewearProduct): void {
+  if (!product.name?.trim()) {
+    throw new ApiError('Product name is required before publishing.', 400);
+  }
+  if (isPlaceholderProductName(product.name)) {
+    throw new ApiError('Replace the placeholder product name before publishing.', 400);
+  }
+  if (!product.slug?.trim()) {
+    throw new ApiError('Product slug is required before publishing.', 400);
+  }
+  if (isPlaceholderProductSlug(product.slug)) {
+    throw new ApiError('Replace the placeholder draft slug before publishing.', 400);
+  }
+  if (!product.sku?.trim()) {
+    throw new ApiError('Product SKU is required before publishing.', 400);
+  }
+  if (isPlaceholderProductSku(product.sku)) {
+    throw new ApiError('Replace the placeholder DRAFT SKU before publishing.', 400);
+  }
+  if (!product.description?.trim()) {
+    throw new ApiError('Product description is required before publishing.', 400);
+  }
+  if (typeof product.price !== 'number' || !Number.isFinite(product.price) || product.price < 0.01) {
+    throw new ApiError('Set a price greater than $0 before publishing.', 400);
+  }
+  if (
+    typeof product.originalPrice === 'number' &&
+    product.originalPrice <= product.price
+  ) {
+    throw new ApiError('Original price must be greater than active price.', 400);
+  }
+  if (!product.shape) {
+    throw new ApiError('Select a frame shape before publishing.', 400);
+  }
+  if (!product.categoryTags || product.categoryTags.length === 0) {
+    throw new ApiError('Select at least one category before publishing.', 400);
+  }
+  if (!product.swatches || product.swatches.length === 0) {
+    throw new ApiError('Add at least one frame colour variant before publishing.', 400);
+  }
+
+  const seenIds = new Set<string>();
+  const seenSkus = new Set<string>();
+  let swatchesWithStock = 0;
+
+  for (const sw of product.swatches) {
+    if (!sw.id?.trim()) {
+      throw new ApiError('Every frame colour variant must have an id before publishing.', 400);
+    }
+    if (seenIds.has(sw.id)) {
+      throw new ApiError(`Duplicate variant id "${sw.id}" found.`, 400);
+    }
+    seenIds.add(sw.id);
+
+    if (!sw.name?.trim()) {
+      throw new ApiError('Every frame colour variant must have a name before publishing.', 400);
+    }
+    if (!sw.hex || !HEX_COLOR_REGEX.test(sw.hex.trim())) {
+      throw new ApiError(
+        `Variant "${sw.name.trim()}" must have a valid 6-digit hex color before publishing.`,
+        400
+      );
+    }
+    if (sw.secondaryHex && !HEX_COLOR_REGEX.test(sw.secondaryHex.trim())) {
+      throw new ApiError(
+        `Variant "${sw.name.trim()}" has an invalid secondary hex color.`,
+        400
+      );
+    }
+
+    const normalizedSku = sw.sku?.trim().toLowerCase();
+    if (normalizedSku) {
+      if (seenSkus.has(normalizedSku)) {
+        throw new ApiError(`Duplicate variant SKU "${sw.sku!.trim()}" found.`, 400);
+      }
+      seenSkus.add(normalizedSku);
+    }
+
+    const delta = typeof sw.priceDelta === 'number' && Number.isFinite(sw.priceDelta) ? sw.priceDelta : 0;
+    if (roundCurrency(product.price + delta) < 0.01) {
+      throw new ApiError(
+        `Variant "${sw.name.trim()}" price adjustment would reduce frame price below $0.01.`,
+        400
+      );
+    }
+
+    if (sw.stock !== undefined && sw.stock !== null) {
+      if (typeof sw.stock !== 'number' || !Number.isInteger(sw.stock) || sw.stock < 0) {
+        throw new ApiError(
+          `Variant "${sw.name.trim()}" stock must be a non-negative whole number.`,
+          400
+        );
+      }
+      swatchesWithStock += 1;
+    }
+  }
+
+  if (swatchesWithStock > 0 && swatchesWithStock !== product.swatches.length) {
+    throw new ApiError(
+      'Set a stock quantity for every frame colour variant, or leave stock empty on all variants to use pooled stock.',
+      400
+    );
+  }
+
+  const specs = product.specifications ?? ({} as Partial<FrameSpecifications>);
+  if (
+    !specs.sizeLabel ||
+    !specs.material?.trim() ||
+    typeof specs.lensWidthMm !== 'number' ||
+    typeof specs.bridgeWidthMm !== 'number' ||
+    typeof specs.templeLengthMm !== 'number'
+  ) {
+    throw new ApiError(
+      'Complete essential eyewear specifications (size fit, material, lens width, bridge width, and temple length) before publishing.',
+      400
+    );
+  }
+}
+
 export function normalizeCreateInput(
   parsed: AdminProductCreateParsed
 ): NormalizedAdminProductCreate {
@@ -242,19 +504,21 @@ export function normalizeCreateInput(
   const badge = parsed.badge ? parsed.badge : undefined;
   const originalPrice =
     typeof parsed.originalPrice === 'number' ? parsed.originalPrice : undefined;
+  const draftToken = randomUUID().slice(0, 8).toLowerCase();
+  const isDraft = parsed.status === 'inactive';
 
   return {
-    name: parsed.name,
-    slug: parsed.slug,
-    sku: parsed.sku,
+    name: parsed.name?.trim() || (isDraft ? 'Untitled Draft' : ''),
+    slug: parsed.slug?.trim() || (isDraft ? `draft-${draftToken}` : ''),
+    sku: parsed.sku?.trim() || (isDraft ? `DRAFT-${draftToken.toUpperCase()}` : ''),
     brandLine: parsed.brandLine,
-    description: parsed.description,
-    price: parsed.price,
+    description: parsed.description?.trim() ?? '',
+    price: typeof parsed.price === 'number' ? parsed.price : 0,
     ...(originalPrice !== undefined ? { originalPrice } : {}),
     stock: parsed.stock,
     status: parsed.status,
     categoryTags: parsed.categoryTags,
-    shape: parsed.shape,
+    ...(parsed.shape ? { shape: parsed.shape } : {}),
     lensType: parsed.lensType,
     ...(badge !== undefined ? { badge } : {}),
     deliveryNote: parsed.deliveryNote,
@@ -262,7 +526,7 @@ export function normalizeCreateInput(
     ...(coverImageId !== undefined ? { coverImageId } : {}),
     galleryImages,
     features: parsed.features,
-    specifications: parsed.specifications,
+    specifications: normalizeSpecifications(parsed.specifications),
     swatches: parsed.swatches.map(normalizeSwatchForWrite),
   };
 }
@@ -274,6 +538,9 @@ export function normalizeUpdateInput(
 
   if (parsed.galleryImages !== undefined) {
     normalized.galleryImages = sanitizeImageAssets(parsed.galleryImages);
+  }
+  if (parsed.specifications !== undefined) {
+    normalized.specifications = normalizeSpecificationsPatch(parsed.specifications);
   }
   if (parsed.swatches !== undefined) {
     normalized.swatches = parsed.swatches.map(normalizeSwatchForWrite);
@@ -370,6 +637,7 @@ export function makeAdminCreateProductHandler(deps: AdminProductDeps) {
     const body = await parseJsonBody(request);
     const parsed = parseAdminBody(adminProductCreateSchema, body);
     const product = await deps.productStore.createProduct(normalizeCreateInput(parsed));
+    deps.invalidateCatalogCache?.();
     await recordProductAudit(deps, ctx.session!.userId, {
       action: 'product.create',
       targetId: product.id,
@@ -390,14 +658,54 @@ export function makeAdminUpdateProductHandler(
     const id = await resolveRouteId(routeContext);
     const body = await parseJsonBody(request);
     const parsed = parseAdminBody(adminProductUpdateSchema, body);
-    const before = deps.auditLogStore ? await deps.productStore.findById(id) : null;
-    const updated = await deps.productStore.updateProduct(
-      id,
-      normalizeUpdateInput(parsed)
-    );
+    const normalized = normalizeUpdateInput(parsed);
+    const existing = await deps.productStore.findById(id);
+    if (!existing) {
+      throw new ApiError('Product not found.', 404);
+    }
+
+    const nextStatus = normalized.status ?? existing.status ?? 'active';
+    if (nextStatus === 'active') {
+      const mergedCandidate: EyewearProduct = {
+        ...existing,
+        ...(normalized.name !== undefined ? { name: normalized.name } : {}),
+        ...(normalized.slug !== undefined ? { slug: normalized.slug } : {}),
+        ...(normalized.sku !== undefined ? { sku: normalized.sku } : {}),
+        ...(normalized.brandLine !== undefined ? { brandLine: normalized.brandLine } : {}),
+        ...(normalized.description !== undefined ? { description: normalized.description } : {}),
+        ...(normalized.price !== undefined ? { price: normalized.price } : {}),
+        ...(normalized.originalPrice === null
+          ? { originalPrice: undefined }
+          : normalized.originalPrice !== undefined
+          ? { originalPrice: normalized.originalPrice }
+          : {}),
+        ...(normalized.stock !== undefined ? { stock: normalized.stock } : {}),
+        status: nextStatus,
+        ...(normalized.categoryTags !== undefined ? { categoryTags: normalized.categoryTags } : {}),
+        ...(normalized.shape !== undefined ? { shape: normalized.shape } : {}),
+        ...(normalized.lensType !== undefined ? { lensType: normalized.lensType } : {}),
+        ...(normalized.badge === null
+          ? { badge: undefined }
+          : normalized.badge !== undefined
+          ? { badge: normalized.badge }
+          : {}),
+        ...(normalized.deliveryNote !== undefined ? { deliveryNote: normalized.deliveryNote } : {}),
+        ...(normalized.features !== undefined ? { features: normalized.features } : {}),
+        specifications: mergeFrameSpecifications(
+          existing.specifications,
+          normalized.specifications
+        ) as FrameSpecifications,
+        ...(normalized.swatches !== undefined ? { swatches: normalized.swatches } : {}),
+      };
+      assertProductReadyToPublish(mergedCandidate);
+    }
+
+    const before = deps.auditLogStore ? existing : null;
+    const updated = await deps.productStore.updateProduct(id, normalized);
     if (!updated) {
       throw new ApiError('Product not found.', 404);
     }
+    deps.invalidateCatalogCache?.();
     await recordProductAudit(deps, ctx.session!.userId, {
       action: 'product.update',
       targetId: updated.id,
@@ -422,6 +730,7 @@ export function makeAdminDeleteProductHandler(
     if (!deleted) {
       throw new ApiError('Product not found.', 404);
     }
+    deps.invalidateCatalogCache?.();
     await recordProductAudit(deps, ctx.session!.userId, {
       action: 'product.delete',
       targetId: deleted.id,
@@ -442,11 +751,22 @@ export function makeAdminSetProductStatusHandler(
     const id = await resolveRouteId(routeContext);
     const body = await parseJsonBody(request);
     const parsed = parseAdminBody(adminProductStatusSchema, body);
-    const before = deps.auditLogStore ? await deps.productStore.findById(id) : null;
+    const existing =
+      parsed.status === 'active' || deps.auditLogStore
+        ? await deps.productStore.findById(id)
+        : null;
+    if (parsed.status === 'active') {
+      if (!existing) {
+        throw new ApiError('Product not found.', 404);
+      }
+      assertProductReadyToPublish(existing);
+    }
+    const before = deps.auditLogStore ? existing : null;
     const updated = await deps.productStore.setStatus(id, parsed.status);
     if (!updated) {
       throw new ApiError('Product not found.', 404);
     }
+    deps.invalidateCatalogCache?.();
     await recordProductAudit(deps, ctx.session!.userId, {
       action: 'product.status',
       targetId: updated.id,
@@ -472,6 +792,7 @@ export function makeAdminRestockProductHandler(
     if (!updated) {
       throw new ApiError('Product not found.', 404);
     }
+    deps.invalidateCatalogCache?.();
     await recordProductAudit(deps, ctx.session!.userId, {
       action: 'product.restock',
       targetId: updated.id,
@@ -497,5 +818,6 @@ export function createDefaultAdminProductDeps(
     rateLimiter: adminRateLimiter,
     auditLogStore,
     findActor,
+    invalidateCatalogCache: invalidatePublicCatalogCache,
   };
 }

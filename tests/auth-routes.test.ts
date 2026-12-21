@@ -12,6 +12,7 @@ import {
   type SessionRecord,
   type SessionStore,
 } from '@/lib/api/session';
+import { isAiStudioDevPreview } from '@/lib/api/securityHeaders';
 import { ApiError, type ApiEnvelope } from '@/lib/api/response';
 import type { AccountDeps } from '@/lib/api/guards';
 import { RateLimiter } from '@/lib/api/rateLimit';
@@ -303,7 +304,13 @@ describe('Auth routes: registration, login, session & logout', () => {
     assert.ok(sessionCookie);
     const setCookieHeader = res.headers.get('set-cookie') ?? '';
     assert.match(setCookieHeader, /HttpOnly/i);
-    assert.match(setCookieHeader, /SameSite=Lax/i);
+    if (isAiStudioDevPreview(process.env)) {
+      assert.match(setCookieHeader, /SameSite=None/i);
+      assert.match(setCookieHeader, /Secure/i);
+      assert.match(setCookieHeader, /Partitioned/i);
+    } else {
+      assert.match(setCookieHeader, /SameSite=Lax/i);
+    }
     assert.match(setCookieHeader, /Path=\//i);
 
     // Session endpoint hydrates authenticated user

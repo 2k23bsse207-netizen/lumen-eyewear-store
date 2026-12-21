@@ -29,6 +29,7 @@ import { ApiError, apiOk } from '@/lib/api/response';
 import { parseQuery } from '@/lib/api/validation';
 import type { AuditActor, AuditLogStore } from '@/lib/api/auditLog';
 import { mongoAuditLogStore, mongoFindAuditActor } from '@/lib/db/auditLogStore';
+import { invalidatePublicCatalogCache } from '@/lib/api/catalogCache';
 
 export const adminInventoryQuerySchema = z.object({
   q: z.string().trim().min(1).max(100).optional(),
@@ -125,6 +126,7 @@ export interface AdminInventoryDeps extends AuthDeps {
   rateLimiter: RateLimiter;
   auditLogStore?: AuditLogStore;
   findActor?: (userId: string) => Promise<AuditActor | null>;
+  invalidateCatalogCache?: () => void;
 }
 
 export { DEFAULT_LOW_STOCK_THRESHOLD };
@@ -182,6 +184,7 @@ export function makeAdminAdjustInventoryHandler(
     if (!result) {
       throw new ApiError('Product not found.', 404);
     }
+    deps.invalidateCatalogCache?.();
 
     if (deps.auditLogStore) {
       await deps.auditLogStore.record({
@@ -189,8 +192,8 @@ export function makeAdminAdjustInventoryHandler(
         action: 'inventory.adjust',
         targetType: 'product',
         targetId: result.item.id,
-        before: { sku: result.item.sku, stock: result.movement.previousStock },
-        after: { sku: result.item.sku, stock: result.movement.newStock },
+        before: { sku: result.movement.sku, stock: result.movement.previousStock },
+        after: { sku: result.movement.sku, stock: result.movement.newStock },
         metadata: {
           mode: parsed.mode,
           quantity: parsed.quantity,
@@ -274,5 +277,6 @@ export function createDefaultAdminInventoryDeps(
     rateLimiter: adminRateLimiter,
     auditLogStore,
     findActor,
+    invalidateCatalogCache: invalidatePublicCatalogCache,
   };
 }

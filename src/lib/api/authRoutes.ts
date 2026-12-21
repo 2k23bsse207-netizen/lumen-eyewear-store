@@ -133,6 +133,8 @@ export function makeLoginHandler(deps: AccountDeps) {
       user: authUser.user,
       addresses: authUser.addresses,
       settings: authUser.settings,
+      role: authUser.role,
+      redirectTo: authUser.role === 'admin' ? '/admin' : '/',
       ...(authUser.passwordUpdatedAt
         ? { passwordUpdatedAt: authUser.passwordUpdatedAt }
         : {}),

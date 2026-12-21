@@ -33,12 +33,19 @@ import {
   peekExplicitGuestFavoriteIdsForAuth,
 } from '@/lib/storage';
 import { useShowToast } from '@/context/ToastContext';
+import { resolvePostLoginRedirect, type AuthUserRole } from '@/lib/authRedirect';
 import type {
   CustomerAccountSettings,
   DemoUser,
   SavedAddress,
 } from '@/types/eyewear';
 import type { DemoSessionPlaceholder, ProviderHydrationState } from '@/types';
+
+export interface SignInResult {
+  user: DemoUser;
+  role: AuthUserRole;
+  redirectTo: string;
+}
 
 const DEFAULT_SETTINGS: CustomerAccountSettings = {
   communication: {
@@ -62,7 +69,7 @@ export interface AuthContextValue extends ProviderHydrationState {
   authRedirectPath: string | null;
   setAuthRedirectPath: (path: string | null) => void;
   consumeAuthRedirectSuppression: () => boolean;
-  signIn: (email: string, password: string) => Promise<DemoUser>;
+  signIn: (email: string, password: string) => Promise<SignInResult>;
   createAccount: (input: {
     firstName: string;
     lastName: string;
@@ -165,21 +172,34 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [queryClient]);
 
   const signIn = useCallback(
-    async (email: string, password: string): Promise<DemoUser> => {
+    async (email: string, password: string): Promise<SignInResult> => {
       const guestFavoriteIds = peekExplicitGuestFavoriteIdsForAuth();
       const payload = await apiLogin({
         email,
         password,
         ...(guestFavoriteIds.length > 0 ? { guestFavoriteIds } : {}),
       });
+      const role: AuthUserRole = payload.role === 'admin' ? 'admin' : 'customer';
+      const redirectTo = resolvePostLoginRedirect({
+        role,
+        serverRedirectTo: payload.redirectTo,
+      });
       clearExplicitGuestFavorites();
       setCurrentUser(payload.user);
       setActiveUserAddresses(payload.addresses);
       setActiveUserSettings(payload.settings);
       setPasswordUpdatedAt(payload.passwordUpdatedAt ?? null);
-      invalidateScopeQueries();
-      showToast(`Welcome back, ${payload.user.firstName}`);
-      return payload.user;
+      if (role === 'admin') {
+        showToast('Signed in to Lumen Admin');
+      } else {
+        invalidateScopeQueries();
+        showToast(`Welcome back, ${payload.user.firstName}`);
+      }
+      return {
+        user: payload.user,
+        role,
+        redirectTo,
+      };
     },
     [invalidateScopeQueries, showToast]
   );

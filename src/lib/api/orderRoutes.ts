@@ -22,16 +22,19 @@ import {
 import { ApiError, apiOk } from '@/lib/api/response';
 import { parseBody } from '@/lib/api/validation';
 import { mongoOrderStore, type OrderStore } from '@/lib/db/orderStore';
+import { invalidatePublicCatalogCache } from '@/lib/api/catalogCache';
 import type { CartOwner } from '@/lib/cartShared';
 
 export interface OrderDeps extends AccountDeps {
   orderStore: OrderStore;
+  invalidateCatalogCache?: () => void;
 }
 
 export const defaultOrderDeps: OrderDeps = {
   ...defaultAccountDeps,
   rateLimiter: orderRateLimiter,
   orderStore: mongoOrderStore,
+  invalidateCatalogCache: invalidatePublicCatalogCache,
 };
 
 export interface RouteContextWithOrderNumber {
@@ -114,6 +117,9 @@ export function makePlaceOrderHandler(deps: OrderDeps = defaultOrderDeps) {
       idempotencyKey,
       now: deps.now?.(),
     });
+    if (!result.idempotentReplay) {
+      deps.invalidateCatalogCache?.();
+    }
 
     const response = apiOk(result, result.idempotentReplay ? 200 : 201);
     attachGuestScopeCookie(response, ctx);

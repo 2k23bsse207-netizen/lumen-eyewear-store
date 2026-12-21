@@ -27,6 +27,7 @@ import {
   resolveSwatchStock,
 } from '@/lib/cartStock';
 import { roundCurrency } from '@/lib/quickViewPricing';
+import { resolveSwatchFramePrice } from '@/lib/productVariants';
 import { EyewearProduct, FrameSwatch, LensCustomizationSummary } from '@/types/eyewear';
 import { ProductGallery } from '@/components/pdp/ProductGallery';
 import {
@@ -73,13 +74,18 @@ export function ProductDetailPageClient({
   const productId = product?.id;
   const productSlug = product?.slug ?? slug;
 
+  const matchedInitialSwatch = useMemo(() => {
+    if (!product || !initialSwatchId) return undefined;
+    return product.swatches.find((s) => s.id === initialSwatchId);
+  }, [product, initialSwatchId]);
+
   const [selectedSwatch, setSelectedSwatch] = useState<FrameSwatch | null>(() => {
     if (!product) return null;
-    const matched = initialSwatchId
-      ? product.swatches.find((s) => s.id === initialSwatchId)
-      : undefined;
-    return matched || product.swatches[0] || null;
+    return matchedInitialSwatch || product.swatches[0] || null;
   });
+  const [hasSelectedVariant, setHasSelectedVariant] = useState<boolean>(() =>
+    Boolean(matchedInitialSwatch)
+  );
   const [selectedLens, setSelectedLens] = useState(PDP_LENS_OPTIONS[0]);
   const [customizerActive, setCustomizerActive] = useState(false);
   const [customizerQuantity, setCustomizerQuantity] = useState(1);
@@ -94,12 +100,14 @@ export function ProductDetailPageClient({
   useEffect(() => {
     if (!product) {
       setSelectedSwatch(null);
+      setHasSelectedVariant(false);
       return;
     }
     const matched = initialSwatchId
       ? product.swatches.find((s) => s.id === initialSwatchId)
       : undefined;
     setSelectedSwatch(matched || product.swatches[0]);
+    setHasSelectedVariant(Boolean(matched));
     setSelectedLens(PDP_LENS_OPTIONS[0]);
     setCustomizerActive(false);
     setCustomizerQuantity(1);
@@ -109,6 +117,11 @@ export function ProductDetailPageClient({
     // Reset local PDP controls only when navigating to a different product ID or initial swatch
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [productId, initialSwatchId]);
+
+  const handleSelectSwatch = (swatch: FrameSwatch) => {
+    setSelectedSwatch(swatch);
+    setHasSelectedVariant(true);
+  };
 
   const effectiveViewerId = authHydrated
     ? (currentUser?.id ?? null)
@@ -152,7 +165,8 @@ export function ProductDetailPageClient({
   const helpfulIds = reviewsPayload?.viewerHelpfulReviewIds ?? [];
   const hasViewerReviewed = reviewsPayload?.hasViewerReviewed ?? false;
 
-  const unitPrice = roundCurrency(displayProduct.price + selectedLens.priceAdd);
+  const framePrice = resolveSwatchFramePrice(displayProduct.price, activeSwatch);
+  const unitPrice = roundCurrency(framePrice + selectedLens.priceAdd);
   const availableStock = resolveSwatchStock(displayProduct, activeSwatch);
   const remainingStock = getRemainingStockForProduct(
     cartItems,
@@ -294,7 +308,7 @@ export function ProductDetailPageClient({
         <LensCustomizerFlow
           product={displayProduct}
           selectedSwatch={activeSwatch}
-          onSelectSwatch={setSelectedSwatch}
+          onSelectSwatch={handleSelectSwatch}
           initialQuantity={customizerQuantity}
           remainingStock={remainingStock}
           onBackToFrame={() => {
@@ -313,6 +327,7 @@ export function ProductDetailPageClient({
                 <ProductGallery
                   product={displayProduct}
                   selectedSwatch={activeSwatch}
+                  hasSelectedVariant={hasSelectedVariant}
                   selectedLensTint={selectedLens.tint}
                   isFavorite={isFavorite}
                   onToggleFavorite={() => toggleFavorite(displayProduct.id)}
@@ -323,7 +338,7 @@ export function ProductDetailPageClient({
                 <ProductPurchasePanel
                   product={displayProduct}
                   selectedSwatch={activeSwatch}
-                  onSelectSwatch={setSelectedSwatch}
+                  onSelectSwatch={handleSelectSwatch}
                   selectedLens={selectedLens}
                   onSelectLens={setSelectedLens}
                   isFavorite={isFavorite}
@@ -380,7 +395,13 @@ export function ProductDetailPageClient({
               setQuickViewState({ product: p, swatch: sw, startTryOn })
             }
             onAddToCart={(p, sw) =>
-              addToCart(p, sw, 'Standard Clear Lenses', 1, p.price)
+              addToCart(
+                p,
+                sw,
+                'Standard Clear Lenses',
+                1,
+                resolveSwatchFramePrice(p.price, sw)
+              )
             }
             shopAllHref={`/collections/${category.slug}`}
           />

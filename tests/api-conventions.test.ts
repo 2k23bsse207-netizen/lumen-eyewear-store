@@ -38,6 +38,7 @@ import {
 import { DatabaseConnectionError } from '@/lib/db/mongoose';
 import { ServerEnvConfigError } from '@/config/serverEnv';
 import { GET as getSession } from '@/app/api/auth/session/route';
+import { isAiStudioDevPreview } from '@/lib/api/securityHeaders';
 
 function fakeStore(records: SessionRecord[] = []): {
   store: SessionStore;
@@ -475,7 +476,13 @@ describe('GET /api/auth/session (proof endpoint)', () => {
     const setCookie = response.headers.get('set-cookie') ?? '';
     assert.match(setCookie, /lumen_guest_scope=/);
     assert.match(setCookie, /HttpOnly/i);
-    assert.match(setCookie, /SameSite=Lax/i);
+    if (isAiStudioDevPreview(process.env)) {
+      assert.match(setCookie, /SameSite=None/i);
+      assert.match(setCookie, /Secure/i);
+      assert.match(setCookie, /Partitioned/i);
+    } else {
+      assert.match(setCookie, /SameSite=Lax/i);
+    }
     assert.match(setCookie, /Path=\//i);
     assert.match(setCookie, /Max-Age=2592000/);
   });

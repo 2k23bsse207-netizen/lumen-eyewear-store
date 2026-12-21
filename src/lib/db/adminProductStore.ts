@@ -19,12 +19,13 @@ import {
 import {
   adminSortSpecFor,
   buildAdminProductFilter,
+  mergeFrameSpecifications,
   type AdminProductListInput,
   type AdminProductStore,
   type NormalizedAdminProductCreate,
   type NormalizedAdminProductUpdate,
 } from '@/lib/api/adminProductService';
-import type { EyewearProduct, ProductImageAsset } from '@/types/eyewear';
+import type { EyewearProduct, FrameSpecifications, ProductImageAsset } from '@/types/eyewear';
 
 /**
  * Re-attaches server-side `storageKey` values from persisted image assets onto
@@ -164,7 +165,7 @@ export const mongoAdminProductStore: AdminProductStore = {
         stock: variantTotal ?? input.stock,
         status: input.status,
         categoryTags: input.categoryTags,
-        shape: input.shape,
+        ...(input.shape !== undefined ? { shape: input.shape } : {}),
         lensType: input.lensType,
         ...(input.badge !== undefined ? { badge: input.badge } : {}),
         deliveryNote: input.deliveryNote,
@@ -200,17 +201,24 @@ export const mongoAdminProductStore: AdminProductStore = {
         ? input.originalPrice
         : existing.originalPrice;
 
-    if (typeof nextOriginalPrice === 'number' && nextOriginalPrice <= nextPrice) {
+    if (
+      typeof nextOriginalPrice === 'number' &&
+      typeof nextPrice === 'number' &&
+      nextPrice > 0 &&
+      nextOriginalPrice <= nextPrice
+    ) {
       throw new ApiError('Original price must be greater than active price.', 400);
     }
 
     const nextSwatchesForCheck = input.swatches ?? existing.swatches;
-    for (const sw of nextSwatchesForCheck) {
-      if (roundCurrency(nextPrice + (sw.priceDelta ?? 0)) < 0.01) {
-        throw new ApiError(
-          `Swatch "${sw.name}" price adjustment would reduce frame price below $0.01.`,
-          400
-        );
+    if (typeof nextPrice === 'number' && nextPrice > 0) {
+      for (const sw of nextSwatchesForCheck) {
+        if (roundCurrency(nextPrice + (sw.priceDelta ?? 0)) < 0.01) {
+          throw new ApiError(
+            `Swatch "${sw.name}" price adjustment would reduce frame price below $0.01.`,
+            400
+          );
+        }
       }
     }
 
@@ -267,7 +275,17 @@ export const mongoAdminProductStore: AdminProductStore = {
     if (input.deliveryNote !== undefined) existing.deliveryNote = input.deliveryNote;
     if (input.features !== undefined) existing.features = input.features;
     if (input.specifications !== undefined) {
-      existing.specifications = input.specifications;
+      const currentSpecsRaw = existing.specifications as
+        | (Partial<FrameSpecifications> & { toObject?: () => Partial<FrameSpecifications> })
+        | undefined;
+      const currentSpecs =
+        typeof currentSpecsRaw?.toObject === 'function'
+          ? currentSpecsRaw.toObject()
+          : currentSpecsRaw;
+      existing.set(
+        'specifications',
+        mergeFrameSpecifications(currentSpecs, input.specifications)
+      );
     }
     if (input.swatches !== undefined) {
       const existingSwatchById = new Map(

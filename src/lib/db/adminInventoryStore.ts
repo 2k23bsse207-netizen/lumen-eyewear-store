@@ -7,11 +7,12 @@ import { ApiError } from '@/lib/api/response';
 import { ADMIN_MAX_STOCK } from '@/lib/api/adminProductSchema';
 import {
   DEFAULT_LOW_STOCK_THRESHOLD,
-  deriveInventoryStockState,
+  deriveEffectiveInventoryStockState,
   type AdminInventoryItem,
   type AdminInventorySummary,
   type StockMovementDto,
 } from '@/lib/adminInventoryShared';
+import { resolveVariantSku } from '@/lib/productVariants';
 import type {
   AdminInventoryAdjustParsed,
   AdminInventoryQueryParsed,
@@ -62,7 +63,11 @@ function toInventoryItem(record: ProductRecord): AdminInventoryItem {
     status: dto.status ?? 'active',
     stock,
     lowStockThreshold: threshold,
-    stockState: deriveInventoryStockState(stock, threshold),
+    stockState: deriveEffectiveInventoryStockState(
+      stock,
+      threshold,
+      variantTracked ? variantStocks : undefined
+    ),
     swatchCount: dto.swatches.length,
     stockTracking: variantTracked ? 'variant' : 'pooled',
     ...(variantTracked ? { variantStocks } : {}),
@@ -92,6 +97,89 @@ function toMovementDto(doc: IStockMovement & { _id: Types.ObjectId }): StockMove
   };
 }
 
+const THRESHOLD_EXPR = {
+  $ifNull: ['$lowStockThreshold', DEFAULT_LOW_STOCK_THRESHOLD],
+};
+
+const IS_VARIANT_TRACKED_EXPR = {
+  $and: [
+    { $gt: [{ $size: { $ifNull: ['$swatches', []] } }, 0] },
+    {
+      $eq: [
+        {
+          $size: {
+            $filter: {
+              input: { $ifNull: ['$swatches', []] },
+              as: 'sw',
+              cond: { $isNumber: '$$sw.stock' },
+            },
+          },
+        },
+        { $size: { $ifNull: ['$swatches', []] } },
+      ],
+    },
+  ],
+};
+
+const IS_OUT_OF_STOCK_EXPR = {
+  $or: [
+    { $lte: ['$stock', 0] },
+    {
+      $and: [
+        IS_VARIANT_TRACKED_EXPR,
+        {
+          $gt: [
+            {
+              $size: {
+                $filter: {
+                  input: { $ifNull: ['$swatches', []] },
+                  as: 'sw',
+                  cond: { $lte: ['$$sw.stock', 0] },
+                },
+              },
+            },
+            0,
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+const IS_LOW_STOCK_EXPR = {
+  $and: [
+    { $not: IS_OUT_OF_STOCK_EXPR },
+    {
+      $or: [
+        { $lte: ['$stock', THRESHOLD_EXPR] },
+        {
+          $and: [
+            IS_VARIANT_TRACKED_EXPR,
+            {
+              $gt: [
+                {
+                  $size: {
+                    $filter: {
+                      input: { $ifNull: ['$swatches', []] },
+                      as: 'sw',
+                      cond: { $lte: ['$$sw.stock', THRESHOLD_EXPR] },
+                    },
+                  },
+                },
+                0,
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ],
+};
+
+const IS_IN_STOCK_EXPR = {
+  $and: [{ $not: IS_OUT_OF_STOCK_EXPR }, { $not: IS_LOW_STOCK_EXPR }],
+};
+
 async function computeInventorySummary(): Promise<AdminInventorySummary> {
   const [agg] = await ProductModel.aggregate<{
     _id: null;
@@ -104,7 +192,9 @@ async function computeInventorySummary(): Promise<AdminInventorySummary> {
     {
       $project: {
         stock: 1,
-        threshold: { $ifNull: ['$lowStockThreshold', DEFAULT_LOW_STOCK_THRESHOLD] },
+        isOut: IS_OUT_OF_STOCK_EXPR,
+        isLow: IS_LOW_STOCK_EXPR,
+        isIn: IS_IN_STOCK_EXPR,
       },
     },
     {
@@ -113,19 +203,13 @@ async function computeInventorySummary(): Promise<AdminInventorySummary> {
         totalProducts: { $sum: 1 },
         totalUnits: { $sum: '$stock' },
         outOfStock: {
-          $sum: { $cond: [{ $lte: ['$stock', 0] }, 1, 0] },
+          $sum: { $cond: ['$isOut', 1, 0] },
         },
         lowStock: {
-          $sum: {
-            $cond: [
-              { $and: [{ $gt: ['$stock', 0] }, { $lte: ['$stock', '$threshold'] }] },
-              1,
-              0,
-            ],
-          },
+          $sum: { $cond: ['$isLow', 1, 0] },
         },
         inStock: {
-          $sum: { $cond: [{ $gt: ['$stock', '$threshold'] }, 1, 0] },
+          $sum: { $cond: ['$isIn', 1, 0] },
         },
       },
     },
@@ -150,7 +234,17 @@ async function adjustVariantStock(params: {
   lookup: Record<string, unknown>;
   swatchId: string;
   input: AdminInventoryAdjustParsed;
-}): Promise<{ updatedDoc: ProductRecord; previousStock: number; delta: number; swatchName: string } | 'not-found'> {
+}): Promise<
+  | {
+      updatedDoc: ProductRecord;
+      previousStock: number;
+      newStock: number;
+      delta: number;
+      swatchName: string;
+      sku: string;
+    }
+  | 'not-found'
+> {
   const { lookup, swatchId, input } = params;
   const before = await ProductModel.findOne({
     $and: [lookup, { swatches: { $elemMatch: { id: swatchId } } }],
@@ -219,9 +313,11 @@ async function adjustVariantStock(params: {
 
   return {
     updatedDoc: updated as ProductRecord,
-    previousStock: prevProductStock,
+    previousStock: prevSwatchStock,
+    newStock: nextSwatchStock,
     delta,
     swatchName: prevSwatch.name,
+    sku: resolveVariantSku((updated as ProductRecord).sku, prevSwatch),
   };
 }
 
@@ -238,30 +334,11 @@ export const mongoAdminInventoryStore: AdminInventoryStore = {
     }
 
     if (input.status === 'out-of-stock') {
-      conditions.push({ stock: { $lte: 0 } });
+      conditions.push({ $expr: IS_OUT_OF_STOCK_EXPR });
     } else if (input.status === 'low-stock') {
-      conditions.push({
-        $expr: {
-          $and: [
-            { $gt: ['$stock', 0] },
-            {
-              $lte: [
-                '$stock',
-                { $ifNull: ['$lowStockThreshold', DEFAULT_LOW_STOCK_THRESHOLD] },
-              ],
-            },
-          ],
-        },
-      });
+      conditions.push({ $expr: IS_LOW_STOCK_EXPR });
     } else if (input.status === 'in-stock') {
-      conditions.push({
-        $expr: {
-          $gt: [
-            '$stock',
-            { $ifNull: ['$lowStockThreshold', DEFAULT_LOW_STOCK_THRESHOLD] },
-          ],
-        },
-      });
+      conditions.push({ $expr: IS_IN_STOCK_EXPR });
     }
 
     const filter =
@@ -307,6 +384,8 @@ export const mongoAdminInventoryStore: AdminInventoryStore = {
 
     let updatedDoc: ProductRecord | null = null;
     let previousStock = 0;
+    let movementNewStock: number | null = null;
+    let movementSku: string | null = null;
     let delta = 0;
     let swatchId: string | undefined;
     let swatchName: string | undefined;
@@ -320,6 +399,8 @@ export const mongoAdminInventoryStore: AdminInventoryStore = {
       if (result === 'not-found') return null;
       updatedDoc = result.updatedDoc;
       previousStock = result.previousStock;
+      movementNewStock = result.newStock;
+      movementSku = result.sku;
       delta = result.delta;
       swatchId = input.swatchId;
       swatchName = result.swatchName;
@@ -370,13 +451,13 @@ export const mongoAdminInventoryStore: AdminInventoryStore = {
       productId: new Types.ObjectId(String(updatedDoc._id)),
       productPublicId: item.id,
       productName: item.name,
-      sku: item.sku,
+      sku: movementSku ?? item.sku,
       ...(swatchId ? { swatchId } : {}),
       ...(swatchName ? { swatchName } : {}),
       type: input.mode,
       delta,
       previousStock,
-      newStock: item.stock,
+      newStock: movementNewStock ?? item.stock,
       reason: input.reason,
       ...(input.note ? { note: input.note } : {}),
       actorId: Types.ObjectId.isValid(actor.id) ? new Types.ObjectId(actor.id) : null,

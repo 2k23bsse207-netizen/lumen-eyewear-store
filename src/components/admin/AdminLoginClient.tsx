@@ -45,7 +45,8 @@ export function AdminLoginClient() {
       ? adminRedirectPath
       : '/admin';
     setAdminRedirectPath(null);
-    router.push(nextRoute);
+    router.replace(nextRoute);
+    router.refresh();
   };
 
   return (

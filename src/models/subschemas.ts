@@ -253,24 +253,23 @@ FrameSwatchSchema.pre('validate', function () {
   }
 });
 
-export const FrameSpecificationsSchema = new Schema<FrameSpecifications>(
+export const FrameSpecificationsSchema = new Schema<Partial<FrameSpecifications>>(
   {
-    frameWidthMm: { type: Number, required: true, min: 80, max: 200 },
-    lensWidthMm: { type: Number, required: true, min: 30, max: 90 },
-    bridgeWidthMm: { type: Number, required: true, min: 10, max: 35 },
-    templeLengthMm: { type: Number, required: true, min: 100, max: 180 },
-    lensHeightMm: { type: Number, required: true, min: 20, max: 80 },
-    weightGrams: { type: Number, required: true, min: 1, max: 150 },
+    frameWidthMm: { type: Number, min: 80, max: 200 },
+    lensWidthMm: { type: Number, min: 30, max: 90 },
+    bridgeWidthMm: { type: Number, min: 10, max: 35 },
+    templeLengthMm: { type: Number, min: 100, max: 180 },
+    lensHeightMm: { type: Number, min: 20, max: 80 },
+    weightGrams: { type: Number, min: 1, max: 150 },
     sizeLabel: {
       type: String,
-      required: true,
       enum: FRAME_SIZE_LABEL_ENUM,
     },
-    material: { type: String, required: true, trim: true },
-    rimType: { type: String, required: true, trim: true },
-    nosePads: { type: String, required: true, trim: true },
-    springHinges: { type: Boolean, required: true, default: false },
-    pdRange: { type: String, required: true, trim: true },
+    material: { type: String, trim: true },
+    rimType: { type: String, trim: true },
+    nosePads: { type: String, trim: true },
+    springHinges: { type: Boolean },
+    pdRange: { type: String, trim: true },
   },
   { _id: false }
 );

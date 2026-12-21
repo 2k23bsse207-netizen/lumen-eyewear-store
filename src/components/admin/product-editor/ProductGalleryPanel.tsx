@@ -1,9 +1,11 @@
 'use client';
 
-import { useId, useRef, useState } from 'react';
+import { useId, useRef, useState, type DragEvent } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
+  ChevronDown,
+  ImagePlus,
   Loader2,
   Star,
   Trash2,
@@ -18,7 +20,6 @@ import type {
   ProductImageAsset,
 } from '@/types/eyewear';
 import { EYEWEAR_ANGLE_LABELS } from '@/lib/productMedia';
-import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 // Mirrors ADMIN_MAX_GALLERY_IMAGES in src/lib/api/adminProductSchema.ts
 // (not imported here to keep mongoose/zod schema code out of the client bundle).
@@ -33,7 +34,7 @@ const IMAGE_ANGLES: EyewearImageAngle[] = [
   'detail',
 ];
 
-/** A file picked in the editor, waiting for (or running through) its save-time upload. */
+/** A file picked in the editor, waiting for (or running through) its automatic upload. */
 export interface QueuedImage {
   key: string;
   /** 'product' for the main gallery, otherwise the swatch id. */
@@ -54,12 +55,11 @@ export interface MediaMetaDraft {
 }
 
 interface ProductGalleryPanelProps {
-  /** False before the first save — gallery work is still queued, never lost. */
   hasProduct: boolean;
   scope: 'product' | string;
   scopeLabel: string;
-  shape: FrameShape;
-  lensType: LensTintType;
+  shape?: FrameShape;
+  lensType?: LensTintType;
   previewSwatch?: FrameSwatch | null;
   assets: ProductImageAsset[];
   coverImageId?: string;
@@ -67,6 +67,8 @@ interface ProductGalleryPanelProps {
   metaDrafts: Record<string, MediaMetaDraft>;
   busy?: boolean;
   error?: string | null;
+  /** Compact density for galleries embedded inside expanded variant cards. */
+  compact?: boolean;
   onPickFiles: (
     files: File[],
     meta: { angle: EyewearImageAngle; alt?: string }
@@ -80,24 +82,20 @@ interface ProductGalleryPanelProps {
 }
 
 /**
- * One independent image gallery: either the main product gallery or a single
- * frame-colour variant gallery. Saved assets support reorder/cover/delete/
- * metadata edits; newly picked files show local previews with live progress
- * and upload when the product is saved.
+ * Clean, independent drag-and-drop image gallery for either the main product
+ * or a single colour variant. Files can be selected immediately—even on a brand-new
+ * product—with instant previews, clear upload states, reordering, cover selection,
+ * inline metadata editing, and deletion.
  */
 export function ProductGalleryPanel({
-  hasProduct,
-  scope,
   scopeLabel,
-  shape,
-  lensType,
-  previewSwatch,
   assets,
   coverImageId,
   queued,
   metaDrafts,
   busy = false,
   error,
+  compact = false,
   onPickFiles,
   onRemoveQueued,
   onReorder,
@@ -110,9 +108,14 @@ export function ProductGalleryPanel({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [uploadAngle, setUploadAngle] = useState<EyewearImageAngle>('front');
   const [uploadAlt, setUploadAlt] = useState('');
+  const [showUploadOptions, setShowUploadOptions] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+
+  const canAddMore = assets.length + queued.length < MAX_GALLERY_IMAGES;
+  const uploadDisabled = busy || !canAddMore;
 
   const handleFiles = (files: FileList | null) => {
-    if (!files || files.length === 0 || busy) return;
+    if (!files || files.length === 0 || uploadDisabled) return;
     const list = Array.from(files);
     onPickFiles(list, {
       angle: uploadAngle,
@@ -122,32 +125,120 @@ export function ProductGalleryPanel({
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const canAddMore = assets.length + queued.length < MAX_GALLERY_IMAGES;
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!uploadDisabled && !isDragging) setIsDragging(true);
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setIsDragging(false);
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsDragging(false);
+    if (uploadDisabled) return;
+    handleFiles(event.dataTransfer.files);
+  };
 
   return (
     <div className="space-y-4">
       {error && (
         <div
           role="alert"
-          className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-800"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-xs font-medium text-rose-800"
         >
           {error}
         </div>
       )}
 
-      {/* Upload box — files queue with local previews and upload on Save. */}
-      <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/70 p-4 space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1">
+      {/* Minimal drag-and-drop upload surface */}
+      <div
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+        className={`rounded-xl border border-dashed transition-colors ${
+          isDragging
+            ? 'border-[#054A50] bg-[#E3F2F6]/45'
+            : 'border-slate-300 bg-[#F8FAFB]/80 hover:border-[#054A50]/50'
+        } ${compact ? 'px-4 py-4' : 'px-5 py-6'}`}
+      >
+        <input
+          ref={fileInputRef}
+          id={inputId}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/avif"
+          multiple
+          disabled={uploadDisabled}
+          onChange={(e) => handleFiles(e.target.files)}
+          className="hidden"
+        />
+
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div
+              className={`rounded-xl flex items-center justify-center shrink-0 transition-colors ${
+                isDragging
+                  ? 'bg-[#054A50] text-white'
+                  : 'bg-white text-[#054A50] border border-slate-200/80 shadow-xs'
+              } ${compact ? 'w-10 h-10' : 'w-11 h-11'}`}
+            >
+              <ImagePlus className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-slate-900">
+                {isDragging ? 'Drop images to add' : 'Drag & drop images here'}
+              </p>
+              <p className="text-xs text-slate-500 mt-0.5 tabular-nums">
+                JPEG, PNG, WebP or AVIF · max 8 MB · {assets.length}/{MAX_GALLERY_IMAGES}
+                {queued.length > 0 ? ` · ${queued.length} ready` : ''}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowUploadOptions((prev) => !prev)}
+              aria-expanded={showUploadOptions}
+              className="inline-flex items-center gap-1 h-9 px-2.5 rounded-lg text-xs font-medium text-slate-600 hover:text-[#054A50] hover:bg-white/80 cursor-pointer transition-colors whitespace-nowrap"
+            >
+              <span>Options</span>
+              <ChevronDown
+                className={`w-3.5 h-3.5 transition-transform ${
+                  showUploadOptions ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+            <label
+              htmlFor={inputId}
+              className={`inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-xl bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                uploadDisabled ? 'opacity-50 pointer-events-none' : ''
+              }`}
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>Add Images</span>
+            </label>
+          </div>
+        </div>
+
+        {/* Collapsible default upload metadata */}
+        {showUploadOptions && (
+          <div className="mt-4 pt-4 border-t border-slate-200/70 grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                Default Angle Label
+                Default angle
               </label>
               <select
                 value={uploadAngle}
                 disabled={busy}
                 onChange={(e) => setUploadAngle(e.target.value as EyewearImageAngle)}
-                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 focus:outline-none focus:border-[#054A50] focus:ring-2 focus:ring-[#054A50]/15"
               >
                 {IMAGE_ANGLES.map((angle) => (
                   <option key={angle} value={angle}>
@@ -158,50 +249,22 @@ export function ProductGalleryPanel({
             </div>
             <div>
               <label className="block text-[11px] font-semibold text-slate-700 mb-1">
-                Alt Text (optional)
+                Default alt text
               </label>
               <input
                 type="text"
                 value={uploadAlt}
                 disabled={busy}
                 onChange={(e) => setUploadAlt(e.target.value)}
-                placeholder={scopeLabel}
-                className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                placeholder="Optional image description"
+                className="w-full h-9 px-2.5 rounded-lg border border-slate-200 bg-white text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#054A50] focus:ring-2 focus:ring-[#054A50]/15"
               />
             </div>
           </div>
-
-          <div>
-            <input
-              ref={fileInputRef}
-              id={inputId}
-              type="file"
-              accept="image/jpeg,image/png,image/webp,image/avif"
-              multiple
-              disabled={busy || !canAddMore}
-              onChange={(e) => handleFiles(e.target.files)}
-              className="hidden"
-            />
-            <label
-              htmlFor={inputId}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] transition-colors cursor-pointer ${
-                busy || !canAddMore ? 'opacity-50 pointer-events-none' : ''
-              }`}
-            >
-              <Upload className="w-3.5 h-3.5" />
-              <span>Add Images</span>
-            </label>
-          </div>
-        </div>
-        <p className="text-[11px] text-slate-500">
-          JPEG, PNG, WebP or AVIF up to 8 MB each — {assets.length} of{' '}
-          {MAX_GALLERY_IMAGES} used
-          {queued.length > 0 ? `, ${queued.length} waiting to upload` : ''}. Files
-          upload when you save.
-        </p>
+        )}
       </div>
 
-      {/* Queued files: local previews with progress / error + remove. */}
+      {/* Selected / uploading files */}
       {queued.length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
           {queued.map((item) => (
@@ -215,7 +278,7 @@ export function ProductGalleryPanel({
                     : 'border-slate-200'
               }`}
             >
-              <div className="relative h-28 bg-[#F8FAFB] flex items-center justify-center">
+              <div className="relative h-28 bg-[#F8FAFB] flex items-center justify-center p-2">
                 <img
                   src={item.previewUrl}
                   alt={item.file.name}
@@ -225,30 +288,35 @@ export function ProductGalleryPanel({
                   type="button"
                   disabled={item.state === 'uploading' || busy}
                   onClick={() => onRemoveQueued(item.key)}
-                  aria-label={`Remove ${item.file.name} from upload queue`}
-                  className="absolute top-1.5 right-1.5 p-1 rounded-lg bg-white/90 border border-slate-200 text-slate-500 hover:text-rose-600 disabled:opacity-40 cursor-pointer"
+                  aria-label={`Remove ${item.file.name}`}
+                  className="absolute top-1.5 right-1.5 p-1 rounded-lg bg-white/95 border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-200 disabled:opacity-40 cursor-pointer transition-colors"
                 >
                   <X className="w-3 h-3" />
                 </button>
                 {item.state === 'queued' && (
-                  <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded bg-white/90 border border-slate-200 text-[10px] font-bold text-slate-600">
-                    Waiting
+                  <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-md bg-white/95 border border-slate-200 text-[10px] font-semibold text-slate-700">
+                    Ready
                   </span>
                 )}
                 {item.state === 'uploading' && (
-                  <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#054A50] text-white text-[10px] font-bold tabular-nums">
+                  <span className="absolute bottom-1.5 left-1.5 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#054A50] text-white text-[10px] font-bold tabular-nums">
                     <Loader2 className="w-3 h-3 animate-spin" />
                     {item.progress}%
+                  </span>
+                )}
+                {item.state === 'error' && (
+                  <span className="absolute bottom-1.5 left-1.5 px-2 py-0.5 rounded-md bg-rose-600 text-white text-[10px] font-bold">
+                    Failed
                   </span>
                 )}
               </div>
               <div className="px-2.5 py-2 border-t border-slate-100">
                 {item.state === 'error' ? (
-                  <p className="text-[10px] font-semibold text-rose-700 line-clamp-2">
-                    {item.error || 'Upload failed — will retry on save.'}
+                  <p className="text-[10px] font-medium text-rose-700 line-clamp-2">
+                    {item.error || 'Upload failed — try saving again.'}
                   </p>
                 ) : (
-                  <p className="text-[10px] text-slate-500 truncate">
+                  <p className="text-[11px] text-slate-600 truncate">
                     {item.file.name}
                   </p>
                 )}
@@ -266,30 +334,21 @@ export function ProductGalleryPanel({
         </div>
       )}
 
-      {/* Saved asset grid */}
-      {assets.length === 0 ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-6 flex flex-col sm:flex-row items-center gap-5">
-          <div className="w-28 h-16 rounded-lg bg-[#F8FAFB] border border-slate-200 p-2 flex items-center justify-center shrink-0">
-            <EyewearFrameSVG
-              shape={shape}
-              swatch={previewSwatch ?? undefined}
-              lensType={lensType}
-              variant="front"
-            />
-          </div>
-          <div className="text-center sm:text-left">
-            <p className="text-sm font-semibold text-slate-900">
-              No images in {scopeLabel} yet
+      {/* Saved images grid (no empty placeholder card or repeated SVG) */}
+      {assets.length > 0 && (
+        <div className="space-y-2.5">
+          {assets.length > 1 && coverImageId && (
+            <p className="text-[11px] text-slate-500">
+              The cover image always displays first on the storefront; remaining images follow the order below.
             </p>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {hasProduct
-                ? 'Pick photos above — they queue with previews and upload when you save.'
-                : 'Save the product first; files you pick now upload right after saving.'}
-            </p>
-          </div>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          )}
+          <div
+            className={`grid gap-4 ${
+              compact
+                ? 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+                : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
+            }`}
+          >
           {assets.map((asset, idx) => {
             const isCover = coverImageId === asset.id;
             const localMeta = metaDrafts[asset.id] ?? {
@@ -301,13 +360,17 @@ export function ProductGalleryPanel({
             return (
               <div
                 key={asset.id}
-                className={`rounded-xl border bg-white overflow-hidden flex flex-col ${
+                className={`rounded-xl border bg-white overflow-hidden flex flex-col transition-colors ${
                   isCover
                     ? 'border-[#054A50] ring-1 ring-[#054A50]/20'
-                    : 'border-slate-200'
+                    : 'border-slate-200 hover:border-slate-300'
                 }`}
               >
-                <div className="relative h-36 bg-[#F8FAFB] flex items-center justify-center p-3 border-b border-slate-100">
+                <div
+                  className={`relative bg-[#F8FAFB] flex items-center justify-center p-3 border-b border-slate-100 ${
+                    compact ? 'h-32' : 'h-40'
+                  }`}
+                >
                   <img
                     src={asset.url}
                     alt={asset.alt || scopeLabel}
@@ -315,17 +378,17 @@ export function ProductGalleryPanel({
                     className="w-full h-full object-contain"
                   />
                   {isCover && (
-                    <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#054A50] text-white text-[10px] font-bold">
+                    <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#054A50] text-white text-[10px] font-bold">
                       <Star className="w-3 h-3 fill-current" />
                       Cover
                     </span>
                   )}
-                  <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-white/90 border border-slate-200 text-[10px] font-semibold text-slate-600 tabular-nums">
+                  <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded-md bg-white/95 border border-slate-200 text-[10px] font-semibold text-slate-600 tabular-nums">
                     #{idx + 1}
                   </span>
                 </div>
 
-                <div className="p-3 space-y-2.5 flex-1 flex flex-col">
+                <div className="p-3 space-y-2 flex-1 flex flex-col">
                   <select
                     value={localMeta.angle}
                     disabled={busy}
@@ -335,7 +398,8 @@ export function ProductGalleryPanel({
                         angle: e.target.value as EyewearImageAngle,
                       })
                     }
-                    className="w-full h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                    aria-label={`Angle for image ${idx + 1}`}
+                    className="w-full h-8 px-2 rounded-lg border border-slate-200 bg-[#F8FAFB] text-xs text-slate-900 focus:bg-white focus:outline-none focus:border-[#054A50]"
                   >
                     {IMAGE_ANGLES.map((angle) => (
                       <option key={angle} value={angle}>
@@ -354,11 +418,12 @@ export function ProductGalleryPanel({
                         alt: e.target.value,
                       })
                     }
-                    placeholder="Image alt text"
-                    className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs text-slate-900"
+                    placeholder="Alt text"
+                    aria-label={`Alt text for image ${idx + 1}`}
+                    className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-[#F8FAFB] text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:border-[#054A50]"
                   />
 
-                  <div className="flex items-center justify-between gap-1.5 pt-1 mt-auto">
+                  <div className="flex items-center justify-between gap-1.5 pt-2 border-t border-slate-100 mt-auto">
                     <div className="inline-flex items-center gap-1">
                       <button
                         type="button"
@@ -375,7 +440,7 @@ export function ProductGalleryPanel({
                           )
                         }
                         aria-label="Move image left"
-                        className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:border-[#054A50] disabled:opacity-30 cursor-pointer"
+                        className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:border-[#054A50] hover:text-[#054A50] disabled:opacity-30 cursor-pointer transition-colors"
                       >
                         <ArrowLeft className="w-3.5 h-3.5" />
                       </button>
@@ -394,7 +459,7 @@ export function ProductGalleryPanel({
                           )
                         }
                         aria-label="Move image right"
-                        className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:border-[#054A50] disabled:opacity-30 cursor-pointer"
+                        className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:border-[#054A50] hover:text-[#054A50] disabled:opacity-30 cursor-pointer transition-colors"
                       >
                         <ArrowRight className="w-3.5 h-3.5" />
                       </button>
@@ -406,7 +471,7 @@ export function ProductGalleryPanel({
                           type="button"
                           disabled={busy}
                           onClick={() => onSaveMeta(asset.id)}
-                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#054A50] text-white text-[11px] font-semibold cursor-pointer"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#054A50] text-white text-[11px] font-bold hover:bg-[#03373C] cursor-pointer transition-colors"
                         >
                           <span>Save</span>
                         </button>
@@ -417,7 +482,7 @@ export function ProductGalleryPanel({
                           disabled={busy}
                           onClick={() => onSetCover(asset.id)}
                           title="Set as cover"
-                          className="px-2 py-1.5 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-700 hover:border-[#054A50] cursor-pointer"
+                          className="px-2 py-1.5 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-700 hover:border-[#054A50] hover:text-[#054A50] cursor-pointer transition-colors"
                         >
                           Cover
                         </button>
@@ -427,7 +492,7 @@ export function ProductGalleryPanel({
                         disabled={busy}
                         onClick={() => onDeleteAsset(asset.id)}
                         aria-label="Delete image"
-                        className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-300 cursor-pointer"
+                        className="p-1.5 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 hover:border-rose-300 hover:bg-rose-50 cursor-pointer transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -437,6 +502,7 @@ export function ProductGalleryPanel({
               </div>
             );
           })}
+          </div>
         </div>
       )}
     </div>

@@ -101,3 +101,19 @@ export function deriveInventoryStockState(
   if (stock <= threshold) return 'low-stock';
   return 'in-stock';
 }
+
+export function deriveEffectiveInventoryStockState(
+  stock: number,
+  threshold: number = DEFAULT_LOW_STOCK_THRESHOLD,
+  variantStocks?: ReadonlyArray<{ stock: number }>
+): 'in-stock' | 'low-stock' | 'out-of-stock' {
+  if (stock <= 0) return 'out-of-stock';
+  if (variantStocks && variantStocks.length > 0) {
+    if (variantStocks.some((v) => v.stock <= 0)) return 'out-of-stock';
+    if (stock <= threshold || variantStocks.some((v) => v.stock <= threshold)) {
+      return 'low-stock';
+    }
+    return 'in-stock';
+  }
+  return deriveInventoryStockState(stock, threshold);
+}

@@ -4,6 +4,7 @@ import { Types } from 'mongoose';
 import { ServerEnvConfigError } from '@/config/serverEnv';
 import { getMongooseReadyState } from '@/lib/db/mongoose';
 import { mongoSessionStore } from '@/lib/db/sessionStore';
+import { isAiStudioDevPreview } from '@/lib/api/securityHeaders';
 import {
   createOpaqueId,
   createSession,
@@ -177,11 +178,46 @@ describe('Session: lifecycle', () => {
 describe('Session: cookies', () => {
   it('sessionCookieAttributes sets D3 flags', () => {
     const attrs = sessionCookieAttributes(SESSION_TTL_MS);
+    const inPreview = isAiStudioDevPreview(process.env);
     assert.equal(attrs.httpOnly, true);
-    assert.equal(attrs.sameSite, 'lax');
+    assert.equal(attrs.sameSite, inPreview ? 'none' : 'lax');
     assert.equal(attrs.path, '/');
     assert.equal(attrs.maxAge, Math.floor(SESSION_TTL_MS / 1000));
-    assert.equal(attrs.secure, process.env.NODE_ENV === 'production');
+    assert.equal(attrs.secure, process.env.NODE_ENV === 'production' || inPreview);
+    assert.equal(attrs.partitioned, inPreview ? true : undefined);
+  });
+
+  it('uses SameSite=None; Secure; Partitioned only in AI Studio dev preview and never in production or normal dev', () => {
+    const previewEnv = {
+      NODE_ENV: 'development',
+      APPLET_ID: 'applet-123',
+      APP_URL: 'https://ais-dev-example.asia-east1.run.app',
+    };
+    const previewAttrs = sessionCookieAttributes(SESSION_TTL_MS, previewEnv);
+    assert.equal(previewAttrs.httpOnly, true);
+    assert.equal(previewAttrs.secure, true);
+    assert.equal(previewAttrs.sameSite, 'none');
+    assert.equal(previewAttrs.partitioned, true);
+    assert.equal(previewAttrs.path, '/');
+
+    const localDevAttrs = sessionCookieAttributes(SESSION_TTL_MS, {
+      NODE_ENV: 'development',
+    });
+    assert.equal(localDevAttrs.httpOnly, true);
+    assert.equal(localDevAttrs.secure, false);
+    assert.equal(localDevAttrs.sameSite, 'lax');
+    assert.equal(localDevAttrs.partitioned, undefined);
+
+    // Production must stay strictly SameSite=Lax even if preview env vars leak.
+    const prodAttrs = sessionCookieAttributes(SESSION_TTL_MS, {
+      NODE_ENV: 'production',
+      APPLET_ID: 'applet-123',
+      APP_URL: 'https://ais-dev-example.asia-east1.run.app',
+    });
+    assert.equal(prodAttrs.httpOnly, true);
+    assert.equal(prodAttrs.secure, true);
+    assert.equal(prodAttrs.sameSite, 'lax');
+    assert.equal(prodAttrs.partitioned, undefined);
   });
 
   it('guest scope cookie uses the 30-day TTL', () => {

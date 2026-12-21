@@ -181,7 +181,7 @@ function createMemoryAdminProductStore(seedProducts: EyewearProduct[] = []): {
         stock: input.stock,
         status: input.status,
         categoryTags: [...input.categoryTags],
-        shape: input.shape,
+        shape: input.shape as StoredProductDoc['shape'],
         lensType: input.lensType,
         badge: input.badge,
         deliveryNote: input.deliveryNote,
@@ -190,7 +190,7 @@ function createMemoryAdminProductStore(seedProducts: EyewearProduct[] = []): {
         galleryImages: input.galleryImages.map((g) => ({ ...g })),
         images: input.galleryImages.map((g) => g.url),
         features: [...input.features],
-        specifications: { ...input.specifications },
+        specifications: { ...input.specifications } as StoredProductDoc['specifications'],
         swatches: input.swatches.map((s) => ({ ...s })),
         rating: 5,
         reviewCount: 0,
@@ -269,7 +269,7 @@ function createMemoryAdminProductStore(seedProducts: EyewearProduct[] = []): {
       if (input.deliveryNote !== undefined) existing.deliveryNote = input.deliveryNote;
       if (input.features !== undefined) existing.features = [...input.features];
       if (input.specifications !== undefined) {
-        existing.specifications = { ...input.specifications };
+        existing.specifications = { ...input.specifications } as StoredProductDoc['specifications'];
       }
       if (input.swatches !== undefined) {
         existing.swatches = input.swatches.map((s) => ({ ...s }));

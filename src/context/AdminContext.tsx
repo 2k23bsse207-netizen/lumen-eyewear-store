@@ -51,14 +51,16 @@ export function AdminProvider({ children }: { children: ReactNode }) {
   const [inspectOrderNumber, setInspectOrderNumber] = useState<string | null>(null);
   const [adminRedirectPath, setAdminRedirectPath] = useState<string | null>(null);
   const suppressAdminRedirectRef = useRef(false);
+  const sessionEpochRef = useRef(0);
 
   // The httpOnly server session is authoritative; there is no localStorage
   // admin state anymore. A failed session check fails closed (signed out).
   useEffect(() => {
     let cancelled = false;
+    const epochAtStart = sessionEpochRef.current;
     fetchAdminSession()
       .then((payload) => {
-        if (cancelled) return;
+        if (cancelled || sessionEpochRef.current !== epochAtStart) return;
         setAdminSession(
           payload.admin
             ? { isAuthenticated: true, admin: payload.admin }
@@ -69,7 +71,9 @@ export function AdminProvider({ children }: { children: ReactNode }) {
         // Network/server error: treat as signed out and let the guard redirect.
       })
       .finally(() => {
-        if (!cancelled) setHasHydrated(true);
+        if (!cancelled && sessionEpochRef.current === epochAtStart) {
+          setHasHydrated(true);
+        }
       });
     return () => {
       cancelled = true;
@@ -85,7 +89,9 @@ export function AdminProvider({ children }: { children: ReactNode }) {
       try {
         const payload = await adminLogin({ email, password });
         if (!payload.admin) return 'Administrator access required.';
+        sessionEpochRef.current += 1;
         setAdminSession({ isAuthenticated: true, admin: payload.admin });
+        setHasHydrated(true);
         showToast(`Signed in to Admin as ${payload.admin.name}`);
         return null;
       } catch (error) {
@@ -112,6 +118,7 @@ export function AdminProvider({ children }: { children: ReactNode }) {
       return false;
     }
     suppressAdminRedirectRef.current = true;
+    sessionEpochRef.current += 1;
     setAdminRedirectPath(null);
     setAdminSession(INITIAL_ADMIN_SESSION);
     setInspectOrderNumber(null);

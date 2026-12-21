@@ -27,6 +27,7 @@ import type {
   InventorySort,
   InventoryStockFilter,
 } from '@/lib/adminInventoryShared';
+import { formatAdminDateTime } from '@/lib/adminAnalytics';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 const REASON_PRESETS: Record<InventoryAdjustMode, string[]> = {
@@ -314,7 +315,7 @@ export function AdminInventoryClient() {
         <div className="rounded-xl border border-slate-200 bg-white p-4">
           <p className="text-xs font-medium text-slate-500">Total Units</p>
           <p className="text-2xl font-bold text-[#054A50] tabular-nums mt-1">
-            {summary.totalUnits.toLocaleString()}
+            {summary.totalUnits.toLocaleString('en-US')}
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4">
@@ -449,7 +450,7 @@ export function AdminInventoryClient() {
                                 <img
                                   src={item.imageUrl}
                                   alt={item.name}
-                                  className="w-full h-full object-cover"
+                                  className="w-full h-full object-contain p-0.5"
                                 />
                               ) : (
                                 <EyewearFrameSVG
@@ -499,7 +500,15 @@ export function AdminInventoryClient() {
                                     }}
                                   />
                                   <span className="font-normal">{v.name}</span>
-                                  <span className="font-bold text-slate-900">
+                                  <span
+                                    className={`font-bold ${
+                                      v.stock <= 0
+                                        ? 'text-rose-700'
+                                        : v.stock <= item.lowStockThreshold
+                                        ? 'text-amber-700'
+                                        : 'text-slate-900'
+                                    }`}
+                                  >
                                     {v.stock}
                                   </span>
                                 </span>
@@ -661,7 +670,7 @@ export function AdminInventoryClient() {
                     return (
                       <tr key={mv.id} className="hover:bg-slate-50/60">
                         <td className="py-3 px-4 text-slate-500 whitespace-nowrap">
-                          {new Date(mv.createdAt).toLocaleString()}
+                          {formatAdminDateTime(mv.createdAt)}
                         </td>
                         <td className="py-3 px-4">
                           <Link

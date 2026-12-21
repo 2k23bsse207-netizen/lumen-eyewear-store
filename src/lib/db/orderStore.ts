@@ -19,6 +19,7 @@ import { OrderModel, type IOrder } from '@/models/Order';
 import { ProductModel } from '@/models/Product';
 import { PromotionModel } from '@/models/Promotion';
 import { StockMovementModel } from '@/models/StockMovement';
+import { resolveVariantSku } from '@/lib/productVariants';
 import type { CompletedOrder, EyewearProduct } from '@/types/eyewear';
 
 export interface OrderStore {
@@ -130,12 +131,22 @@ async function rollbackStockAndPromo(params: {
 
       if (restored && orderNumber) {
         try {
-          const newStock = restored.stock ?? entry.qty;
+          const restoredSwatch = entry.swatchId
+            ? restored.swatches?.find((sw) => sw.id === entry.swatchId)
+            : undefined;
+          const newStock =
+            entry.swatchId && typeof restoredSwatch?.stock === 'number'
+              ? restoredSwatch.stock
+              : restored.stock ?? entry.qty;
+          const movementSku = resolveVariantSku(
+            restored.sku || 'UNKNOWN',
+            restoredSwatch
+          );
           await StockMovementModel.create({
             productId: entry.productObjectId,
             productPublicId: restored.sourceId || String(entry.productObjectId),
             productName: entry.productName,
-            sku: restored.sku || 'UNKNOWN',
+            sku: movementSku,
             ...(entry.swatchId ? { swatchId: entry.swatchId } : {}),
             ...(entry.swatchName ? { swatchName: entry.swatchName } : {}),
             type: 'order_rollback',
@@ -336,11 +347,21 @@ export const mongoOrderStore: OrderStore = {
         }
 
         decremented.push(entry);
-        const newStock = updatedProduct.stock ?? 0;
+        const updatedSwatch = entry.swatchId
+          ? updatedProduct.swatches?.find((sw) => sw.id === entry.swatchId)
+          : undefined;
+        const newStock =
+          entry.swatchId && typeof updatedSwatch?.stock === 'number'
+            ? updatedSwatch.stock
+            : updatedProduct.stock ?? 0;
+        const movementSku = resolveVariantSku(
+          updatedProduct.sku || 'UNKNOWN',
+          updatedSwatch
+        );
         decrementedRecords.push({
           entry,
           productPublicId: updatedProduct.sourceId || String(entry.productObjectId),
-          sku: updatedProduct.sku || 'UNKNOWN',
+          sku: movementSku,
           previousStock: newStock + entry.qty,
           newStock,
         });

@@ -21,6 +21,7 @@ import {
 import { CartItem, EyewearProduct } from '@/types/eyewear';
 import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
 import { resolveSwatchFramePrice } from '@/lib/productVariants';
+import { findMatchingServerPreviewLine } from '@/lib/promoShared';
 import {
   getCartScopeQuantity,
   resolveSwatchStock,
@@ -225,9 +226,13 @@ export const CartDrawer = memo(function CartDrawer({
             </div>
           ) : (
             items.map((item, idx) => {
-              const serverLine = serverPreview?.items[idx];
+              const serverLine = findMatchingServerPreviewLine(
+                serverPreview?.items,
+                item,
+                idx
+              );
               const unitPrice =
-                serverLine && serverLine.productId === item.product.id
+                serverLine
                   ? serverLine.unitPrice
                   : item.unitPrice ?? resolveSwatchFramePrice(item.product.price, item.swatch);
               // Per-colour limits: only qty of this colour in the bag counts.
