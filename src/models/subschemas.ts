@@ -2,6 +2,7 @@ import { Schema } from 'mongoose';
 import {
   ALLOWED_PRESCRIPTION_MIME_TYPES,
   ENGRAVING_FONTS,
+  ENGRAVING_MAX_CHARS,
   EXTRA_ADD_ONS,
   LENS_COATING_OPTIONS,
   LENS_INDEX_OPTIONS,
@@ -10,9 +11,10 @@ import {
   USAGE_OPTIONS,
   validatePrescription,
 } from '@/lib/lensConfig';
-import { QUICK_VIEW_LENS_OPTIONS } from '@/lib/quickViewPricing';
+import { QUICK_SELECT_OPTION_IDS } from '@/lib/quickViewPricing';
 import { SHIPPING_METHODS } from '@/lib/checkout';
 import { sanitizeImageUrl } from '@/lib/urlSafety';
+import { OPTION_CODE_REGEX } from '@/types/customization';
 import type {
   CheckoutContactInfo,
   CheckoutShippingAddress,
@@ -30,7 +32,11 @@ import type {
   PaymentMethodType,
   PrescriptionData,
   PrescriptionMethod,
+  ProductCustomizationDefaults,
+  ProductCustomizationRecommendedUpgrades,
+  ProductCustomizationSettings,
   ProductImageAsset,
+  ProductRelatedProductsConfig,
   ShippingMethodId,
 } from '@/types/eyewear';
 
@@ -72,7 +78,7 @@ export const LENS_TYPE_ID_ENUM: LensTypeId[] = LENS_TYPE_OPTIONS.map((t) => t.id
 export const LENS_INDEX_ID_ENUM: LensIndexId[] = LENS_INDEX_OPTIONS.map((i) => i.id);
 export const COATING_ID_ENUM: CoatingId[] = LENS_COATING_OPTIONS.map((c) => c.id);
 export const EXTRA_ADDON_ID_ENUM = EXTRA_ADD_ONS.map((a) => a.id);
-export const QUICK_VIEW_OPTION_ID_ENUM = QUICK_VIEW_LENS_OPTIONS.map((q) => q.id);
+export const QUICK_VIEW_OPTION_ID_ENUM = QUICK_SELECT_OPTION_IDS;
 export const PRESCRIPTION_METHOD_ENUM: PrescriptionMethod[] = [
   'manual',
   'upload',
@@ -337,9 +343,9 @@ export const PrescriptionDataSchema = new Schema<StoredPrescriptionData>(
 export const EngravingConfigSchema = new Schema<EngravingConfig>(
   {
     insideEnabled: { type: Boolean, required: true, default: false },
-    insideText: { type: String, trim: true, maxlength: 24, default: '' },
+    insideText: { type: String, trim: true, maxlength: ENGRAVING_MAX_CHARS, default: '' },
     outsideEnabled: { type: Boolean, required: true, default: false },
-    outsideText: { type: String, trim: true, maxlength: 24, default: '' },
+    outsideText: { type: String, trim: true, maxlength: ENGRAVING_MAX_CHARS, default: '' },
     outsideColor: { type: String, trim: true, default: '#7E22CE' },
     outsideFont: {
       type: String,
@@ -353,18 +359,18 @@ export const EngravingConfigSchema = new Schema<EngravingConfig>(
 
 export interface StoredCustomizationData {
   configKey: string;
-  usageId: LensUsageId;
+  usageId: string;
   usageLabel: string;
-  lensTypeId?: LensTypeId;
+  lensTypeId?: string;
   lensTypeLabel: string;
   tintColor?: string;
   isPolarized?: boolean;
-  lensIndexId?: LensIndexId;
+  lensIndexId?: string;
   lensIndexLabel: string;
-  coatingId?: CoatingId;
+  coatingId?: string;
   coatingLabel: string;
   engraving?: EngravingConfig;
-  extraAddOns?: Array<'clip-on-sun' | 'premium-care-kit'>;
+  extraAddOns?: string[];
   prescriptionSummary: string;
   prescriptionData?: StoredPrescriptionData;
   enhancementsSummary: string[];
@@ -382,19 +388,47 @@ const BreakdownLineSchema = new Schema<{ label: string; price: number }>(
 export const CustomizationSnapshotSchema = new Schema<StoredCustomizationData>(
   {
     configKey: { type: String, required: true, trim: true },
-    usageId: { type: String, required: true, enum: USAGE_ID_ENUM },
+    usageId: {
+      type: String,
+      required: true,
+      trim: true,
+      lowercase: true,
+      match: [OPTION_CODE_REGEX, 'Invalid lens usage option code.'],
+    },
     usageLabel: { type: String, required: true, trim: true },
-    lensTypeId: { type: String, enum: LENS_TYPE_ID_ENUM },
+    lensTypeId: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      match: [OPTION_CODE_REGEX, 'Invalid lens type option code.'],
+    },
     lensTypeLabel: { type: String, required: true, trim: true },
     tintColor: { type: String, trim: true },
     isPolarized: { type: Boolean, default: false },
-    lensIndexId: { type: String, enum: LENS_INDEX_ID_ENUM },
+    lensIndexId: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      match: [OPTION_CODE_REGEX, 'Invalid lens index option code.'],
+    },
     lensIndexLabel: { type: String, required: true, trim: true },
-    coatingId: { type: String, enum: COATING_ID_ENUM },
+    coatingId: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      match: [OPTION_CODE_REGEX, 'Invalid lens coating option code.'],
+    },
     coatingLabel: { type: String, required: true, trim: true },
     engraving: { type: EngravingConfigSchema },
     extraAddOns: {
-      type: [{ type: String, enum: EXTRA_ADDON_ID_ENUM }],
+      type: [
+        {
+          type: String,
+          trim: true,
+          lowercase: true,
+          match: [OPTION_CODE_REGEX, 'Invalid add-on option code.'],
+        },
+      ],
       default: [],
     },
     prescriptionSummary: { type: String, required: true, trim: true },
@@ -407,7 +441,11 @@ export const CustomizationSnapshotSchema = new Schema<StoredCustomizationData>(
 
 CustomizationSnapshotSchema.pre('validate', function () {
   if (!this.prescriptionData) return;
-  const result = validatePrescription(this.prescriptionData, this.usageId);
+  const legacyUsage = USAGE_OPTIONS.find((u) => u.id === this.usageId);
+  // Enforce full Rx rules for known legacy usage codes; dynamic DB usage codes
+  // are validated against their persisted config by the server-side resolver.
+  if (!legacyUsage) return;
+  const result = validatePrescription(this.prescriptionData, legacyUsage.id);
   if (!result.valid) {
     throw new Error(result.errors[0] || 'Invalid prescription configuration.');
   }
@@ -449,3 +487,92 @@ export const ShippingAddressSnapshotSchema = new Schema<StoredShippingAddress>(
   },
   { _id: false }
 );
+
+const optionCodeArrayField = {
+  type: [
+    {
+      type: String,
+      trim: true,
+      lowercase: true,
+      match: [OPTION_CODE_REGEX, 'Invalid customization option code.'] as [RegExp, string],
+    },
+  ],
+  default: undefined,
+};
+
+const optionalOptionCodeField = {
+  type: String,
+  trim: true,
+  lowercase: true,
+  match: [OPTION_CODE_REGEX, 'Invalid customization option code.'] as [RegExp, string],
+};
+
+const ProductCustomizationGroupCodesSchema = new Schema(
+  {
+    usage: optionCodeArrayField,
+    'lens-type': optionCodeArrayField,
+    'lens-index': optionCodeArrayField,
+    coating: optionCodeArrayField,
+    polarization: optionCodeArrayField,
+    addon: optionCodeArrayField,
+    engraving: optionCodeArrayField,
+    'quick-select': optionCodeArrayField,
+  },
+  { _id: false }
+);
+
+const ProductCustomizationDefaultsSchema = new Schema<ProductCustomizationDefaults>(
+  {
+    quickSelectCode: optionalOptionCodeField,
+    usageCode: optionalOptionCodeField,
+    lensTypeCode: optionalOptionCodeField,
+    lensIndexCode: optionalOptionCodeField,
+    coatingCode: optionalOptionCodeField,
+    isPolarized: { type: Boolean },
+  },
+  { _id: false }
+);
+
+const ProductCustomizationRecommendedUpgradesSchema =
+  new Schema<ProductCustomizationRecommendedUpgrades>(
+    {
+      lensTypeCodes: optionCodeArrayField,
+      lensIndexCodes: optionCodeArrayField,
+      coatingCodes: optionCodeArrayField,
+      addonCodes: optionCodeArrayField,
+      quickSelectCodes: optionCodeArrayField,
+    },
+    { _id: false }
+  );
+
+export const ProductCustomizationSettingsSchema = new Schema<ProductCustomizationSettings>(
+  {
+    disabledOptions: { type: ProductCustomizationGroupCodesSchema, default: undefined },
+    allowedOptions: { type: ProductCustomizationGroupCodesSchema, default: undefined },
+    defaults: { type: ProductCustomizationDefaultsSchema, default: undefined },
+    recommendedUpgrades: {
+      type: ProductCustomizationRecommendedUpgradesSchema,
+      default: undefined,
+    },
+  },
+  { _id: false }
+);
+
+export const ProductRelatedProductsConfigSchema = new Schema<ProductRelatedProductsConfig>(
+  {
+    pinnedProductIds: {
+      type: [{ type: String, trim: true, maxlength: 120 }],
+      default: undefined,
+    },
+    excludedProductIds: {
+      type: [{ type: String, trim: true, maxlength: 120 }],
+      default: undefined,
+    },
+    fillRemaining: {
+      type: Boolean,
+      default: true,
+    },
+  },
+  { _id: false }
+);
+

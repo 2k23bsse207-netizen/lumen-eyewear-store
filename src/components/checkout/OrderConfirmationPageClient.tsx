@@ -245,7 +245,13 @@ export function OrderConfirmationPageClient({
               </div>
               {order.pricing.discountAmount > 0 && (
                 <div className="flex items-center justify-between text-emerald-700">
-                  <span>Discount ({order.pricing.promoCode})</span>
+                  <span>
+                    Discount (
+                    {order.pricing.promoCode?.startsWith('AUTO_')
+                      ? 'Automatic Offer'
+                      : order.pricing.promoCode}
+                    )
+                  </span>
                   <span className="font-semibold tabular-nums">
                     -${order.pricing.discountAmount.toFixed(2)}
                   </span>

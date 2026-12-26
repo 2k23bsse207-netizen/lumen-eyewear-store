@@ -282,16 +282,69 @@ export function sortSpecFor(sort: ProductSort): Record<string, 1 | -1> {
   }
 }
 
-/** Exact port of `getRelatedProducts` scoring (shape +3, shared tag +1 each). */
+/**
+ * Resolves related products honoring optional product-specific overrides:
+ * 1. Pinned products appear first in declared order (skipping self, inactive,
+ *    missing, excluded, and duplicates).
+ * 2. When `fillRemaining` is true (the default), remaining slots up to `limit`
+ *    are filled using the existing scoring algorithm (shape +3, shared tag +1).
+ */
 export function scoreRelatedProducts(
   product: EyewearProduct,
   candidates: EyewearProduct[],
   limit: number
 ): EyewearProduct[] {
-  const others = candidates.filter(
-    (candidate) => candidate.id !== product.id && candidate.status !== 'inactive'
+  const safeLimit = Math.max(0, Math.floor(limit));
+  if (safeLimit === 0) return [];
+
+  const config = product.relatedProductsConfig;
+  const selfIds = new Set(
+    [product.id, product.slug]
+      .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+      .map((v) => v.trim())
   );
-  const scored = others.map((candidate) => {
+  const excludedSet = new Set(
+    (config?.excludedProductIds ?? [])
+      .filter((v): v is string => typeof v === 'string')
+      .map((v) => v.trim())
+      .filter(Boolean)
+  );
+  const fillRemaining = config?.fillRemaining !== false;
+
+  const isEligible = (candidate: EyewearProduct): boolean => {
+    if (candidate.status === 'inactive') return false;
+    if (selfIds.has(candidate.id) || selfIds.has(candidate.slug)) return false;
+    if (excludedSet.has(candidate.id) || excludedSet.has(candidate.slug)) return false;
+    return true;
+  };
+
+  const eligible = candidates.filter(isEligible);
+  const result: EyewearProduct[] = [];
+  const addedIds = new Set<string>();
+
+  if (Array.isArray(config?.pinnedProductIds) && config.pinnedProductIds.length > 0) {
+    const byId = new Map<string, EyewearProduct>();
+    for (const candidate of eligible) {
+      byId.set(candidate.id, candidate);
+      byId.set(candidate.slug, candidate);
+    }
+    for (const rawPin of config.pinnedProductIds) {
+      if (result.length >= safeLimit) break;
+      const key = typeof rawPin === 'string' ? rawPin.trim() : '';
+      if (!key) continue;
+      const matched = byId.get(key);
+      if (!matched || addedIds.has(matched.id)) continue;
+      addedIds.add(matched.id);
+      result.push(matched);
+    }
+  }
+
+  if (!fillRemaining || result.length >= safeLimit) {
+    return result.slice(0, safeLimit);
+  }
+
+  const remaining = eligible.filter((candidate) => !addedIds.has(candidate.id));
+  const scored = remaining.map((candidate) => {
     let score = 0;
     if (candidate.shape === product.shape) score += 3;
     const sharedTags = candidate.categoryTags.filter((tag) =>
@@ -302,5 +355,12 @@ export function scoreRelatedProducts(
   });
 
   scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, limit).map((entry) => entry.candidate);
+  for (const entry of scored) {
+    if (result.length >= safeLimit) break;
+    if (addedIds.has(entry.candidate.id)) continue;
+    addedIds.add(entry.candidate.id);
+    result.push(entry.candidate);
+  }
+
+  return result;
 }

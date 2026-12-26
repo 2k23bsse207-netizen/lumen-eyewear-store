@@ -18,11 +18,8 @@ import {
   useCatalogQuery,
 } from '@/hooks/useCatalog';
 import { shouldLoadStorefrontData } from '@/lib/routeScope';
-import {
-  getActiveCatalogProducts,
-  HOLIDAY_BEST_SELLERS,
-  TRENDING_NOW_PRODUCTS,
-} from '@/lib/data';
+import { getActiveCatalogProducts } from '@/lib/data';
+import { selectHomepageCarousels } from '@/lib/homepageCatalog';
 import { filterCatalogProducts } from '@/lib/catalogFilter';
 import { ApiClientError, apiFetch } from '@/lib/api/client';
 import type { Paginated } from '@/lib/api/pagination';
@@ -192,7 +189,8 @@ export interface StoreActionsContextValue {
     lensOption?: string,
     quantity?: number,
     unitPrice?: number,
-    customization?: LensCustomizationSummary
+    customization?: LensCustomizationSummary,
+    quickViewOptionId?: string
   ) => boolean;
   updateCartQty: (
     productId: string,
@@ -377,6 +375,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
             product: ci.product,
             swatch: ci.swatch,
             lensOption: ci.lensOption,
+            quickViewOptionId: ci.quickViewOptionId,
             quantity: ci.quantity,
             customization: ci.customization,
           })
@@ -456,21 +455,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     [catalogProducts]
   );
 
-  const liveHolidayBestSellers = useMemo(() => {
-    const defaultIds = new Set(HOLIDAY_BEST_SELLERS.map((p) => p.id));
-    const matched = activeCatalogProducts.filter(
-      (p) => defaultIds.has(p.id) || p.categoryTags.includes('best-sellers')
-    );
-    return matched.length > 0 ? matched : activeCatalogProducts.slice(0, 5);
-  }, [activeCatalogProducts]);
-
-  const liveTrendingNowProducts = useMemo(() => {
-    const defaultIds = new Set(TRENDING_NOW_PRODUCTS.map((p) => p.id));
-    const matched = activeCatalogProducts.filter(
-      (p) => defaultIds.has(p.id) || p.categoryTags.includes('new-arrivals')
-    );
-    return matched.length > 0 ? matched : activeCatalogProducts.slice(0, 5);
-  }, [activeCatalogProducts]);
+  const {
+    bestSellers: liveHolidayBestSellers,
+    trendingNow: liveTrendingNowProducts,
+  } = useMemo(
+    () => selectHomepageCarousels(activeCatalogProducts),
+    [activeCatalogProducts]
+  );
 
   const filteredProducts = useMemo(
     () =>
@@ -548,12 +539,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       lensOption = 'Standard Clear (Included)',
       quantity = 1,
       unitPrice?: number,
-      customization?: LensCustomizationSummary
+      customization?: LensCustomizationSummary,
+      quickViewOptionId?: string
     ): boolean => {
       const result = applyAddToCartState(cartItemsRef.current, {
         product,
         swatch,
         lensOption,
+        quickViewOptionId,
         quantity,
         unitPrice,
         customization,
@@ -597,6 +590,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         product,
         swatch,
         lensOption,
+        quickViewOptionId,
         quantity,
         customization,
       });

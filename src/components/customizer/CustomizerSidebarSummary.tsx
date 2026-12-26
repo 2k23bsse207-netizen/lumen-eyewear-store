@@ -13,7 +13,6 @@ import {
   EyewearProduct,
   FrameSwatch,
   LensTintType,
-  LensTypeId,
 } from '@/types/eyewear';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 import { resolveVariantSku } from '@/lib/productVariants';
@@ -23,8 +22,12 @@ interface CustomizerSidebarSummaryProps {
   selectedSwatch: FrameSwatch;
   onSelectSwatch: (swatch: FrameSwatch) => void;
   previewLensTint: LensTintType;
-  lensTypeId: LensTypeId;
+  lensTypeId: string;
   isPolarized: boolean;
+  polarizationLabel?: string;
+  showIdGuardNotice?: boolean;
+  specialBadgeLabel?: string;
+  specialNoticeText?: string;
   breakdown: { label: string; price: number }[];
   unitPrice: number;
   quantity: number;
@@ -41,6 +44,10 @@ export function CustomizerSidebarSummary({
   previewLensTint,
   lensTypeId,
   isPolarized,
+  polarizationLabel,
+  showIdGuardNotice,
+  specialBadgeLabel,
+  specialNoticeText,
   breakdown,
   unitPrice,
   quantity,
@@ -51,6 +58,7 @@ export function CustomizerSidebarSummary({
 }: CustomizerSidebarSummaryProps) {
   const [detailsExpanded, setDetailsExpanded] = useState(true);
   const totalPrice = unitPrice * quantity;
+  const showSpecial = showIdGuardNotice ?? lensTypeId === 'id-guard';
 
   return (
     <div className="lg:sticky lg:top-28 space-y-5">
@@ -74,14 +82,14 @@ export function CustomizerSidebarSummary({
         </div>
 
         <div className="flex flex-wrap items-center justify-center gap-2 mt-2">
-          {isPolarized && (
+          {isPolarized && polarizationLabel && (
             <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded bg-[#054A50] text-white">
-              Polarized UV400
+              {polarizationLabel}
             </span>
           )}
-          {lensTypeId === 'id-guard' && (
+          {showSpecial && (
             <span className="text-[11px] font-bold uppercase tracking-wider px-2.5 py-0.5 rounded bg-rose-100 text-rose-800 border border-rose-200">
-              IR Pink Sheen Coating
+              {specialBadgeLabel || 'IR Pink Sheen Coating'}
             </span>
           )}
         </div>
@@ -118,9 +126,10 @@ export function CustomizerSidebarSummary({
         </div>
       </div>
 
-      {lensTypeId === 'id-guard' && (
+      {showSpecial && (
         <div className="rounded-xl border border-gray-300 bg-[#F4F6F7] px-4 py-3 text-xs text-gray-700 leading-relaxed">
-          This advanced coating adds an iridescent pink sheen to your lenses at all times. The pink reflection is a visible sign of the anti-infrared protection at work on the lens.
+          {specialNoticeText ||
+            'This advanced coating adds an iridescent pink sheen to your lenses at all times. The pink reflection is a visible sign of the anti-infrared protection at work on the lens.'}
         </div>
       )}
 

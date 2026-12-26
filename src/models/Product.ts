@@ -6,7 +6,9 @@ import {
   FrameSwatchSchema,
   isValidSafeImageUrl,
   LENS_TINT_ENUM,
+  ProductCustomizationSettingsSchema,
   ProductImageAssetSchema,
+  ProductRelatedProductsConfigSchema,
   type StoredFrameSwatch,
   type StoredProductImageAsset,
 } from '@/models/subschemas';
@@ -14,6 +16,8 @@ import type {
   FrameShape,
   FrameSpecifications,
   LensTintType,
+  ProductCustomizationSettings,
+  ProductRelatedProductsConfig,
 } from '@/types/eyewear';
 
 export type ProductStatus = 'active' | 'inactive';
@@ -48,6 +52,8 @@ export interface IProduct {
   swatches: StoredFrameSwatch[];
   rating: number;
   reviewCount: number;
+  customizationSettings?: ProductCustomizationSettings;
+  relatedProductsConfig?: ProductRelatedProductsConfig;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -221,6 +227,14 @@ const productSchema = new Schema<IProduct>(
         message: 'reviewCount must be a whole integer.',
       },
     },
+    customizationSettings: {
+      type: ProductCustomizationSettingsSchema,
+      default: undefined,
+    },
+    relatedProductsConfig: {
+      type: ProductRelatedProductsConfigSchema,
+      default: undefined,
+    },
   },
   {
     timestamps: true,
@@ -279,6 +293,39 @@ productSchema.pre('validate', function () {
       const firstLegacy = this.images.find((u) => typeof u === 'string' && u.trim().length > 0);
       if (firstLegacy) {
         this.imageUrl = firstLegacy.trim();
+      }
+    }
+  }
+
+  const relatedCfg = this.relatedProductsConfig;
+  if (relatedCfg) {
+    const selfIds = new Set(
+      [
+        this.sourceId,
+        this.slug,
+        (this as { _id?: unknown })._id ? String((this as { _id?: unknown })._id) : undefined,
+      ]
+        .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+        .map((v) => v.trim())
+    );
+    const pinned = Array.isArray(relatedCfg.pinnedProductIds)
+      ? relatedCfg.pinnedProductIds.map((v) => v.trim()).filter(Boolean)
+      : [];
+    const excluded = Array.isArray(relatedCfg.excludedProductIds)
+      ? relatedCfg.excludedProductIds.map((v) => v.trim()).filter(Boolean)
+      : [];
+    const excludedSet = new Set(excluded);
+    for (const id of pinned) {
+      if (selfIds.has(id)) {
+        throw new Error('A product cannot pin itself in related products.');
+      }
+      if (excludedSet.has(id)) {
+        throw new Error('A product cannot be both pinned and excluded in related products.');
+      }
+    }
+    for (const id of excluded) {
+      if (selfIds.has(id)) {
+        throw new Error('A product cannot exclude itself in related products.');
       }
     }
   }

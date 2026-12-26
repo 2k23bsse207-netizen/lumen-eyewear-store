@@ -17,34 +17,47 @@ import {
   PD_DUAL_VALUES,
   PD_SINGLE_VALUES,
   SPH_VALUES,
-  USAGE_OPTIONS,
   validatePrescription,
   validatePrescriptionFile,
 } from '@/lib/lensConfig';
-import { LensUsageId, PrescriptionData } from '@/types/eyewear';
+import {
+  getUsageConfig,
+  type ProductCustomizationOption,
+} from '@/lib/productCustomizationShared';
+import { PrescriptionData } from '@/types/eyewear';
 
 interface StepPrescriptionFormProps {
-  usageId: LensUsageId;
+  selectedUsage: ProductCustomizationOption;
   prescription: PrescriptionData;
   onChangePrescription: (next: PrescriptionData) => void;
   onSwitchToSingleVision: () => void;
+  canSwitchToSingleVision?: boolean;
   onContinue: () => void;
 }
 
 export function StepPrescriptionForm({
-  usageId,
+  selectedUsage,
   prescription,
   onChangePrescription,
   onSwitchToSingleVision,
+  canSwitchToSingleVision = true,
   onContinue,
 }: StepPrescriptionFormProps) {
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const [showPdGuide, setShowPdGuide] = useState(false);
 
-  const usage = USAGE_OPTIONS.find((u) => u.id === usageId)!;
+  const usageCfg = getUsageConfig(selectedUsage);
+  const usage = {
+    requiresRx: usageCfg.requiresRx,
+    requiresAdd: usageCfg.requiresAdd,
+    title: selectedUsage.name,
+  };
 
   const handleContinueClick = () => {
-    const result = validatePrescription(prescription, usageId);
+    const result = validatePrescription(prescription, selectedUsage.code, {
+      requiresRx: usage.requiresRx,
+      requiresAdd: usage.requiresAdd,
+    });
     if (!result.valid) {
       setValidationErrors(result.errors);
       return;
@@ -71,15 +84,17 @@ export function StepPrescriptionForm({
             No Doctor Prescription Required
           </h3>
           <p className="text-xs sm:text-sm text-gray-700 max-w-md mx-auto leading-relaxed">
-            Your lenses will be crafted with zero-power optical clarity—ready for Blokz® blue-light filtering, Transitions®, or polarized sun tints on the next step.
+            Your lenses will be crafted with zero-power optical clarity—ready for Lumen blue-light filtering, Transitions®, or polarized sun tints on the next step.
           </p>
-          <button
-            type="button"
-            onClick={onSwitchToSingleVision}
-            className="text-xs font-bold text-[#054A50] underline cursor-pointer"
-          >
-            Need prescription lenses instead? Switch to Single Vision
-          </button>
+          {canSwitchToSingleVision && (
+            <button
+              type="button"
+              onClick={onSwitchToSingleVision}
+              className="text-xs font-bold text-[#054A50] underline cursor-pointer"
+            >
+              Need prescription lenses instead? Switch to Single Vision
+            </button>
+          )}
         </div>
 
         <button

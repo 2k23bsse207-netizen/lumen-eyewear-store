@@ -26,14 +26,16 @@ import {
   getRemainingStockForProduct,
   resolveSwatchStock,
 } from '@/lib/cartStock';
-import { roundCurrency } from '@/lib/quickViewPricing';
+import { useProductCustomizationQuery } from '@/hooks/useProductCustomization';
+import {
+  getQuickSelectConfig,
+  roundCurrency,
+  type ProductCustomizationCatalog,
+} from '@/lib/productCustomizationShared';
 import { resolveSwatchFramePrice } from '@/lib/productVariants';
 import { EyewearProduct, FrameSwatch, LensCustomizationSummary } from '@/types/eyewear';
 import { ProductGallery } from '@/components/pdp/ProductGallery';
-import {
-  PDP_LENS_OPTIONS,
-  ProductPurchasePanel,
-} from '@/components/pdp/ProductPurchasePanel';
+import { ProductPurchasePanel } from '@/components/pdp/ProductPurchasePanel';
 import { ProductSpecsSection } from '@/components/pdp/ProductSpecsSection';
 import { ProductReviewsSection } from '@/components/pdp/ProductReviewsSection';
 import { RelatedProductsSection } from '@/components/pdp/RelatedProductsSection';
@@ -50,6 +52,8 @@ interface ProductDetailPageClientProps {
   /** Server-fetched initial reviews payload per D11. */
   initialReviews?: ProductReviewsPayload | null;
   initialViewerId?: string | null;
+  /** Server-fetched DB customization payload (`null` on failure -> client retry). */
+  initialCustomization?: ProductCustomizationCatalog | null;
 }
 
 export function ProductDetailPageClient({
@@ -59,6 +63,7 @@ export function ProductDetailPageClient({
   initialSwatchId,
   initialReviews = null,
   initialViewerId = null,
+  initialCustomization = null,
 }: ProductDetailPageClientProps) {
   const { currentUser, hasHydrated: authHydrated, setAuthRedirectPath } = useAuth();
   const { cartItems } = useStoreCart();
@@ -86,7 +91,19 @@ export function ProductDetailPageClient({
   const [hasSelectedVariant, setHasSelectedVariant] = useState<boolean>(() =>
     Boolean(matchedInitialSwatch)
   );
-  const [selectedLens, setSelectedLens] = useState(PDP_LENS_OPTIONS[0]);
+  const resolveDefaultQuickSelectCode = (
+    catalog: ProductCustomizationCatalog | null
+  ): string | null => {
+    const list = catalog?.groups.quickSelect ?? [];
+    if (list.length === 0) return null;
+    const preferred = catalog?.defaults?.quickSelectCode;
+    if (preferred && list.some((o) => o.code === preferred)) return preferred;
+    return list[0]!.code;
+  };
+  const [selectedLensCode, setSelectedLensCode] = useState<string | null>(
+    () => resolveDefaultQuickSelectCode(initialCustomization)
+  );
+  const [lensSelectionNotice, setLensSelectionNotice] = useState<string | null>(null);
   const [customizerActive, setCustomizerActive] = useState(false);
   const [customizerQuantity, setCustomizerQuantity] = useState(1);
 
@@ -96,6 +113,33 @@ export function ProductDetailPageClient({
   const [pendingHelpfulReviewId, setPendingHelpfulReviewId] = useState<string | null>(
     null
   );
+
+  const customizationQuery = useProductCustomizationQuery(productSlug, {
+    initialData: initialCustomization,
+    enabled: Boolean(product),
+  });
+
+  const customizationPayload = customizationQuery.data ?? null;
+  const quickSelectOptions = useMemo(
+    () => customizationPayload?.groups.quickSelect ?? [],
+    [customizationPayload]
+  );
+  const defaultQuickSelectCode = useMemo(() => {
+    if (quickSelectOptions.length === 0) return null;
+    const preferred = customizationPayload?.defaults?.quickSelectCode;
+    if (preferred && quickSelectOptions.some((o) => o.code === preferred)) {
+      return preferred;
+    }
+    return quickSelectOptions[0]!.code;
+  }, [quickSelectOptions, customizationPayload?.defaults?.quickSelectCode]);
+  const recommendedQuickSelectCodes =
+    customizationPayload?.recommendedUpgrades?.quickSelectCodes;
+  const customizationLoading = customizationQuery.isLoading && !customizationPayload;
+  const customizationError = customizationQuery.isError
+    ? customizationQuery.error instanceof ApiClientError
+      ? customizationQuery.error.message
+      : 'Unable to load lens options right now. Please try again.'
+    : null;
 
   useEffect(() => {
     if (!product) {
@@ -108,7 +152,8 @@ export function ProductDetailPageClient({
       : undefined;
     setSelectedSwatch(matched || product.swatches[0]);
     setHasSelectedVariant(Boolean(matched));
-    setSelectedLens(PDP_LENS_OPTIONS[0]);
+    setSelectedLensCode(resolveDefaultQuickSelectCode(initialCustomization));
+    setLensSelectionNotice(null);
     setCustomizerActive(false);
     setCustomizerQuantity(1);
     setSortBy('newest');
@@ -117,6 +162,22 @@ export function ProductDetailPageClient({
     // Reset local PDP controls only when navigating to a different product ID or initial swatch
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [productId, initialSwatchId]);
+
+  useEffect(() => {
+    if (quickSelectOptions.length === 0 || !defaultQuickSelectCode) return;
+    if (!selectedLensCode) {
+      setSelectedLensCode(defaultQuickSelectCode);
+      setLensSelectionNotice(null);
+      return;
+    }
+    const stillAvailable = quickSelectOptions.some((o) => o.code === selectedLensCode);
+    if (!stillAvailable) {
+      setSelectedLensCode(defaultQuickSelectCode);
+      setLensSelectionNotice(
+        'Your previously selected lens package is no longer available and has been updated.'
+      );
+    }
+  }, [quickSelectOptions, selectedLensCode, defaultQuickSelectCode]);
 
   const handleSelectSwatch = (swatch: FrameSwatch) => {
     setSelectedSwatch(swatch);
@@ -165,8 +226,16 @@ export function ProductDetailPageClient({
   const helpfulIds = reviewsPayload?.viewerHelpfulReviewIds ?? [];
   const hasViewerReviewed = reviewsPayload?.hasViewerReviewed ?? false;
 
+  const selectedLens =
+    quickSelectOptions.find((opt) => opt.code === selectedLensCode) ??
+    quickSelectOptions[0] ??
+    null;
+  const selectedLensTint = selectedLens
+    ? getQuickSelectConfig(selectedLens).tint
+    : displayProduct.lensType ?? 'clear';
+
   const framePrice = resolveSwatchFramePrice(displayProduct.price, activeSwatch);
-  const unitPrice = roundCurrency(framePrice + selectedLens.priceAdd);
+  const unitPrice = roundCurrency(framePrice + (selectedLens?.priceAdd ?? 0));
   const availableStock = resolveSwatchStock(displayProduct, activeSwatch);
   const remainingStock = getRemainingStockForProduct(
     cartItems,
@@ -175,10 +244,25 @@ export function ProductDetailPageClient({
     activeSwatch
   );
   const isOutOfStock = availableStock <= 0;
-  const canStartPurchase = !isOutOfStock && remainingStock > 0;
+  const canStartPurchase =
+    !isOutOfStock && remainingStock > 0 && !customizationLoading && !customizationError;
 
   const handleQuickAdd = (qty = 1) => {
-    return addToCart(displayProduct, activeSwatch, selectedLens.label, qty, unitPrice);
+    if (!selectedLens || customizationLoading || customizationError) {
+      showToast('Lens options are unavailable right now. Please try again.');
+      return false;
+    }
+    const cfg = getQuickSelectConfig(selectedLens);
+    const label = cfg.pdpLabel || selectedLens.name;
+    return addToCart(
+      displayProduct,
+      activeSwatch,
+      label,
+      qty,
+      unitPrice,
+      undefined,
+      selectedLens.code
+    );
   };
 
   const handleStartCustomizer = (qty: number) => {
@@ -311,6 +395,10 @@ export function ProductDetailPageClient({
           onSelectSwatch={handleSelectSwatch}
           initialQuantity={customizerQuantity}
           remainingStock={remainingStock}
+          customization={customizationPayload}
+          customizationLoading={customizationLoading}
+          customizationError={customizationError}
+          onRetryCustomization={() => void customizationQuery.refetch()}
           onBackToFrame={() => {
             setCustomizerActive(false);
             if (typeof window !== 'undefined') {
@@ -328,7 +416,7 @@ export function ProductDetailPageClient({
                   product={displayProduct}
                   selectedSwatch={activeSwatch}
                   hasSelectedVariant={hasSelectedVariant}
-                  selectedLensTint={selectedLens.tint}
+                  selectedLensTint={selectedLensTint}
                   isFavorite={isFavorite}
                   onToggleFavorite={() => toggleFavorite(displayProduct.id)}
                 />
@@ -339,14 +427,23 @@ export function ProductDetailPageClient({
                   product={displayProduct}
                   selectedSwatch={activeSwatch}
                   onSelectSwatch={handleSelectSwatch}
+                  lensOptions={quickSelectOptions}
                   selectedLens={selectedLens}
-                  onSelectLens={setSelectedLens}
+                  onSelectLens={(opt) => {
+                    setSelectedLensCode(opt.code);
+                    setLensSelectionNotice(null);
+                  }}
+                  customizationLoading={customizationLoading}
+                  customizationError={customizationError}
+                  customizationNotice={lensSelectionNotice}
+                  onRetryCustomization={() => void customizationQuery.refetch()}
                   isFavorite={isFavorite}
                   onToggleFavorite={() => toggleFavorite(displayProduct.id)}
                   onAddToBag={(qty) => handleQuickAdd(qty)}
                   onStartCustomizer={handleStartCustomizer}
                   totalReviewsCount={stats.totalCount}
                   remainingStock={remainingStock}
+                  recommendedCodes={recommendedQuickSelectCodes}
                 />
               </div>
             </div>

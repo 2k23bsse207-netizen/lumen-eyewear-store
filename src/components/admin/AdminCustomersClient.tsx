@@ -2,20 +2,59 @@
 
 import { useEffect, useState } from 'react';
 import {
+  Calendar,
   ChevronLeft,
   ChevronRight,
+  Mail,
   RefreshCw,
   Search,
+  ShoppingBag,
+  UserCheck,
+  UserMinus,
   Users,
+  UserX,
 } from 'lucide-react';
 import {
   formatAdminDate,
   getCustomerStatusBadgeStyle,
 } from '@/lib/adminAnalytics';
-import type { AdminCustomerStatus } from '@/lib/adminOpsShared';
+import type {
+  AdminCustomerStatus,
+  AdminCustomerSummary,
+} from '@/lib/adminOpsShared';
 import { useAdmin } from '@/context/AdminContext';
 import { useAdminCustomersQuery } from '@/hooks/useAdminOps';
 import { AdminGuardLayout } from '@/components/admin/AdminGuardLayout';
+import {
+  ADMIN_TD_CLASS,
+  ADMIN_TH_CLASS,
+  AdminBadge,
+  AdminButton,
+  AdminCard,
+  AdminDrawer,
+  AdminEmptyState,
+  AdminInput,
+  AdminPageHeader,
+  AdminSelect,
+  AdminStatCard,
+  type AdminBadgeTone,
+} from '@/components/admin/ui/AdminUI';
+
+function customerInitials(customer: AdminCustomerSummary): string {
+  const first = customer.firstName?.trim()?.[0] ?? customer.name?.trim()?.[0] ?? '';
+  const last =
+    customer.lastName?.trim()?.[0] ??
+    customer.name?.trim()?.split(/\s+/)[1]?.[0] ??
+    '';
+  const combined = `${first}${last}`.toUpperCase();
+  return combined || 'C';
+}
+
+function customerBadgeTone(status: AdminCustomerStatus): AdminBadgeTone {
+  if (status === 'active') return 'emerald';
+  if (status === 'suspended') return 'rose';
+  return 'slate';
+}
 
 export function AdminCustomersClient() {
   const { isAdminAuthenticated } = useAdmin();
@@ -24,6 +63,8 @@ export function AdminCustomersClient() {
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | AdminCustomerStatus>('all');
   const [page, setPage] = useState(1);
+  const [selectedCustomer, setSelectedCustomer] =
+    useState<AdminCustomerSummary | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -48,177 +89,224 @@ export function AdminCustomersClient() {
   const totalPages = Math.max(1, data?.totalPages ?? 1);
   const hasFilters = Boolean(debouncedQuery) || statusFilter !== 'all';
 
+  const resetFilters = () => {
+    setSearchInput('');
+    setDebouncedQuery('');
+    setStatusFilter('all');
+    setPage(1);
+  };
+
   return (
     <AdminGuardLayout>
       <div className="space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div>
-            <h1 className="font-display font-extrabold text-2xl text-slate-950">
-              Customer Directory
-            </h1>
-            <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
-              Privacy-safe view of registered customer accounts and order activity. Sensitive credentials and private settings are excluded.
-            </p>
-          </div>
-          {data && (
-            <div className="text-xs text-slate-500 tabular-nums">
-              {data.summary.total} total · {data.summary.active} active
-            </div>
-          )}
-        </div>
+        <AdminPageHeader
+          title="Customers"
+          description="Privacy-safe directory of registered customer accounts and order activity. Sensitive credentials and private settings are excluded."
+          meta={
+            data
+              ? `${data.summary.total.toLocaleString('en-US')} total · ${data.summary.active.toLocaleString('en-US')} active`
+              : undefined
+          }
+        />
 
-        {/* Summary Cards */}
+        {/* Summary KPI Strip */}
         {data && (
           <section className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs font-medium text-slate-500">Total Customers</p>
-              <p className="font-display font-extrabold text-2xl text-slate-950 mt-1 tabular-nums">
-                {data.summary.total}
-              </p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs font-medium text-slate-500">Active</p>
-              <p className="font-display font-extrabold text-2xl text-emerald-700 mt-1 tabular-nums">
-                {data.summary.active}
-              </p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs font-medium text-slate-500">Inactive</p>
-              <p className="font-display font-extrabold text-2xl text-slate-700 mt-1 tabular-nums">
-                {data.summary.inactive}
-              </p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-4">
-              <p className="text-xs font-medium text-slate-500">Suspended</p>
-              <p className="font-display font-extrabold text-2xl text-rose-700 mt-1 tabular-nums">
-                {data.summary.suspended}
-              </p>
-            </div>
+            <AdminStatCard
+              label="Total Customers"
+              value={data.summary.total.toLocaleString('en-US')}
+              icon={<Users className="w-4 h-4" />}
+              emphasis="teal"
+              onClick={() => {
+                setStatusFilter('all');
+                setPage(1);
+              }}
+            />
+            <AdminStatCard
+              label="Active"
+              value={data.summary.active.toLocaleString('en-US')}
+              icon={<UserCheck className="w-4 h-4" />}
+              emphasis="emerald"
+              onClick={() => {
+                setStatusFilter('active');
+                setPage(1);
+              }}
+            />
+            <AdminStatCard
+              label="Inactive"
+              value={data.summary.inactive.toLocaleString('en-US')}
+              icon={<UserMinus className="w-4 h-4" />}
+              emphasis="default"
+              onClick={() => {
+                setStatusFilter('inactive');
+                setPage(1);
+              }}
+            />
+            <AdminStatCard
+              label="Suspended"
+              value={data.summary.suspended.toLocaleString('en-US')}
+              icon={<UserX className="w-4 h-4" />}
+              emphasis="rose"
+              onClick={() => {
+                setStatusFilter('suspended');
+                setPage(1);
+              }}
+            />
           </section>
         )}
 
         {/* Toolbar */}
-        <section className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Search by customer name or email..."
-              className="w-full h-10 pl-9 pr-3 rounded-lg border border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#054A50]"
-            />
-          </div>
+        <AdminCard padding="p-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <AdminInput
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search by customer name or email..."
+                className="pl-9"
+              />
+            </div>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => {
-              setStatusFilter(e.target.value as 'all' | AdminCustomerStatus);
-              setPage(1);
-            }}
-            aria-label="Filter by customer status"
-            className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#054A50] cursor-pointer"
-          >
-            <option value="all">All Statuses</option>
-            <option value="active">Active</option>
-            <option value="inactive">Inactive</option>
-            <option value="suspended">Suspended</option>
-          </select>
-        </section>
+            <div className="flex items-center gap-2">
+              <AdminSelect
+                value={statusFilter}
+                onChange={(e) => {
+                  setStatusFilter(e.target.value as 'all' | AdminCustomerStatus);
+                  setPage(1);
+                }}
+                aria-label="Filter by customer status"
+                className="cursor-pointer font-medium"
+              >
+                <option value="all">All Statuses</option>
+                <option value="active">Active</option>
+                <option value="inactive">Inactive</option>
+                <option value="suspended">Suspended</option>
+              </AdminSelect>
+
+              {hasFilters && (
+                <AdminButton variant="ghost" size="sm" onClick={resetFilters}>
+                  Reset
+                </AdminButton>
+              )}
+            </div>
+          </div>
+        </AdminCard>
 
         {/* Error State */}
         {customersQuery.isError && (
-          <section className="rounded-xl border border-rose-200 bg-rose-50/70 p-5 flex items-center justify-between gap-4">
-            <p className="text-xs font-medium text-rose-800">
+          <div
+            role="alert"
+            className="rounded-2xl border border-rose-200 bg-rose-50/80 px-5 py-4 flex items-center justify-between gap-4"
+          >
+            <p className="text-[13px] font-medium text-rose-800">
               {customersQuery.error instanceof Error
                 ? customersQuery.error.message
                 : 'Unable to load customer directory.'}
             </p>
-            <button
-              type="button"
+            <AdminButton
+              variant="secondary"
+              size="sm"
               onClick={() => void customersQuery.refetch()}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-rose-300 bg-white text-xs font-semibold text-rose-800 hover:bg-rose-100 cursor-pointer shrink-0"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Retry</span>
-            </button>
-          </section>
+            </AdminButton>
+          </div>
         )}
 
-        {/* Table */}
-        <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+        {/* Table Surface */}
+        <AdminCard padding="p-0" className="overflow-hidden">
           {customersQuery.isLoading && !data ? (
-            <div className="p-12 text-center text-sm text-slate-500" aria-busy="true">
+            <div className="p-14 text-center text-[13px] text-slate-500" aria-busy="true">
               Loading customers...
             </div>
           ) : customers.length === 0 ? (
-            <div className="p-12 text-center space-y-2.5">
-              <Users className="w-9 h-9 text-slate-300 mx-auto" />
-              <p className="font-display font-bold text-base text-slate-950">
-                {hasFilters
-                  ? 'No customers match those filters'
-                  : 'No registered customers yet'}
-              </p>
-              {hasFilters && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setSearchInput('');
-                    setDebouncedQuery('');
-                    setStatusFilter('all');
-                    setPage(1);
-                  }}
-                  className="px-4 py-2 rounded-lg border border-slate-300 text-xs font-semibold text-slate-800 hover:bg-slate-50 cursor-pointer"
-                >
-                  Reset Filters
-                </button>
-              )}
+            <div className="p-6">
+              <AdminEmptyState
+                icon={<Users className="w-5 h-5" />}
+                title={
+                  hasFilters
+                    ? 'No customers match those filters'
+                    : 'No registered customers yet'
+                }
+                description={
+                  hasFilters
+                    ? 'Try adjusting your search query or clearing the status filter.'
+                    : 'Registered storefront customer accounts will appear here automatically.'
+                }
+                action={
+                  hasFilters ? (
+                    <AdminButton variant="secondary" size="sm" onClick={resetFilters}>
+                      Reset Filters
+                    </AdminButton>
+                  ) : undefined
+                }
+              />
             </div>
           ) : (
             <>
               <div className="overflow-x-auto">
-                <table className="w-full text-left border-collapse text-xs">
+                <table className="w-full text-left border-collapse">
                   <thead>
-                    <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500 font-semibold">
-                      <th className="py-3 px-4">Customer</th>
-                      <th className="py-3 px-3">Status</th>
-                      <th className="py-3 px-3">Joined</th>
-                      <th className="py-3 px-3 text-right">Orders</th>
-                      <th className="py-3 px-3 text-right">Total Spent</th>
-                      <th className="py-3 px-4 text-right">Last Order</th>
+                    <tr>
+                      <th className={ADMIN_TH_CLASS}>Customer</th>
+                      <th className={ADMIN_TH_CLASS}>Status</th>
+                      <th className={ADMIN_TH_CLASS}>Joined</th>
+                      <th className={`${ADMIN_TH_CLASS} text-right`}>Orders</th>
+                      <th className={`${ADMIN_TH_CLASS} text-right`}>Total Spent</th>
+                      <th className={`${ADMIN_TH_CLASS} text-right`}>Last Order</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-100">
+                  <tbody className="divide-y divide-[#F0F4F4]">
                     {customers.map((customer) => {
                       const badge = getCustomerStatusBadgeStyle(customer.status);
                       return (
-                        <tr key={customer.id} className="hover:bg-slate-50/80">
-                          <td className="py-3.5 px-4">
-                            <p className="font-semibold text-slate-950 truncate max-w-[200px]">
-                              {customer.name}
-                            </p>
-                            <p className="text-[11px] text-slate-500 truncate max-w-[240px]">
-                              {customer.email}
-                            </p>
+                        <tr
+                          key={customer.id}
+                          onClick={() => setSelectedCustomer(customer)}
+                          className="hover:bg-[#F7FAFA] transition-colors cursor-pointer"
+                        >
+                          <td className={ADMIN_TD_CLASS}>
+                            <div className="flex items-center gap-3 min-w-[200px]">
+                              <div className="w-9 h-9 rounded-full bg-[#EDF5F6] border border-[#D3E5E7] text-[#054A50] text-xs font-bold flex items-center justify-center shrink-0">
+                                {customerInitials(customer)}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="font-semibold text-[#0B1F22] truncate max-w-[200px]">
+                                  {customer.name}
+                                </p>
+                                <p className="text-[11.5px] text-slate-500 truncate max-w-[240px]">
+                                  {customer.email}
+                                </p>
+                              </div>
+                            </div>
                           </td>
-                          <td className="py-3.5 px-3 whitespace-nowrap">
-                            <span
-                              className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border ${badge.bg} ${badge.text} ${badge.border}`}
-                            >
+                          <td className={`${ADMIN_TD_CLASS} whitespace-nowrap`}>
+                            <AdminBadge tone={customerBadgeTone(customer.status)}>
                               {badge.label}
-                            </span>
+                            </AdminBadge>
                           </td>
-                          <td className="py-3.5 px-3 text-slate-600 whitespace-nowrap">
+                          <td className={`${ADMIN_TD_CLASS} text-slate-600 whitespace-nowrap tabular-nums`}>
                             {formatAdminDate(customer.createdAt)}
                           </td>
-                          <td className="py-3.5 px-3 text-right font-semibold text-slate-900 tabular-nums">
+                          <td
+                            className={`${ADMIN_TD_CLASS} text-right font-semibold text-[#0B1F22] tabular-nums whitespace-nowrap`}
+                          >
                             {customer.ordersCount}
                           </td>
-                          <td className="py-3.5 px-3 text-right font-bold text-slate-950 tabular-nums">
+                          <td
+                            className={`${ADMIN_TD_CLASS} text-right font-bold text-[#0B1F22] tabular-nums whitespace-nowrap`}
+                          >
                             ${customer.totalSpent.toFixed(2)}
                           </td>
-                          <td className="py-3.5 px-4 text-right text-slate-600 whitespace-nowrap">
-                            {formatAdminDate(customer.lastOrderAt)}
+                          <td
+                            className={`${ADMIN_TD_CLASS} text-right text-slate-600 whitespace-nowrap tabular-nums`}
+                          >
+                            {customer.lastOrderAt
+                              ? formatAdminDate(customer.lastOrderAt)
+                              : '—'}
                           </td>
                         </tr>
                       );
@@ -228,35 +316,127 @@ export function AdminCustomersClient() {
               </div>
 
               {/* Pagination */}
-              <div className="px-4 py-3 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600">
+              <div className="px-4 py-3 border-t border-[#EAEFEF] bg-[#FAFCFC] flex items-center justify-between text-xs text-slate-600">
                 <span className="tabular-nums">
-                  Page {data?.page ?? page} of {totalPages} ({data?.total ?? 0} customers)
+                  Page {data?.page ?? page} of {totalPages} ({data?.total ?? 0}{' '}
+                  {(data?.total ?? 0) === 1 ? 'customer' : 'customers'})
                 </span>
                 <div className="flex items-center gap-2">
-                  <button
-                    type="button"
+                  <AdminButton
+                    variant="secondary"
+                    size="sm"
                     disabled={page <= 1}
                     onClick={() => setPage((p) => Math.max(1, p - 1))}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <ChevronLeft className="w-3.5 h-3.5" />
                     <span>Prev</span>
-                  </button>
-                  <button
-                    type="button"
+                  </AdminButton>
+                  <AdminButton
+                    variant="secondary"
+                    size="sm"
                     disabled={page >= totalPages}
                     onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 cursor-pointer disabled:cursor-not-allowed"
                   >
                     <span>Next</span>
                     <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
+                  </AdminButton>
                 </div>
               </div>
             </>
           )}
-        </section>
+        </AdminCard>
       </div>
+
+      {/* Customer Details Drawer (privacy-safe fields only) */}
+      <AdminDrawer
+        open={Boolean(selectedCustomer)}
+        onClose={() => setSelectedCustomer(null)}
+        title={selectedCustomer?.name ?? 'Customer Details'}
+        subtitle={selectedCustomer?.email}
+        width="max-w-md"
+        footer={
+          <AdminButton variant="secondary" onClick={() => setSelectedCustomer(null)}>
+            Close
+          </AdminButton>
+        }
+      >
+        {selectedCustomer && (
+          <div className="space-y-5">
+            <div className="rounded-2xl border border-[#E5EAEA] bg-white p-5 flex items-center gap-4">
+              <div className="w-12 h-12 rounded-full bg-[#EDF5F6] border border-[#D3E5E7] text-[#054A50] text-sm font-bold flex items-center justify-center shrink-0">
+                {customerInitials(selectedCustomer)}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="font-display font-bold text-base text-[#0B1F22] truncate">
+                  {selectedCustomer.name}
+                </p>
+                <div className="flex items-center gap-1.5 text-xs text-slate-500 mt-0.5 truncate">
+                  <Mail className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{selectedCustomer.email}</span>
+                </div>
+                <div className="mt-2">
+                  <AdminBadge tone={customerBadgeTone(selectedCustomer.status)}>
+                    {getCustomerStatusBadgeStyle(selectedCustomer.status).label}
+                  </AdminBadge>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="rounded-2xl border border-[#E5EAEA] bg-white p-4">
+                <p className="text-[11.5px] font-medium text-slate-500 flex items-center gap-1.5">
+                  <ShoppingBag className="w-3.5 h-3.5 text-[#054A50]" />
+                  Orders Placed
+                </p>
+                <p className="font-display font-bold text-2xl text-[#0B1F22] mt-2 tabular-nums">
+                  {selectedCustomer.ordersCount}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-[#E5EAEA] bg-white p-4">
+                <p className="text-[11.5px] font-medium text-slate-500">Total Spent</p>
+                <p className="font-display font-bold text-2xl text-[#0B1F22] mt-2 tabular-nums">
+                  ${selectedCustomer.totalSpent.toFixed(2)}
+                </p>
+              </div>
+            </div>
+
+            <div className="rounded-2xl border border-[#E5EAEA] bg-white divide-y divide-[#F0F4F4] text-[13px]">
+              <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                <span className="text-slate-500 flex items-center gap-2">
+                  <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                  Member since
+                </span>
+                <span className="font-semibold text-[#0B1F22] tabular-nums">
+                  {formatAdminDate(selectedCustomer.createdAt)}
+                </span>
+              </div>
+              <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                <span className="text-slate-500">Last order</span>
+                <span className="font-semibold text-[#0B1F22] tabular-nums">
+                  {selectedCustomer.lastOrderAt
+                    ? formatAdminDate(selectedCustomer.lastOrderAt)
+                    : 'No orders yet'}
+                </span>
+              </div>
+              <div className="px-4 py-3.5 flex items-center justify-between gap-3">
+                <span className="text-slate-500">Average order value</span>
+                <span className="font-semibold text-[#0B1F22] tabular-nums">
+                  {selectedCustomer.ordersCount > 0
+                    ? `$${(
+                        selectedCustomer.totalSpent / selectedCustomer.ordersCount
+                      ).toFixed(2)}`
+                    : '—'}
+                </span>
+              </div>
+            </div>
+
+            <p className="text-[11.5px] leading-relaxed text-slate-500 px-1">
+              Passwords, payment methods, saved prescriptions, and private account
+              preferences are never exposed in the admin directory.
+            </p>
+          </div>
+        )}
+      </AdminDrawer>
     </AdminGuardLayout>
   );
 }

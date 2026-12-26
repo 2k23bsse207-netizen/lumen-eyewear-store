@@ -1,104 +1,210 @@
 'use client';
 
+import Image from 'next/image';
 import Link from 'next/link';
+import { EYEWEAR_EVERYONE_IMAGE_URL, GIFT_OF_SIGHT_IMAGE_URL } from '@/data/catalog';
+import { ResponsiveCampaignImage } from '@/components/ui/ResponsiveCampaignImage';
+import { CampaignProductsShelf } from '@/components/home/CampaignProductsShelf';
+import {
+  isExternalCampaignUrl,
+  resolveCampaignHref,
+  type CampaignDto,
+} from '@/types/campaign';
 
 interface DualFeatureSectionProps {
+  campaigns?: CampaignDto[];
+  isManaged?: boolean;
   onLearnMoreGift: () => void;
 }
 
-export function DualFeatureSection({ onLearnMoreGift }: DualFeatureSectionProps) {
-  return (
-    <section className="max-w-[1400px] mx-auto px-4 lg:px-8 py-6">
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        <div className="bg-[#C3E2EC] rounded-xl p-6 sm:p-8 flex items-center justify-between gap-4 overflow-hidden min-h-[210px]">
-          <div className="max-w-[260px] z-10">
-            <h3 className="font-display font-extrabold text-xl sm:text-2xl leading-tight text-gray-950 uppercase">
-              THE GIFT OF SIGHT
-            </h3>
-            <p className="mt-2 text-xs sm:text-sm text-gray-800 leading-relaxed">
-              Every frame purchased helps fund free vision screenings and glasses for communities in need.
-            </p>
-            <button
-              type="button"
-              onClick={onLearnMoreGift}
-              className="mt-4 inline-flex items-center justify-center px-5 py-2 rounded-full bg-white text-gray-950 text-xs font-bold hover:bg-gray-100 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Learn more
-            </button>
-          </div>
-
-          <svg
-            viewBox="0 0 180 170"
-            className="w-32 sm:w-40 h-auto shrink-0"
-            role="img"
-            aria-label="Gift box with red eyeglasses illustration"
-          >
-            <g transform="translate(54, 12) rotate(-10)">
-              <rect x="0" y="14" width="74" height="14" rx="3" fill="#0F766E" />
-              <rect x="31" y="14" width="12" height="14" fill="#F472B6" />
-              <path d="M 37,14 C 24,2 14,10 26,14 Z" fill="#F472B6" />
-              <path d="M 37,14 C 50,2 60,10 48,14 Z" fill="#F472B6" />
-            </g>
-            <g transform="translate(36, 48) rotate(8)">
-              <circle cx="32" cy="24" r="17" fill="#FFFFFF" fillOpacity="0.65" stroke="#EF4444" strokeWidth="5" />
-              <circle cx="76" cy="24" r="17" fill="#FFFFFF" fillOpacity="0.65" stroke="#EF4444" strokeWidth="5" />
-              <path d="M 49,23 Q 54,19 59,23" stroke="#EF4444" strokeWidth="4.5" fill="none" />
-            </g>
-            <rect x="46" y="96" width="84" height="62" rx="4" fill="#FB7185" />
-            <rect x="42" y="92" width="92" height="10" rx="3" fill="#F43F5E" />
-            <path d="M 65,120 L 68,128 L 76,130 L 68,132 L 65,140 L 62,132 L 54,130 L 62,128 Z" fill="#881337" opacity="0.55" />
-            <path d="M 105,126 L 107,132 L 113,134 L 107,136 L 105,142 L 103,136 L 97,134 L 103,132 Z" fill="#881337" opacity="0.55" />
-            <ellipse cx="88" cy="160" rx="52" ry="5" fill="#0F172A" opacity="0.12" />
-          </svg>
+export function DualFeatureSection({
+  campaigns = [],
+  isManaged = false,
+  onLearnMoreGift,
+}: DualFeatureSectionProps) {
+  if (isManaged && campaigns.length === 0) return null;
+  if (campaigns.length > 0) {
+    return (
+      <section className="max-w-[1400px] mx-auto px-4 lg:px-8 pb-12 sm:pb-16 pt-4">
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+          {campaigns.slice(0, 2).map((campaign) => {
+            const isDark = campaign.themeVariant === 'teal' || campaign.themeVariant === 'dark';
+            const isActionButton =
+              campaign.linkType === 'none' &&
+              (campaign.slug.includes('gift') ||
+                campaign.title.toLowerCase().includes('gift of sight'));
+            const campaignHref = resolveCampaignHref(campaign);
+            const externalRel = isExternalCampaignUrl(campaignHref)
+              ? 'noopener noreferrer'
+              : undefined;
+            return (
+              <div
+                key={campaign.id}
+                className={`${
+                  isDark ? 'bg-[#054A50] text-white' : 'bg-[#E3F2F6] text-gray-950'
+                } rounded-2xl overflow-hidden grid grid-cols-1 sm:grid-cols-12 items-stretch xl:min-h-[280px]`}
+              >
+                <div className="sm:col-span-6 p-6 sm:p-8 flex flex-col justify-center">
+                  <p
+                    className={`text-[11px] font-semibold tracking-[0.12em] uppercase mb-2 ${
+                      isDark ? 'text-teal-100' : 'text-[#054A50]'
+                    }`}
+                  >
+                    {campaign.eyebrow || campaign.badgeText || 'Lumen Eyewear'}
+                  </p>
+                  <h3 className="font-display font-bold text-2xl leading-tight uppercase text-balance">
+                    {campaign.title}
+                  </h3>
+                  {(campaign.subtitle || campaign.description) && (
+                    <p
+                      className={`mt-2.5 text-sm leading-relaxed ${
+                        isDark ? 'text-teal-50/90' : 'text-gray-700'
+                      }`}
+                    >
+                      {campaign.subtitle || campaign.description}
+                    </p>
+                  )}
+                  <div className="mt-5">
+                    {isActionButton ? (
+                      <button
+                        type="button"
+                        onClick={onLearnMoreGift}
+                        className="inline-flex items-center justify-center px-5 py-2.5 rounded-full bg-gray-950 text-white text-xs font-semibold hover:bg-gray-800 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {campaign.ctaLabel || 'Learn more'}
+                      </button>
+                    ) : (
+                      <Link
+                        href={campaignHref}
+                        rel={externalRel}
+                        className={`inline-flex items-center justify-center px-5 py-2.5 rounded-full text-xs font-semibold transition-colors whitespace-nowrap ${
+                          isDark
+                            ? 'bg-white text-gray-950 hover:bg-[#E3F2F6]'
+                            : 'bg-gray-950 text-white hover:bg-gray-800'
+                        }`}
+                      >
+                        {campaign.ctaLabel || 'Shop now'}
+                      </Link>
+                    )}
+                  </div>
+                </div>
+                {isActionButton ? (
+                  <div
+                    className={`relative sm:col-span-6 aspect-[4/3] xl:aspect-auto xl:min-h-full overflow-hidden ${
+                      isDark ? 'bg-[#033A3F]' : 'bg-[#D2E7ED]'
+                    }`}
+                  >
+                    <ResponsiveCampaignImage
+                      media={campaign.media}
+                      altFallback={campaign.title}
+                      sizes="(max-width: 639px) 100vw, (max-width: 1279px) 50vw, 25vw"
+                      imgClassName="transition-transform duration-500 hover:scale-[1.03]"
+                    />
+                  </div>
+                ) : (
+                  <Link
+                    href={campaignHref}
+                    rel={externalRel}
+                    aria-label={`${campaign.title} — ${campaign.ctaLabel || 'Shop now'}`}
+                    className={`block relative sm:col-span-6 aspect-[4/3] xl:aspect-auto xl:min-h-full overflow-hidden focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#054A50] ${
+                      isDark ? 'bg-[#033A3F]' : 'bg-[#D2E7ED]'
+                    }`}
+                  >
+                    <ResponsiveCampaignImage
+                      media={campaign.media}
+                      altFallback={campaign.title}
+                      sizes="(max-width: 639px) 100vw, (max-width: 1279px) 50vw, 25vw"
+                      imgClassName="transition-transform duration-500 hover:scale-[1.03]"
+                    />
+                  </Link>
+                )}
+              </div>
+            );
+          })}
         </div>
 
-        <div className="bg-[#93CADB] rounded-xl p-6 sm:p-8 flex items-center justify-between gap-4 overflow-hidden min-h-[210px]">
-          <div className="max-w-[260px] z-10">
-            <div className="w-6 h-6 rounded bg-[#054A50] text-white font-display font-extrabold text-xs flex items-center justify-center mb-2">
-              Z
-            </div>
-            <h3 className="font-display font-extrabold text-xl sm:text-2xl leading-tight text-gray-950 uppercase">
-              EYEWEAR FOR EVERYONE<sup className="text-xs">®</sup>
+        {campaigns
+          .slice(0, 2)
+          .filter((c) => c.displayMode === 'banner_and_products')
+          .map((c) => (
+            <CampaignProductsShelf key={`products-${c.id}`} campaign={c} compact />
+          ))}
+      </section>
+    );
+  }
+
+  return (
+    <section className="max-w-[1400px] mx-auto px-4 lg:px-8 pb-12 sm:pb-16 pt-4">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+        <div className="bg-[#E3F2F6] rounded-2xl overflow-hidden grid grid-cols-1 sm:grid-cols-12 items-stretch xl:min-h-[280px]">
+          <div className="sm:col-span-6 p-6 sm:p-8 flex flex-col justify-center">
+            <p className="text-[11px] font-semibold tracking-[0.12em] uppercase text-[#054A50] mb-2">
+              Lumen Gives
+            </p>
+            <h3 className="font-display font-bold text-2xl leading-tight text-gray-950 uppercase text-balance">
+              The Gift of Sight
             </h3>
-            <p className="mt-2 text-xs sm:text-sm text-gray-900 leading-relaxed">
+            <p className="mt-2.5 text-sm text-gray-700 leading-relaxed">
+              Every frame purchased helps fund free vision screenings and glasses for communities in need.
+            </p>
+            <div className="mt-5">
+              <button
+                type="button"
+                onClick={onLearnMoreGift}
+                className="inline-flex items-center justify-center px-5 py-2.5 rounded-full bg-gray-950 text-white text-xs font-semibold hover:bg-gray-800 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Learn more
+              </button>
+            </div>
+          </div>
+          <div className="relative sm:col-span-6 aspect-[4/3] xl:aspect-auto xl:min-h-full overflow-hidden bg-[#D2E7ED]">
+            <Image
+              src={GIFT_OF_SIGHT_IMAGE_URL}
+              alt="Hands placing classic dark acetate glasses into a matte teal eyewear case on pale stone"
+              fill
+              sizes="(max-width: 639px) 100vw, (max-width: 1279px) 50vw, 25vw"
+              className="object-cover object-[78%_52%] transition-transform duration-500 hover:scale-[1.03]"
+            />
+          </div>
+        </div>
+
+        <div className="bg-[#054A50] rounded-2xl overflow-hidden grid grid-cols-1 sm:grid-cols-12 items-stretch xl:min-h-[280px]">
+          <div className="sm:col-span-6 p-6 sm:p-8 flex flex-col justify-center text-white">
+            <div className="flex items-center gap-2 mb-2.5">
+              <span
+                className="w-6 h-6 rounded bg-white text-[#054A50] font-display font-extrabold text-xs flex items-center justify-center shrink-0"
+                aria-hidden="true"
+              >
+                L
+              </span>
+              <span className="text-[11px] font-semibold tracking-[0.12em] uppercase text-teal-100">
+                Lumen Eyewear
+              </span>
+            </div>
+            <h3 className="font-display font-bold text-2xl leading-tight uppercase text-balance">
+              Eyewear for Everyone<sup className="text-xs ml-0.5">®</sup>
+            </h3>
+            <p className="mt-2.5 text-sm text-teal-50/90 leading-relaxed">
               Prescription frames crafted for every style, face shape, and everyday budget.
             </p>
-            <Link
-              href="/collections/eyewear-for-everyone"
-              className="mt-4 inline-flex items-center justify-center px-5 py-2 rounded-full bg-gray-950 text-white text-xs font-bold hover:bg-gray-800 transition-colors cursor-pointer whitespace-nowrap"
-            >
-              Shop now
-            </Link>
+            <div className="mt-5">
+              <Link
+                href="/collections/eyewear-for-everyone"
+                className="inline-flex items-center justify-center px-5 py-2.5 rounded-full bg-white text-gray-950 text-xs font-semibold hover:bg-[#E3F2F6] transition-colors whitespace-nowrap"
+              >
+                Shop now
+              </Link>
+            </div>
           </div>
-
-          <svg
-            viewBox="0 0 185 170"
-            className="w-36 sm:w-44 h-auto shrink-0"
-            role="img"
-            aria-label="Illustration of person holding oversized sunglasses"
-          >
-            <g transform="translate(8, 22) rotate(-14)">
-              <path
-                d="M 10,34 C 24,14 64,20 72,42 C 74,58 58,76 38,74 C 18,72 6,52 10,34 Z"
-                fill="#0F4C5C"
-                stroke="#FB7185"
-                strokeWidth="7"
-              />
-              <path
-                d="M 88,42 C 96,20 136,14 150,34 C 154,52 142,72 122,74 C 102,76 86,58 88,42 Z"
-                fill="#0F4C5C"
-                stroke="#FB7185"
-                strokeWidth="7"
-              />
-              <path d="M 70,38 Q 80,32 90,38" stroke="#FB7185" strokeWidth="6" fill="none" />
-            </g>
-            <circle cx="132" cy="40" r="11" fill="#FDBA74" />
-            <path d="M 122,38 C 122,26 142,26 142,40 C 138,34 128,34 122,38 Z" fill="#1E293B" />
-            <path d="M 118,54 L 146,54 L 152,104 L 114,104 Z" rx="6" fill="#E11D48" />
-            <path d="M 118,56 L 96,68 L 102,76 L 122,66 Z" fill="#E11D48" />
-            <path d="M 116,104 L 122,158 L 134,158 L 132,104 Z" fill="#FB7185" />
-            <path d="M 134,104 L 144,158 L 156,158 L 148,104 Z" fill="#FB7185" />
-          </svg>
+          <div className="relative sm:col-span-6 aspect-[4/3] xl:aspect-auto xl:min-h-full overflow-hidden bg-[#033A3F]">
+            <Image
+              src={EYEWEAR_EVERYONE_IMAGE_URL}
+              alt="Three smiling friends wearing aviator, cat-eye, and classic square tinted eyeglasses"
+              fill
+              sizes="(max-width: 639px) 100vw, (max-width: 1279px) 50vw, 25vw"
+              className="object-cover object-[58%_22%] transition-transform duration-500 hover:scale-[1.03]"
+            />
+          </div>
         </div>
       </div>
     </section>

@@ -13,10 +13,31 @@ export const AUDIT_ACTION_ENUM = [
   'inventory.adjust',
   'inventory.threshold',
   'order.status',
+  'customization.create',
+  'customization.update',
+  'customization.status',
+  'customization.reorder',
+  'promotion.create',
+  'promotion.update',
+  'promotion.status',
+  'promotion.archive',
+  'campaign.create',
+  'campaign.update',
+  'campaign.status',
+  'campaign.archive',
+  'campaign.reorder',
+  'campaign.media.upload',
 ] as const;
 export type AuditAction = (typeof AUDIT_ACTION_ENUM)[number];
 
-export const AUDIT_TARGET_TYPE_ENUM = ['product', 'order', 'user'] as const;
+export const AUDIT_TARGET_TYPE_ENUM = [
+  'product',
+  'order',
+  'user',
+  'customization',
+  'promotion',
+  'campaign',
+] as const;
 export type AuditTargetType = (typeof AUDIT_TARGET_TYPE_ENUM)[number];
 
 export interface IAuditLog {

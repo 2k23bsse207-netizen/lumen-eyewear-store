@@ -224,9 +224,29 @@ export type AdminAuditAction =
   | 'product.media.delete'
   | 'inventory.adjust'
   | 'inventory.threshold'
-  | 'order.status';
+  | 'order.status'
+  | 'customization.create'
+  | 'customization.update'
+  | 'customization.status'
+  | 'customization.reorder'
+  | 'promotion.create'
+  | 'promotion.update'
+  | 'promotion.status'
+  | 'promotion.archive'
+  | 'campaign.create'
+  | 'campaign.update'
+  | 'campaign.status'
+  | 'campaign.archive'
+  | 'campaign.reorder'
+  | 'campaign.media.upload';
 
-export type AdminAuditTargetType = 'product' | 'order' | 'user';
+export type AdminAuditTargetType =
+  | 'product'
+  | 'order'
+  | 'user'
+  | 'customization'
+  | 'promotion'
+  | 'campaign';
 
 export interface AdminAuditLogEntry {
   id: string;

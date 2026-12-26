@@ -122,8 +122,18 @@ export const mongoAdminAnalyticsStore: AdminAnalyticsStore = {
       UserModel.countDocuments({ role: 'customer' }),
       ProductModel.countDocuments({ status: 'active' }),
       ProductModel.countDocuments({}),
-      ProductModel.countDocuments({ stock: { $lte: ADMIN_LOW_STOCK_THRESHOLD } }),
-      ProductModel.find({ stock: { $lte: ADMIN_LOW_STOCK_THRESHOLD } })
+      ProductModel.countDocuments({
+        status: 'active',
+        $expr: {
+          $lte: ['$stock', { $ifNull: ['$lowStockThreshold', ADMIN_LOW_STOCK_THRESHOLD] }],
+        },
+      }),
+      ProductModel.find({
+        status: 'active',
+        $expr: {
+          $lte: ['$stock', { $ifNull: ['$lowStockThreshold', ADMIN_LOW_STOCK_THRESHOLD] }],
+        },
+      })
         .select('_id name sku stock')
         .sort({ stock: 1, name: 1 })
         .limit(8)

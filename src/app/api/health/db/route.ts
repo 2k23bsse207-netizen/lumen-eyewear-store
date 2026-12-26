@@ -1,5 +1,9 @@
 import { NextResponse } from 'next/server';
-import { connectToDatabase } from '@/lib/db/mongoose';
+import {
+  connectToDatabase,
+  getMongooseReadyState,
+  pingDatabase,
+} from '@/lib/db/mongoose';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -11,14 +15,15 @@ export const dynamic = 'force-dynamic';
  */
 export async function GET() {
   try {
-    const conn = await connectToDatabase();
+    await connectToDatabase();
 
-    if (conn.connection.readyState !== 1) {
+    if (getMongooseReadyState() !== 1) {
       return NextResponse.json({ ok: false }, { status: 503 });
     }
 
-    if (conn.connection.db) {
-      await conn.connection.db.admin().ping();
+    const healthy = await pingDatabase();
+    if (!healthy) {
+      return NextResponse.json({ ok: false }, { status: 503 });
     }
 
     return NextResponse.json({ ok: true }, { status: 200 });

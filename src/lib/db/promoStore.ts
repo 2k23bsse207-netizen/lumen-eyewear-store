@@ -1,9 +1,10 @@
 import { Types } from 'mongoose';
 import { connectToDatabase } from '@/lib/db/mongoose';
-import { PromotionModel } from '@/models/Promotion';
+import { PromotionModel, type IPromotion } from '@/models/Promotion';
 import { ProductModel } from '@/models/Product';
 import { OrderModel } from '@/models/Order';
 import { toProductDto, type ProductRecord } from '@/lib/api/dto/product';
+import { loadCustomizationCatalog } from '@/lib/api/customizationResolver';
 import type {
   PromotionPricingStore,
   PromotionRecord,
@@ -12,23 +13,61 @@ import type { EyewearProduct } from '@/types/eyewear';
 
 const OBJECT_ID_HEX = /^[0-9a-fA-F]{24}$/;
 
+export function mapPromotionDocToRecord(
+  doc: IPromotion & { _id?: Types.ObjectId | string }
+): PromotionRecord {
+  return {
+    ...(doc._id ? { id: String(doc._id) } : {}),
+    code: doc.code,
+    promotionType: doc.promotionType ?? 'coupon',
+    visibility: doc.visibility ?? 'public',
+    title: doc.title ?? '',
+    description: doc.description ?? '',
+    badgeText: doc.badgeText ?? '',
+    announcementText: doc.announcementText ?? '',
+    ctaLabel: doc.ctaLabel ?? '',
+    discountType: doc.discountType,
+    discountValue: doc.discountValue,
+    minSubtotal: doc.minSubtotal,
+    firstOrderOnly: doc.firstOrderOnly,
+    startsAt: new Date(doc.startsAt),
+    endsAt: new Date(doc.endsAt),
+    isActive: doc.isActive,
+    isArchived: Boolean(doc.isArchived),
+    maxRedemptions: doc.maxRedemptions ?? null,
+    usageCount: doc.usageCount,
+    scope: doc.scope ?? 'store',
+    targetProductIds: Array.isArray(doc.targetProductIds) ? [...doc.targetProductIds] : [],
+    targetVariants: Array.isArray(doc.targetVariants)
+      ? doc.targetVariants.map((v) => ({ productId: v.productId, swatchId: v.swatchId }))
+      : [],
+    priority: typeof doc.priority === 'number' ? doc.priority : 0,
+    showInAnnouncementBar: Boolean(doc.showInAnnouncementBar),
+  };
+}
+
 export const mongoPromotionStore: PromotionPricingStore = {
   async findPromotionByCode(normalizedCode: string): Promise<PromotionRecord | null> {
     await connectToDatabase();
     const doc = await PromotionModel.findOne({ code: normalizedCode }).lean();
     if (!doc) return null;
-    return {
-      code: doc.code,
-      discountType: doc.discountType,
-      discountValue: doc.discountValue,
-      minSubtotal: doc.minSubtotal,
-      firstOrderOnly: doc.firstOrderOnly,
-      startsAt: new Date(doc.startsAt),
-      endsAt: new Date(doc.endsAt),
-      isActive: doc.isActive,
-      maxRedemptions: doc.maxRedemptions ?? null,
-      usageCount: doc.usageCount,
-    };
+    return mapPromotionDocToRecord(doc as unknown as IPromotion & { _id?: Types.ObjectId });
+  },
+
+  async findActiveAutomaticPromotions(now: Date): Promise<PromotionRecord[]> {
+    await connectToDatabase();
+    const docs = await PromotionModel.find({
+      promotionType: 'automatic',
+      isActive: true,
+      isArchived: { $ne: true },
+      startsAt: { $lte: now },
+      endsAt: { $gte: now },
+    })
+      .sort({ priority: -1, code: 1 })
+      .lean();
+    return docs.map((doc) =>
+      mapPromotionDocToRecord(doc as unknown as IPromotion & { _id?: Types.ObjectId })
+    );
   },
 
   async findProductsByIds(ids: string[]): Promise<Map<string, EyewearProduct>> {
@@ -70,4 +109,9 @@ export const mongoPromotionStore: PromotionPricingStore = {
     });
     return Boolean(existing);
   },
+
+  loadCustomizationCatalog() {
+    return loadCustomizationCatalog();
+  },
 };
+

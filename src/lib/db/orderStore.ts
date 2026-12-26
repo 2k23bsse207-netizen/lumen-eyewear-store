@@ -3,6 +3,7 @@ import { ApiError } from '@/lib/api/response';
 import { toOrderDto } from '@/lib/api/dto/order';
 import { toProductDto, type ProductRecord } from '@/lib/api/dto/product';
 import { normalizePromoCode, PROMO_ERROR_MESSAGES, type PromotionRecord } from '@/lib/api/promoPricing';
+import { loadCustomizationCatalog } from '@/lib/api/customizationResolver';
 import {
   assertOrderOwnership,
   computeCheckoutInputFingerprint,
@@ -17,7 +18,8 @@ import type { PlaceOrderInput, PlaceOrderResult } from '@/lib/orderShared';
 import { CartModel, type ICartItem } from '@/models/Cart';
 import { OrderModel, type IOrder } from '@/models/Order';
 import { ProductModel } from '@/models/Product';
-import { PromotionModel } from '@/models/Promotion';
+import { PromotionModel, type IPromotion } from '@/models/Promotion';
+import { mapPromotionDocToRecord } from '@/lib/db/promoStore';
 import { StockMovementModel } from '@/models/StockMovement';
 import { resolveVariantSku } from '@/lib/productVariants';
 import type { CompletedOrder, EyewearProduct } from '@/types/eyewear';
@@ -200,8 +202,13 @@ export const mongoOrderStore: OrderStore = {
 
       const typedExisting = existing as unknown as IOrder & { _id?: Types.ObjectId };
       const existingPromo = typedExisting.pricing.promoCode ?? null;
+      const existingIsAuto = Boolean(existingPromo && existingPromo.startsWith('AUTO_'));
       const submittedPromoRaw =
-        input.promoCode !== undefined ? input.promoCode : existingPromo;
+        input.promoCode !== undefined
+          ? (input.promoCode === null || input.promoCode.trim() === '') && existingIsAuto
+            ? existingPromo
+            : input.promoCode
+          : existingPromo;
       const submittedPromoNormalized = submittedPromoRaw?.trim()
         ? normalizePromoCode(submittedPromoRaw)
         : null;
@@ -248,26 +255,34 @@ export const mongoOrderStore: OrderStore = {
     const normalizedPromo = trimmedPromo ? normalizePromoCode(trimmedPromo) : null;
 
     let promoRecord: PromotionRecord | null = null;
+    let automaticPromotions: PromotionRecord[] = [];
     if (normalizedPromo) {
       const promoDoc = await PromotionModel.findOne({ code: normalizedPromo }).lean();
       if (promoDoc) {
-        promoRecord = {
-          code: promoDoc.code,
-          discountType: promoDoc.discountType,
-          discountValue: promoDoc.discountValue,
-          minSubtotal: promoDoc.minSubtotal,
-          firstOrderOnly: promoDoc.firstOrderOnly,
-          startsAt: new Date(promoDoc.startsAt),
-          endsAt: new Date(promoDoc.endsAt),
-          isActive: promoDoc.isActive,
-          maxRedemptions: promoDoc.maxRedemptions ?? null,
-          usageCount: promoDoc.usageCount,
-        };
+        promoRecord = mapPromotionDocToRecord(
+          promoDoc as unknown as IPromotion & { _id?: Types.ObjectId }
+        );
       }
+    } else {
+      const autoDocs = await PromotionModel.find({
+        promotionType: 'automatic',
+        isActive: true,
+        isArchived: { $ne: true },
+        startsAt: { $lte: now },
+        endsAt: { $gte: now },
+      })
+        .sort({ priority: -1, code: 1 })
+        .lean();
+      automaticPromotions = autoDocs.map((doc) =>
+        mapPromotionDocToRecord(doc as unknown as IPromotion & { _id?: Types.ObjectId })
+      );
     }
 
+    const needsFirstOrderCheck = Boolean(
+      promoRecord?.firstOrderOnly || automaticPromotions.some((p) => p.firstOrderOnly)
+    );
     const hasPriorOrder =
-      owner.type === 'user' && promoRecord?.firstOrderOnly
+      owner.type === 'user' && needsFirstOrderCheck
         ? Boolean(
             await OrderModel.exists({
               userId: new Types.ObjectId(owner.userId),
@@ -276,14 +291,18 @@ export const mongoOrderStore: OrderStore = {
           )
         : false;
 
+    const catalog = await loadCustomizationCatalog();
     const snapshot = computeOrderSnapshot({
       owner,
       cartItems,
       cartPromoCode: cartDoc.promoCode ?? null,
       productsByObjectId: dtoByObjectId,
+      sourceIdByObjectId,
       promoRecord,
+      automaticPromotions,
       hasPriorOrder,
       input,
+      catalog,
       now,
     });
 
@@ -367,25 +386,39 @@ export const mongoOrderStore: OrderStore = {
         });
       }
 
-      // Atomically increment capped promotion usage inside guard
+      // Atomically increment promotion usage inside active-window + cap guard (coupon or automatic)
+      const appliedPromoRecord =
+        promoRecord && promoRecord.code === snapshot.appliedPromotionCode
+          ? promoRecord
+          : automaticPromotions.find((p) => p.code === snapshot.appliedPromotionCode) ?? null;
       if (
         snapshot.appliedPromotionCode &&
         snapshot.requiresPromoUsageIncrement &&
-        promoRecord &&
-        typeof promoRecord.maxRedemptions === 'number'
+        appliedPromoRecord
       ) {
+        const isCapped = typeof appliedPromoRecord.maxRedemptions === 'number';
         const updatedPromo = await PromotionModel.findOneAndUpdate(
           {
             code: snapshot.appliedPromotionCode,
             isActive: true,
-            usageCount: { $lt: promoRecord.maxRedemptions },
+            isArchived: { $ne: true },
+            startsAt: { $lte: now },
+            endsAt: { $gte: now },
+            ...(isCapped
+              ? { usageCount: { $lt: appliedPromoRecord.maxRedemptions } }
+              : {}),
           },
           { $inc: { usageCount: 1 } },
           { new: true }
         ).lean();
 
         if (!updatedPromo) {
-          throw new ApiError(PROMO_ERROR_MESSAGES.REDEMPTION_CAP_REACHED, 409);
+          throw new ApiError(
+            isCapped
+              ? PROMO_ERROR_MESSAGES.REDEMPTION_CAP_REACHED
+              : PROMO_ERROR_MESSAGES.INVALID_OR_EXPIRED,
+            409
+          );
         }
         incrementedPromoCode = snapshot.appliedPromotionCode;
       }

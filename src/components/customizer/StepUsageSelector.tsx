@@ -11,35 +11,76 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
-  USAGE_COMPARISON_ROWS,
-  USAGE_OPTIONS,
-} from '@/lib/lensConfig';
-import { LensUsageId } from '@/types/eyewear';
+  buildUsageComparisonRows,
+  formatOptionAddPrice,
+  getStartingPriceLabel,
+  getUsageConfig,
+  type ProductCustomizationOption,
+} from '@/lib/productCustomizationShared';
 
 interface StepUsageSelectorProps {
-  selectedUsageId: LensUsageId;
-  onSelectUsage: (usageId: LensUsageId) => void;
+  usageOptions: ProductCustomizationOption[];
+  selectedUsageCode: string;
+  onSelectUsage: (usageCode: string) => void;
   onContinue: () => void;
 }
 
 export function StepUsageSelector({
-  selectedUsageId,
+  usageOptions,
+  selectedUsageCode,
   onSelectUsage,
   onContinue,
 }: StepUsageSelectorProps) {
-  const [progressiveExpanded, setProgressiveExpanded] = useState(
-    selectedUsageId.startsWith('progressive')
+  const progressiveOptions = usageOptions.filter(
+    (u) => getUsageConfig(u).usageGroup === 'progressive'
   );
+  const singleVisionOptions = usageOptions.filter(
+    (u) => getUsageConfig(u).usageGroup === 'single-vision'
+  );
+  const otherOptions = usageOptions.filter((u) => {
+    const group = getUsageConfig(u).usageGroup;
+    return group !== 'single-vision' && group !== 'progressive';
+  });
+
+  const isProgressiveSelected = progressiveOptions.some(
+    (p) => p.code === selectedUsageCode
+  );
+  const [progressiveExpanded, setProgressiveExpanded] = useState(isProgressiveSelected);
   const [showCompare, setShowCompare] = useState(false);
   const [showHelper, setShowHelper] = useState(false);
 
-  const singleVision = USAGE_OPTIONS.find((u) => u.id === 'single-vision')!;
-  const progressiveOptions = USAGE_OPTIONS.filter((u) => u.group === 'progressive');
-  const readers = USAGE_OPTIONS.find((u) => u.id === 'readers')!;
-  const bifocal = USAGE_OPTIONS.find((u) => u.id === 'bifocal')!;
-  const nonRx = USAGE_OPTIONS.find((u) => u.id === 'non-prescription')!;
+  const comparisonRows = buildUsageComparisonRows(usageOptions);
+  const progressiveStartingLabel = getStartingPriceLabel(progressiveOptions);
 
-  const isProgressiveSelected = selectedUsageId.startsWith('progressive');
+  const allPurposeProgressives = progressiveOptions.filter(
+    (p) => p.code !== 'progressive-mid' && p.code !== 'progressive-near'
+  );
+  const workHobbyProgressives = progressiveOptions.filter(
+    (p) => p.code === 'progressive-mid' || p.code === 'progressive-near'
+  );
+
+  const helperPicks = [
+    {
+      label: 'Driving or single distance',
+      target: singleVisionOptions[0]?.code,
+    },
+    {
+      label: 'All-day far + near + desk',
+      target:
+        progressiveOptions.find((p) => p.code === 'progressive-premium')?.code ??
+        progressiveOptions[0]?.code,
+    },
+    {
+      label: 'Reading books & phone',
+      target: usageOptions.find((u) => getUsageConfig(u).usageGroup === 'readers')?.code,
+    },
+    {
+      label: 'Blue light / Sun without RX',
+      target: usageOptions.find(
+        (u) => getUsageConfig(u).usageGroup === 'non-prescription'
+      )?.code,
+    },
+  ].filter((p): p is { label: string; target: string } => Boolean(p.target));
 
   return (
     <div className="space-y-5">
@@ -70,7 +111,7 @@ export function StepUsageSelector({
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {USAGE_COMPARISON_ROWS.map((row) => (
+              {comparisonRows.map((row) => (
                 <tr key={row.metric}>
                   <td className="py-2.5 px-3 font-semibold text-gray-800">{row.metric}</td>
                   <td className="py-2.5 px-3 text-gray-600">{row.single}</td>
@@ -84,57 +125,56 @@ export function StepUsageSelector({
         </div>
       )}
 
-      <div className="rounded-xl border border-[#054A50]/40 bg-[#F7FAFB] p-4">
-        <button
-          type="button"
-          onClick={() => setShowHelper((h) => !h)}
-          className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
-        >
-          <div className="flex items-start gap-3">
-            <div className="w-9 h-9 rounded-full bg-[#E3F2F6] text-[#054A50] flex items-center justify-center shrink-0">
-              <HelpCircle className="w-4 h-4" />
+      {helperPicks.length > 0 && (
+        <div className="rounded-xl border border-[#054A50]/40 bg-[#F7FAFB] p-4">
+          <button
+            type="button"
+            onClick={() => setShowHelper((h) => !h)}
+            className="w-full flex items-center justify-between gap-3 text-left cursor-pointer"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-full bg-[#E3F2F6] text-[#054A50] flex items-center justify-center shrink-0">
+                <HelpCircle className="w-4 h-4" />
+              </div>
+              <div>
+                <p className="font-bold text-sm text-gray-950">
+                  Not sure? We&apos;ll recommend one
+                </p>
+                <p className="text-xs text-gray-600 mt-0.5">
+                  Pick what you mainly wear glasses for and we&apos;ll pre-select the ideal lens design.
+                </p>
+              </div>
             </div>
-            <div>
-              <p className="font-bold text-sm text-gray-950">
-                Not sure? We&apos;ll recommend one
-              </p>
-              <p className="text-xs text-gray-600 mt-0.5">
-                Pick what you mainly wear glasses for and we&apos;ll pre-select the ideal lens design.
-              </p>
-            </div>
-          </div>
-          {showHelper ? (
-            <ChevronUp className="w-4 h-4 text-gray-500 shrink-0" />
-          ) : (
-            <ChevronDown className="w-4 h-4 text-gray-500 shrink-0" />
-          )}
-        </button>
+            {showHelper ? (
+              <ChevronUp className="w-4 h-4 text-gray-500 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-gray-500 shrink-0" />
+            )}
+          </button>
 
-        {showHelper && (
-          <div className="mt-3 pt-3 border-t border-gray-200 grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {[
-              { label: 'Driving or single distance', target: 'single-vision' as LensUsageId },
-              { label: 'All-day far + near + desk', target: 'progressive-premium' as LensUsageId },
-              { label: 'Reading books & phone', target: 'readers' as LensUsageId },
-              { label: 'Blue light / Sun without RX', target: 'non-prescription' as LensUsageId },
-            ].map((pick) => (
-              <button
-                key={pick.target}
-                type="button"
-                onClick={() => {
-                  onSelectUsage(pick.target);
-                  if (pick.target.startsWith('progressive')) setProgressiveExpanded(true);
-                  setShowHelper(false);
-                }}
-                className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-gray-800 hover:border-[#054A50] hover:text-[#054A50] text-left flex items-center gap-1.5 cursor-pointer"
-              >
-                <Sparkles className="w-3.5 h-3.5 text-[#054A50] shrink-0" />
-                <span>{pick.label}</span>
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
+          {showHelper && (
+            <div className="mt-3 pt-3 border-t border-gray-200 grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {helperPicks.map((pick) => (
+                <button
+                  key={pick.label}
+                  type="button"
+                  onClick={() => {
+                    onSelectUsage(pick.target);
+                    if (progressiveOptions.some((p) => p.code === pick.target)) {
+                      setProgressiveExpanded(true);
+                    }
+                    setShowHelper(false);
+                  }}
+                  className="px-3 py-2 rounded-lg border border-gray-300 bg-white text-xs font-semibold text-gray-800 hover:border-[#054A50] hover:text-[#054A50] text-left flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5 text-[#054A50] shrink-0" />
+                  <span>{pick.label}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div className="flex items-center gap-3 text-xs text-gray-500 font-medium">
         <div className="flex-1 h-px bg-gray-200" />
@@ -142,157 +182,199 @@ export function StepUsageSelector({
         <div className="flex-1 h-px bg-gray-200" />
       </div>
 
-      <button
-        type="button"
-        onClick={() => {
-          onSelectUsage('single-vision');
-          setProgressiveExpanded(false);
-        }}
-        className={`w-full rounded-xl border p-4 text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${
-          selectedUsageId === 'single-vision'
-            ? 'border-[#054A50] bg-[#E3F2F6]/35 ring-1 ring-[#054A50]'
-            : 'border-gray-200 bg-white hover:border-gray-400'
-        }`}
-      >
-        <div className="flex items-start gap-3">
-          <div className="w-10 h-10 rounded-lg bg-gray-50 border border-gray-200 flex items-center justify-center shrink-0">
-            <Eye className="w-4 h-4 text-[#054A50]" />
-          </div>
-          <div>
-            <p className="font-bold text-sm text-gray-950">{singleVision.title}</p>
-            <p className="text-xs text-gray-600 mt-0.5">{singleVision.subtitle}</p>
-          </div>
-        </div>
-        <span className="text-xs font-bold text-[#054A50] shrink-0">Included</span>
-      </button>
-
-      <div
-        className={`rounded-xl border transition-all ${
-          isProgressiveSelected || progressiveExpanded
-            ? 'border-[#054A50] bg-white shadow-xs'
-            : 'border-gray-200 bg-white hover:border-gray-400'
-        }`}
-      >
-        <button
-          type="button"
-          onClick={() => {
-            const next = !progressiveExpanded;
-            setProgressiveExpanded(next);
-            if (next && !isProgressiveSelected) {
-              onSelectUsage('progressive-premium');
-            }
-          }}
-          className="w-full p-4 text-left flex items-center justify-between gap-3 cursor-pointer"
-        >
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-lg bg-[#E3F2F6]/60 border border-[#CBE6EE] flex items-center justify-center shrink-0">
-              <span className="text-[11px] font-extrabold text-[#054A50]">3-IN-1</span>
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <p className="font-bold text-sm text-gray-950">Progressives (No Line)</p>
-                <span className="text-[11px] font-semibold text-[#054A50] bg-[#E3F2F6] px-2 py-0.5 rounded">
-                  From +$49.00
-                </span>
-              </div>
-              <p className="text-xs text-gray-600 mt-0.5">
-                The no-line multifocal. Seamless vision across near, mid, and far distances with no visible line.
-              </p>
-            </div>
-          </div>
-          {progressiveExpanded ? (
-            <ChevronUp className="w-4 h-4 text-gray-600 shrink-0" />
-          ) : (
-            <ChevronDown className="w-4 h-4 text-gray-600 shrink-0" />
-          )}
-        </button>
-
-        {progressiveExpanded && (
-          <div className="px-4 pb-4 space-y-4 border-t border-gray-100 pt-3">
-            <p className="text-xs font-bold text-gray-900">All-Purpose Progressives</p>
-            <div className="space-y-2.5">
-              {progressiveOptions
-                .filter((p) => p.id === 'progressive-premium' || p.id === 'progressive-standard')
-                .map((opt) => {
-                  const active = selectedUsageId === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onSelectUsage(opt.id)}
-                      className={`w-full rounded-xl border p-3.5 text-left transition-all cursor-pointer ${
-                        active
-                          ? 'border-indigo-500 bg-indigo-50/30 ring-1 ring-indigo-500'
-                          : 'border-gray-200 bg-white hover:border-gray-400'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          {opt.badge && (
-                            <span className="block text-[11px] font-bold text-indigo-700 mb-0.5">
-                              {opt.badge}
-                            </span>
-                          )}
-                          <p className="font-bold text-sm text-gray-950">{opt.shortTitle}</p>
-                        </div>
-                        <span className="font-bold text-xs text-gray-950 tabular-nums shrink-0">
-                          +${opt.priceAdd.toFixed(2)}
-                        </span>
-                      </div>
-                      <ul className="mt-2 space-y-1 text-xs text-gray-600 list-disc list-inside">
-                        {opt.bullets.map((b) => (
-                          <li key={b}>{b}</li>
-                        ))}
-                      </ul>
-                    </button>
-                  );
-                })}
-            </div>
-
-            <p className="text-xs font-bold text-gray-900 pt-1">Work &amp; Hobby Progressives</p>
-            <div className="space-y-2.5">
-              {progressiveOptions
-                .filter((p) => p.id === 'progressive-mid' || p.id === 'progressive-near')
-                .map((opt) => {
-                  const active = selectedUsageId === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onSelectUsage(opt.id)}
-                      className={`w-full rounded-xl border p-3.5 text-left transition-all cursor-pointer ${
-                        active
-                          ? 'border-[#054A50] bg-[#E3F2F6]/35 ring-1 ring-[#054A50]'
-                          : 'border-gray-200 bg-white hover:border-gray-400'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <p className="font-bold text-sm text-gray-950">{opt.shortTitle}</p>
-                        <span className="font-bold text-xs text-gray-950 tabular-nums shrink-0">
-                          +${opt.priceAdd.toFixed(2)}
-                        </span>
-                      </div>
-                      <ul className="mt-2 space-y-1 text-xs text-gray-600 list-disc list-inside">
-                        {opt.bullets.map((b) => (
-                          <li key={b}>{b}</li>
-                        ))}
-                      </ul>
-                    </button>
-                  );
-                })}
-            </div>
-          </div>
-        )}
-      </div>
-
-      {[readers, bifocal, nonRx].map((opt) => {
-        const active = selectedUsageId === opt.id;
+      {singleVisionOptions.map((opt) => {
+        const active = selectedUsageCode === opt.code;
         return (
           <button
-            key={opt.id}
+            key={opt.code}
             type="button"
             onClick={() => {
-              onSelectUsage(opt.id);
+              onSelectUsage(opt.code);
+              setProgressiveExpanded(false);
+            }}
+            className={`w-full rounded-xl border p-4 text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${
+              active
+                ? 'border-[#054A50] bg-[#E3F2F6]/35 ring-1 ring-[#054A50]'
+                : 'border-gray-200 bg-white hover:border-gray-400'
+            }`}
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-lg bg-gray-50 border border-gray-200 flex items-center justify-center shrink-0">
+                <Eye className="w-4 h-4 text-[#054A50]" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="font-bold text-sm text-gray-950">{opt.name}</p>
+                  {opt.badge && (
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#054A50] bg-[#E3F2F6] px-1.5 py-0.5 rounded">
+                      {opt.badge}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-gray-600 mt-0.5">{opt.description}</p>
+              </div>
+            </div>
+            <span className="text-xs font-bold text-[#054A50] tabular-nums shrink-0">
+              {formatOptionAddPrice(opt.priceAdd)}
+            </span>
+          </button>
+        );
+      })}
+
+      {progressiveOptions.length > 0 && (
+        <div
+          className={`rounded-xl border transition-all ${
+            isProgressiveSelected || progressiveExpanded
+              ? 'border-[#054A50] bg-white shadow-xs'
+              : 'border-gray-200 bg-white hover:border-gray-400'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const next = !progressiveExpanded;
+              setProgressiveExpanded(next);
+              if (next && !isProgressiveSelected && progressiveOptions[0]) {
+                onSelectUsage(progressiveOptions[0].code);
+              }
+            }}
+            className="w-full p-4 text-left flex items-center justify-between gap-3 cursor-pointer"
+          >
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-lg bg-[#E3F2F6]/60 border border-[#CBE6EE] flex items-center justify-center shrink-0">
+                <span className="text-[11px] font-extrabold text-[#054A50]">3-IN-1</span>
+              </div>
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="font-bold text-sm text-gray-950">Progressives (No Line)</p>
+                  {progressiveStartingLabel && (
+                    <span className="text-[11px] font-semibold text-[#054A50] bg-[#E3F2F6] px-2 py-0.5 rounded tabular-nums">
+                      From {progressiveStartingLabel}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-gray-600 mt-0.5">
+                  The no-line multifocal. Seamless vision across near, mid, and far distances with no visible line.
+                </p>
+              </div>
+            </div>
+            {progressiveExpanded ? (
+              <ChevronUp className="w-4 h-4 text-gray-600 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-gray-600 shrink-0" />
+            )}
+          </button>
+
+          {progressiveExpanded && (
+            <div className="px-4 pb-4 space-y-4 border-t border-gray-100 pt-3">
+              {allPurposeProgressives.length > 0 && (
+                <>
+                  <p className="text-xs font-bold text-gray-900">All-Purpose Progressives</p>
+                  <div className="space-y-2.5">
+                    {allPurposeProgressives.map((opt) => {
+                      const cfg = getUsageConfig(opt);
+                      const active = selectedUsageCode === opt.code;
+                      return (
+                        <button
+                          key={opt.code}
+                          type="button"
+                          onClick={() => onSelectUsage(opt.code)}
+                          className={`w-full rounded-xl border p-3.5 text-left transition-all cursor-pointer ${
+                            active
+                              ? 'border-indigo-500 bg-indigo-50/30 ring-1 ring-indigo-500'
+                              : 'border-gray-200 bg-white hover:border-gray-400'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              {opt.badge && (
+                                <span className="block text-[11px] font-bold text-indigo-700 mb-0.5">
+                                  {opt.badge}
+                                </span>
+                              )}
+                              <p className="font-bold text-sm text-gray-950">
+                                {cfg.shortTitle || opt.name}
+                              </p>
+                            </div>
+                            <span className="font-bold text-xs text-gray-950 tabular-nums shrink-0">
+                              {formatOptionAddPrice(opt.priceAdd)}
+                            </span>
+                          </div>
+                          {cfg.bullets.length > 0 && (
+                            <ul className="mt-2 space-y-1 text-xs text-gray-600 list-disc list-inside">
+                              {cfg.bullets.map((b) => (
+                                <li key={b}>{b}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+
+              {workHobbyProgressives.length > 0 && (
+                <>
+                  <p className="text-xs font-bold text-gray-900 pt-1">
+                    Work &amp; Hobby Progressives
+                  </p>
+                  <div className="space-y-2.5">
+                    {workHobbyProgressives.map((opt) => {
+                      const cfg = getUsageConfig(opt);
+                      const active = selectedUsageCode === opt.code;
+                      return (
+                        <button
+                          key={opt.code}
+                          type="button"
+                          onClick={() => onSelectUsage(opt.code)}
+                          className={`w-full rounded-xl border p-3.5 text-left transition-all cursor-pointer ${
+                            active
+                              ? 'border-[#054A50] bg-[#E3F2F6]/35 ring-1 ring-[#054A50]'
+                              : 'border-gray-200 bg-white hover:border-gray-400'
+                          }`}
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div>
+                              {opt.badge && (
+                                <span className="block text-[11px] font-bold text-[#054A50] mb-0.5">
+                                  {opt.badge}
+                                </span>
+                              )}
+                              <p className="font-bold text-sm text-gray-950">
+                                {cfg.shortTitle || opt.name}
+                              </p>
+                            </div>
+                            <span className="font-bold text-xs text-gray-950 tabular-nums shrink-0">
+                              {formatOptionAddPrice(opt.priceAdd)}
+                            </span>
+                          </div>
+                          {cfg.bullets.length > 0 && (
+                            <ul className="mt-2 space-y-1 text-xs text-gray-600 list-disc list-inside">
+                              {cfg.bullets.map((b) => (
+                                <li key={b}>{b}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {otherOptions.map((opt) => {
+        const active = selectedUsageCode === opt.code;
+        return (
+          <button
+            key={opt.code}
+            type="button"
+            onClick={() => {
+              onSelectUsage(opt.code);
               setProgressiveExpanded(false);
             }}
             className={`w-full rounded-xl border p-4 text-left transition-all cursor-pointer flex items-center justify-between gap-3 ${
@@ -302,11 +384,18 @@ export function StepUsageSelector({
             }`}
           >
             <div>
-              <p className="font-bold text-sm text-gray-950">{opt.title}</p>
-              <p className="text-xs text-gray-600 mt-0.5">{opt.subtitle}</p>
+              <div className="flex items-center gap-2 flex-wrap">
+                <p className="font-bold text-sm text-gray-950">{opt.name}</p>
+                {opt.badge && (
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#054A50] bg-[#E3F2F6] px-1.5 py-0.5 rounded">
+                    {opt.badge}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-gray-600 mt-0.5">{opt.description}</p>
             </div>
             <span className="text-xs font-bold text-[#054A50] tabular-nums shrink-0">
-              {opt.priceAdd === 0 ? 'Included' : `+$${opt.priceAdd.toFixed(2)}`}
+              {formatOptionAddPrice(opt.priceAdd)}
             </span>
           </button>
         );
@@ -314,8 +403,9 @@ export function StepUsageSelector({
 
       <button
         type="button"
+        disabled={!selectedUsageCode}
         onClick={onContinue}
-        className="w-full h-12 rounded-full bg-gray-950 text-white text-sm font-bold hover:bg-gray-800 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+        className="w-full h-12 rounded-full bg-gray-950 text-white text-sm font-bold hover:bg-gray-800 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-sm disabled:bg-gray-200 disabled:text-gray-500 disabled:cursor-not-allowed"
       >
         <span>Continue</span>
         <ChevronRight className="w-4 h-4" />

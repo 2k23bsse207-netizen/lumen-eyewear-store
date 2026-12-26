@@ -1,4 +1,4 @@
-import { QUICK_VIEW_LENS_OPTIONS } from '@/lib/quickViewPricing';
+import { resolveQuickSelectLensOption } from '@/lib/quickViewPricing';
 import type { PreviewCustomizationInput } from '@/lib/promoShared';
 import type {
   CartItem,
@@ -82,6 +82,7 @@ export function serializeCartItemToAddInput(params: {
   product: EyewearProduct;
   swatch: FrameSwatch;
   lensOption?: string;
+  quickViewOptionId?: string;
   quantity?: number;
   customization?: LensCustomizationSummary;
 }): AddCartItemInput {
@@ -89,6 +90,7 @@ export function serializeCartItemToAddInput(params: {
     product,
     swatch,
     lensOption = 'Standard Clear (Included)',
+    quickViewOptionId,
     quantity = 1,
     customization,
   } = params;
@@ -106,13 +108,17 @@ export function serializeCartItemToAddInput(params: {
         usageLabel: customization.usageLabel,
         lensTypeId: customization.lensTypeId,
         lensTypeLabel: customization.lensTypeLabel,
+        ...(customization.tintColor ? { tintColor: customization.tintColor } : {}),
         lensIndexId: customization.lensIndexId,
         lensIndexLabel: customization.lensIndexLabel,
         coatingId: customization.coatingId,
         coatingLabel: customization.coatingLabel,
         isPolarized: customization.isPolarized,
-        insideEngraving: customization.insideEngraving,
-        outsideEngraving: customization.outsideEngraving,
+        insideEngraving:
+          customization.engraving?.insideEnabled ?? customization.insideEngraving,
+        outsideEngraving:
+          customization.engraving?.outsideEnabled ?? customization.outsideEngraving,
+        ...(customization.engraving ? { engraving: { ...customization.engraving } } : {}),
         extraAddOnIds: customization.extraAddOnIds,
         prescriptionSummary: customization.prescriptionSummary,
         prescriptionData: customization.prescriptionData,
@@ -122,9 +128,18 @@ export function serializeCartItemToAddInput(params: {
     };
   }
 
-  const qvMatch = QUICK_VIEW_LENS_OPTIONS.find(
-    (opt) => opt.label === lensOption || opt.id === lensOption
-  );
+  if (quickViewOptionId) {
+    return {
+      productId: product.id,
+      swatchId: swatch.id,
+      quantity,
+      entrySource: 'quick-view',
+      quickViewOptionId,
+      lensOption,
+    };
+  }
+
+  const qvMatch = resolveQuickSelectLensOption(lensOption);
   if (qvMatch) {
     return {
       productId: product.id,

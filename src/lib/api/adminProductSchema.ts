@@ -17,6 +17,11 @@ import {
   type AdminProductSort,
   type AdminProductStatusFilter,
 } from '@/lib/adminProductShared';
+import {
+  CUSTOMIZATION_GROUPS,
+  OPTION_CODE_REGEX,
+  type CustomizationGroup,
+} from '@/types/customization';
 
 export const ADMIN_PRODUCT_DEFAULT_LIMIT = 20;
 export const ADMIN_MAX_SEARCH_LENGTH = 100;
@@ -477,6 +482,143 @@ const baseEditableFields = {
   swatches: swatchesArraySchema,
 };
 
+const customizationOptionCodeSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(OPTION_CODE_REGEX, { message: 'Invalid customization option code.' });
+
+const customizationCodeListSchema = z
+  .array(customizationOptionCodeSchema)
+  .max(60, { message: 'Too many option codes in group override.' })
+  .transform((codes) => Array.from(new Set(codes)));
+
+const customizationGroupCodesInputSchema = z
+  .object({
+    usage: customizationCodeListSchema.optional(),
+    'lens-type': customizationCodeListSchema.optional(),
+    'lens-index': customizationCodeListSchema.optional(),
+    coating: customizationCodeListSchema.optional(),
+    polarization: customizationCodeListSchema.optional(),
+    addon: customizationCodeListSchema.optional(),
+    engraving: customizationCodeListSchema.optional(),
+    'quick-select': customizationCodeListSchema.optional(),
+  })
+  .strict();
+
+export const productCustomizationSettingsInputSchema = z
+  .object({
+    disabledOptions: customizationGroupCodesInputSchema.optional(),
+    allowedOptions: customizationGroupCodesInputSchema.optional(),
+    defaults: z
+      .object({
+        quickSelectCode: customizationOptionCodeSchema.optional(),
+        usageCode: customizationOptionCodeSchema.optional(),
+        lensTypeCode: customizationOptionCodeSchema.optional(),
+        lensIndexCode: customizationOptionCodeSchema.optional(),
+        coatingCode: customizationOptionCodeSchema.optional(),
+        isPolarized: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
+    recommendedUpgrades: z
+      .object({
+        lensTypeCodes: customizationCodeListSchema.optional(),
+        lensIndexCodes: customizationCodeListSchema.optional(),
+        coatingCodes: customizationCodeListSchema.optional(),
+        addonCodes: customizationCodeListSchema.optional(),
+        quickSelectCodes: customizationCodeListSchema.optional(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict()
+  .superRefine((settings, ctx) => {
+    const checkDefaultAllowed = (
+      group: CustomizationGroup,
+      defaultCode: string | undefined,
+      fieldPath: string
+    ) => {
+      if (!defaultCode) return;
+      const disabled = settings.disabledOptions?.[group] ?? [];
+      if (disabled.includes(defaultCode)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `Default option "${defaultCode}" cannot also be disabled for this product.`,
+          path: ['defaults', fieldPath],
+        });
+      }
+      const allowed = settings.allowedOptions?.[group];
+      if (Array.isArray(allowed) && allowed.length > 0 && !allowed.includes(defaultCode)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `Default option "${defaultCode}" must be included in the enabled ${group} options.`,
+          path: ['defaults', fieldPath],
+        });
+      }
+    };
+
+    if (settings.defaults) {
+      checkDefaultAllowed('quick-select', settings.defaults.quickSelectCode, 'quickSelectCode');
+      checkDefaultAllowed('usage', settings.defaults.usageCode, 'usageCode');
+      checkDefaultAllowed('lens-type', settings.defaults.lensTypeCode, 'lensTypeCode');
+      checkDefaultAllowed('lens-index', settings.defaults.lensIndexCode, 'lensIndexCode');
+      checkDefaultAllowed('coating', settings.defaults.coatingCode, 'coatingCode');
+    }
+
+    for (const group of CUSTOMIZATION_GROUPS) {
+      const allowed = settings.allowedOptions?.[group] ?? [];
+      const disabled = settings.disabledOptions?.[group] ?? [];
+      if (allowed.length > 0 && disabled.length > 0) {
+        const disabledSet = new Set(disabled);
+        const overlap = allowed.find((c) => disabledSet.has(c));
+        if (overlap) {
+          ctx.addIssue({
+            code: 'custom',
+            message: `Option "${overlap}" cannot be both allowed and disabled in ${group}.`,
+            path: ['disabledOptions', group],
+          });
+        }
+      }
+    }
+  });
+
+const relatedProductIdSchema = z
+  .string()
+  .trim()
+  .min(1, { message: 'Related product ID cannot be empty.' })
+  .max(120, { message: 'Related product ID is too long.' })
+  .regex(PRODUCT_ID_REGEX, { message: 'Invalid related product ID format.' });
+
+export const productRelatedProductsConfigInputSchema = z
+  .object({
+    pinnedProductIds: z
+      .array(relatedProductIdSchema)
+      .max(24, { message: 'At most 24 related products can be pinned.' })
+      .transform((ids) => Array.from(new Set(ids)))
+      .optional(),
+    excludedProductIds: z
+      .array(relatedProductIdSchema)
+      .max(50, { message: 'At most 50 related products can be excluded.' })
+      .transform((ids) => Array.from(new Set(ids)))
+      .optional(),
+    fillRemaining: z.boolean().default(true),
+  })
+  .strict()
+  .superRefine((cfg, ctx) => {
+    const pinned = cfg.pinnedProductIds ?? [];
+    const excludedSet = new Set(cfg.excludedProductIds ?? []);
+    for (const id of pinned) {
+      if (excludedSet.has(id)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `Product "${id}" cannot be both pinned and excluded.`,
+          path: ['excludedProductIds'],
+        });
+      }
+    }
+  });
+
 /**
  * Strict creation schema: rejects unknown/privileged fields (`role`, `rating`,
  * `reviewCount`, `sourceId`, `_id`, legacy `images`, apparel fields).
@@ -535,6 +677,8 @@ export const adminProductCreateSchema = z
     features: baseEditableFields.features.default([]),
     specifications: frameSpecificationsInputSchema.default({}),
     swatches: swatchesArraySchema.default([]),
+    customizationSettings: productCustomizationSettingsInputSchema.nullable().optional(),
+    relatedProductsConfig: productRelatedProductsConfigInputSchema.nullable().optional(),
   })
   .strict()
   .superRefine((data, ctx) => {
@@ -672,6 +816,8 @@ export const adminProductUpdateSchema = z
     features: baseEditableFields.features.optional(),
     specifications: frameSpecificationsInputSchema.optional(),
     swatches: swatchesArraySchema.optional(),
+    customizationSettings: productCustomizationSettingsInputSchema.nullable().optional(),
+    relatedProductsConfig: productRelatedProductsConfigInputSchema.nullable().optional(),
   })
   .strict()
   .superRefine((data, ctx) => {

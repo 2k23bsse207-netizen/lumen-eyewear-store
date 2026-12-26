@@ -22,6 +22,7 @@ import {
   generateOrderNumber,
   resolveOwnerScopeKey,
 } from '@/lib/api/orderService';
+import { toCustomizationDto } from '@/lib/api/dto/customization';
 import { toOrderDto } from '@/lib/api/dto/order';
 import { normalizePromoCode, PROMO_ERROR_MESSAGES, type PromotionRecord } from '@/lib/api/promoPricing';
 import { ApiError, type ApiEnvelope } from '@/lib/api/response';
@@ -148,7 +149,7 @@ function createMemoryOrderEnv(initialStockA = 3, initialStockB = 1) {
             lensOption: line.lensOption,
             unitPrice: line.unitPrice,
             ...(line.customization
-              ? { customization: { ...line.customization } }
+              ? { customization: toCustomizationDto(line.customization) }
               : {}),
           };
         }),

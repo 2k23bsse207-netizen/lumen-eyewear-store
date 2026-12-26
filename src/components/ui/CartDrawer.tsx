@@ -2,7 +2,7 @@
 
 import { memo, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { Minus, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
+import { AlertCircle, Minus, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
 import {
   type AppliedPromoRule,
   calculateCheckoutTotals,
@@ -56,6 +56,7 @@ export const CartDrawer = memo(function CartDrawer({
   const [promoInput, setPromoInput] = useState('');
   const [isApplyingPromo, setIsApplyingPromo] = useState(false);
   const [serverPreview, setServerPreview] = useState<OrderPreviewResult | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [promoFeedback, setPromoFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -79,6 +80,7 @@ export const CartDrawer = memo(function CartDrawer({
   useEffect(() => {
     if (!open || previewItems.length === 0) {
       setServerPreview(null);
+      setPreviewError(null);
       return;
     }
 
@@ -92,11 +94,13 @@ export const CartDrawer = memo(function CartDrawer({
         });
         if (cancelled) return;
         setServerPreview(res);
+        setPreviewError(null);
 
         if (promoCode && res.promoValid === false && res.promoMessage) {
           onApplyPromoCode(null, null);
           setPromoFeedback({ type: 'error', text: res.promoMessage });
         } else if (
+          res.promotionSource !== 'automatic' &&
           res.appliedPromoCode &&
           res.discountType &&
           res.discountValue > 0 &&
@@ -108,8 +112,14 @@ export const CartDrawer = memo(function CartDrawer({
             discountValue: res.discountValue,
           });
         }
-      } catch {
-        // Keep last valid calculation if transient preview call fails
+      } catch (error) {
+        if (cancelled) return;
+        setServerPreview(null);
+        const message =
+          error instanceof ApiClientError
+            ? error.message
+            : 'Unable to verify current lens pricing right now. Please review your selections and try again.';
+        setPreviewError(message);
       }
     })();
 
@@ -140,6 +150,10 @@ export const CartDrawer = memo(function CartDrawer({
         remainingForFreeShipping: serverPreview.remainingForFreeShipping,
       }
     : fallbackTotals;
+
+  const hasBlockingWarning = items.some(
+    (item) => item.warning && item.warning.code !== 'PRICE_CHANGED'
+  );
 
   const handlePromoSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -216,6 +230,15 @@ export const CartDrawer = memo(function CartDrawer({
         </div>
 
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
+          {previewError && items.length > 0 && (
+            <div
+              role="alert"
+              className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2.5 flex items-start gap-2 text-xs text-rose-800"
+            >
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{previewError}</span>
+            </div>
+          )}
           {items.length === 0 ? (
             <div className="text-center py-16">
               <ShoppingBag className="w-10 h-10 text-gray-300 mx-auto mb-3" />
@@ -286,6 +309,18 @@ export const CartDrawer = memo(function CartDrawer({
                     <p className="text-xs text-gray-600 mt-0.5 font-medium">
                       {item.swatch.name} · {item.lensOption}
                     </p>
+                    {item.warning && (
+                      <div
+                        role="alert"
+                        className={
+                          item.warning.code === 'PRICE_CHANGED'
+                            ? 'mt-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2 py-1.5 text-[11px] font-medium text-amber-900'
+                            : 'mt-1.5 rounded-lg border border-rose-200 bg-rose-50 px-2 py-1.5 text-[11px] font-medium text-rose-800'
+                        }
+                      >
+                        {item.warning.message}
+                      </div>
+                    )}
                     {item.customization && (
                       <div className="mt-1.5 rounded-lg bg-[#F6F9FA] border border-gray-200/70 p-2 text-[11px] text-gray-600 space-y-0.5">
                         {formatStructuredPrescriptionLines(
@@ -359,13 +394,34 @@ export const CartDrawer = memo(function CartDrawer({
 
         {items.length > 0 && (
           <div className="p-6 border-t border-gray-200 bg-gray-50 space-y-3">
+            {serverPreview?.promotionSource === 'automatic' && totals.discountAmount > 0 && (
+              <div className="flex items-center justify-between text-xs bg-white border border-emerald-200 rounded-lg px-3 py-2">
+                <div className="flex items-center gap-1.5 text-emerald-800 font-medium">
+                  <Tag className="w-3.5 h-3.5 shrink-0" />
+                  <span>
+                    <strong className="font-bold">
+                      {serverPreview.appliedPromotionTitle || 'Automatic offer'}
+                    </strong>{' '}
+                    applied automatically ({formatPromoDiscountTag(totals.discountType, totals.discountValue)}
+                    {serverPreview.appliedPromotionScope && serverPreview.appliedPromotionScope !== 'store'
+                      ? ' eligible items'
+                      : ''}
+                    )
+                  </span>
+                </div>
+              </div>
+            )}
             {totals.appliedPromoCode ? (
               <div className="flex items-center justify-between text-xs bg-white border border-emerald-200 rounded-lg px-3 py-2">
                 <div className="flex items-center gap-1.5 text-emerald-800 font-medium">
                   <Tag className="w-3.5 h-3.5 shrink-0" />
                   <span>
                     Code <strong className="font-bold">{totals.appliedPromoCode}</strong> applied (
-                    {formatPromoDiscountTag(totals.discountType, totals.discountValue)})
+                    {formatPromoDiscountTag(totals.discountType, totals.discountValue)}
+                    {serverPreview?.appliedPromotionScope && serverPreview.appliedPromotionScope !== 'store'
+                      ? ' eligible items'
+                      : ''}
+                    )
                   </span>
                 </div>
                 <button
@@ -390,7 +446,7 @@ export const CartDrawer = memo(function CartDrawer({
                       setPromoInput(e.target.value);
                       if (promoFeedback) setPromoFeedback(null);
                     }}
-                    placeholder="Enter Promo Code (e.g. FF20)"
+                    placeholder="Enter promo code"
                     aria-label="Enter promo code"
                     className="flex-1 h-9 px-3 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 placeholder:text-gray-500 focus:outline-none focus:border-[#054A50] disabled:bg-gray-100"
                   />
@@ -423,7 +479,13 @@ export const CartDrawer = memo(function CartDrawer({
               </div>
               {totals.discountAmount > 0 && (
                 <div className="flex items-center justify-between text-emerald-700">
-                  <span>Discount ({totals.appliedPromoCode})</span>
+                  <span>
+                    Discount (
+                    {serverPreview?.promotionSource === 'automatic'
+                      ? serverPreview.appliedPromotionTitle || 'Automatic Offer'
+                      : totals.appliedPromoCode}
+                    )
+                  </span>
                   <span className="font-semibold tabular-nums">
                     -${totals.discountAmount.toFixed(2)}
                   </span>
@@ -439,16 +501,31 @@ export const CartDrawer = memo(function CartDrawer({
 
             {!totals.appliedPromoCode && (
               <p className="text-[11px] text-gray-500">
-                Use code <span className="font-bold text-gray-900">FF20</span> for 20% off Friends &amp; Family savings.
+                Have a coupon code? Enter it above. One promotion applies per order.
               </p>
             )}
-            <Link
-              href="/checkout"
-              onClick={onCheckout}
-              className="block w-full py-3 rounded-full bg-[#054A50] text-white text-sm font-bold text-center hover:bg-[#03373C] transition-colors whitespace-nowrap"
-            >
-              Proceed to Checkout
-            </Link>
+            {hasBlockingWarning ? (
+              <div className="space-y-2">
+                <p className="text-[11px] font-medium text-rose-700 text-center">
+                  Remove or replace unavailable lens items before checking out.
+                </p>
+                <button
+                  type="button"
+                  disabled
+                  className="block w-full py-3 rounded-full bg-gray-200 text-gray-500 text-sm font-bold text-center cursor-not-allowed whitespace-nowrap"
+                >
+                  Proceed to Checkout
+                </button>
+              </div>
+            ) : (
+              <Link
+                href="/checkout"
+                onClick={onCheckout}
+                className="block w-full py-3 rounded-full bg-[#054A50] text-white text-sm font-bold text-center hover:bg-[#03373C] transition-colors whitespace-nowrap"
+              >
+                Proceed to Checkout
+              </Link>
+            )}
           </div>
         )}
       </aside>

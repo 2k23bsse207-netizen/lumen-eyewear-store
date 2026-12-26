@@ -2,15 +2,27 @@ import { Types } from 'mongoose';
 import { z } from 'zod';
 import { ApiError } from '@/lib/api/response';
 import { hasVariantStock, resolveProductStock, resolveSwatchStock } from '@/lib/cartStock';
-import { computeServerItemUnitPrice } from '@/lib/api/promoPricing';
+import {
+  computeServerItemUnitPrice,
+  computeServerItemUnitPriceWithCatalog,
+  resolveServerCustomizationPricing,
+  resolveServerCustomizationPricingWithCatalog,
+  type ServerCustomizationPricingResult,
+} from '@/lib/api/promoPricing';
+import {
+  CustomizationConfigError,
+  type CustomizationCatalog,
+} from '@/lib/api/customizationResolver';
 import { roundCurrency } from '@/lib/quickViewPricing';
 import {
   ALLOWED_PRESCRIPTION_MIME_TYPES,
   ENGRAVING_FONTS,
+  ENGRAVING_MAX_CHARS,
   EXTRA_ADD_ONS,
   LENS_TYPE_OPTIONS,
   MAX_PRESCRIPTION_FILE_SIZE_BYTES,
   USAGE_OPTIONS,
+  normalizeEngravingConfig,
   validatePrescription,
 } from '@/lib/lensConfig';
 import {
@@ -22,7 +34,9 @@ import {
 } from '@/lib/cartShared';
 import type { ICartItem, ICartCheckoutDraft } from '@/models/Cart';
 import type { StoredCustomizationData } from '@/models/subschemas';
+import { normalizeOptionCode, type UsageOptionConfig } from '@/types/customization';
 import type {
+  CartItemWarning,
   CheckoutDraft,
   CoatingId,
   EyewearProduct,
@@ -78,9 +92,9 @@ const prescriptionDataSchema = z
 const engravingSchema = z
   .object({
     insideEnabled: z.boolean(),
-    insideText: z.string().trim().max(24).default(''),
+    insideText: z.string().trim().max(ENGRAVING_MAX_CHARS).default(''),
     outsideEnabled: z.boolean(),
-    outsideText: z.string().trim().max(24).default(''),
+    outsideText: z.string().trim().max(ENGRAVING_MAX_CHARS).default(''),
     outsideColor: z.string().trim().max(20).default('#7E22CE'),
     outsideFont: z.enum(ENGRAVING_FONTS).default('Arial'),
   })
@@ -120,7 +134,9 @@ const cartCustomizationSchema = z
   })
   .strict()
   .superRefine((val, ctx) => {
-    if (val.prescriptionData) {
+    // Only validate static usage IDs at schema time; dynamic DB usage codes are
+    // validated against the live catalog in cart/order services.
+    if (val.prescriptionData && USAGE_OPTIONS.some((u) => u.id === val.usageId)) {
       const check = validatePrescription(
         val.prescriptionData as PrescriptionData,
         val.usageId as LensUsageId
@@ -333,44 +349,59 @@ function resolveLensTypeId(custom: NonNullable<AddCartItemInput['customization']
 }
 
 export function toStoredCustomization(
-  input: NonNullable<AddCartItemInput['customization']>
+  input: NonNullable<AddCartItemInput['customization']>,
+  serverPricing?: ServerCustomizationPricingResult
 ): StoredCustomizationData {
-  const lensTypeId = resolveLensTypeId(input);
+  const lensTypeId = serverPricing?.lensTypeId ?? resolveLensTypeId(input);
   const summary = input.enhancementsSummary ?? [];
-  const resolvedExtraAddOns = (
-    input.extraAddOnIds ??
-    EXTRA_ADD_ONS.filter((a) => summary.includes(a.title)).map((a) => a.id)
-  ).filter(
-    (id): id is 'clip-on-sun' | 'premium-care-kit' =>
-      id === 'clip-on-sun' || id === 'premium-care-kit'
-  );
+  const resolvedExtraAddOns = serverPricing
+    ? serverPricing.extraAddOnIds
+    : (
+        input.extraAddOnIds ??
+        EXTRA_ADD_ONS.filter((a) => summary.includes(a.title)).map((a) => a.id)
+      ).filter(
+        (id): id is 'clip-on-sun' | 'premium-care-kit' =>
+          id === 'clip-on-sun' || id === 'premium-care-kit'
+      );
 
+  const normalizedEngraving =
+    serverPricing?.engraving ?? normalizeEngravingConfig(input.engraving);
   const isPolarized =
-    typeof input.isPolarized === 'boolean'
+    serverPricing?.isPolarized ??
+    (typeof input.isPolarized === 'boolean'
       ? input.isPolarized
       : summary.some((s) => s.includes('Polarized')) ||
-        input.lensTypeLabel.includes('Polarized');
+        input.lensTypeLabel.includes('Polarized'));
+  const resolvedTint = serverPricing?.tintColor ?? input.tintColor;
 
   return {
     configKey: input.configKey || 'custom',
-    usageId: input.usageId as LensUsageId,
-    usageLabel: input.usageLabel,
+    usageId: (serverPricing?.usageId ?? input.usageId) as LensUsageId,
+    usageLabel: serverPricing?.usageLabel ?? input.usageLabel,
     ...(lensTypeId ? { lensTypeId } : {}),
-    lensTypeLabel: input.lensTypeLabel,
-    ...(input.tintColor ? { tintColor: input.tintColor } : {}),
+    lensTypeLabel: serverPricing?.lensTypeLabel ?? input.lensTypeLabel,
+    ...(resolvedTint ? { tintColor: resolvedTint } : {}),
     isPolarized,
-    ...(input.lensIndexId ? { lensIndexId: input.lensIndexId as LensIndexId } : {}),
-    lensIndexLabel: input.lensIndexLabel,
-    ...(input.coatingId ? { coatingId: input.coatingId as CoatingId } : {}),
-    coatingLabel: input.coatingLabel,
-    ...(input.engraving ? { engraving: { ...input.engraving } } : {}),
+    ...(serverPricing?.lensIndexId || input.lensIndexId
+      ? { lensIndexId: (serverPricing?.lensIndexId ?? input.lensIndexId) as LensIndexId }
+      : {}),
+    lensIndexLabel: serverPricing?.lensIndexLabel ?? input.lensIndexLabel,
+    ...(serverPricing?.coatingId || input.coatingId
+      ? { coatingId: (serverPricing?.coatingId ?? input.coatingId) as CoatingId }
+      : {}),
+    coatingLabel: serverPricing?.coatingLabel ?? input.coatingLabel,
+    ...(normalizedEngraving ? { engraving: normalizedEngraving } : {}),
     extraAddOns: resolvedExtraAddOns,
     prescriptionSummary: input.prescriptionSummary,
     ...(input.prescriptionData
       ? { prescriptionData: { ...input.prescriptionData } }
       : {}),
-    enhancementsSummary: [...summary],
-    breakdown: input.breakdown.map((b) => ({ label: b.label, price: b.price })),
+    enhancementsSummary: serverPricing
+      ? [...serverPricing.enhancementsSummary]
+      : [...summary],
+    breakdown: serverPricing
+      ? serverPricing.breakdown.map((b) => ({ ...b }))
+      : input.breakdown.map((b) => ({ label: b.label, price: b.price })),
   };
 }
 
@@ -407,14 +438,41 @@ export function getStoredStockScopeQuantity(
     .reduce((sum, line) => sum + line.quantity, 0);
 }
 
+export function validatePrescriptionAgainstCatalog(
+  catalog: CustomizationCatalog,
+  usageId: string,
+  prescriptionData?: PrescriptionData
+): void {
+  if (!prescriptionData) return;
+  const normalizedCode = normalizeOptionCode(usageId);
+  const usageOpt = (catalog.byGroup.get('usage') ?? []).find(
+    (o) => o.code === normalizedCode
+  );
+  if (!usageOpt) return;
+  const cfg = usageOpt.config as UsageOptionConfig;
+  const check = validatePrescription(prescriptionData, usageId as LensUsageId, {
+    requiresRx: cfg.requiresRx,
+    requiresAdd: cfg.requiresAdd,
+  });
+  if (!check.valid) {
+    throw new CustomizationConfigError(
+      'INVALID_SELECTION',
+      check.errors[0] || 'Invalid prescription configuration.',
+      400,
+      { group: 'usage', optionCode: usageOpt.code }
+    );
+  }
+}
+
 export function computeStoredLineUnitPrice(
   product: EyewearProduct,
   line: Pick<
     ICartItem,
     'swatchId' | 'quantity' | 'entrySource' | 'quickViewOptionId' | 'lensOption' | 'customization'
-  >
+  >,
+  catalog?: CustomizationCatalog
 ): number {
-  return computeServerItemUnitPrice(product, {
+  const previewInput = {
     productId: product.id,
     swatchId: line.swatchId,
     quantity: line.quantity,
@@ -428,6 +486,7 @@ export function computeStoredLineUnitPrice(
             usageId: line.customization.usageId,
             lensTypeId: line.customization.lensTypeId,
             lensTypeLabel: line.customization.lensTypeLabel,
+            ...(line.customization.tintColor ? { tintColor: line.customization.tintColor } : {}),
             lensIndexId: line.customization.lensIndexId,
             lensIndexLabel: line.customization.lensIndexLabel,
             coatingId: line.customization.coatingId,
@@ -435,12 +494,16 @@ export function computeStoredLineUnitPrice(
             isPolarized: line.customization.isPolarized,
             insideEngraving: line.customization.engraving?.insideEnabled,
             outsideEngraving: line.customization.engraving?.outsideEnabled,
+            ...(line.customization.engraving ? { engraving: { ...line.customization.engraving } } : {}),
             extraAddOnIds: line.customization.extraAddOns,
             enhancementsSummary: line.customization.enhancementsSummary,
           },
         }
       : {}),
-  });
+  };
+  return catalog
+    ? computeServerItemUnitPriceWithCatalog(catalog, product, previewInput)
+    : computeServerItemUnitPrice(product, previewInput);
 }
 
 export function computeCartAddMutation(params: {
@@ -448,8 +511,9 @@ export function computeCartAddMutation(params: {
   input: AddCartItemInput;
   product: EyewearProduct;
   productObjectId: Types.ObjectId;
+  catalog?: CustomizationCatalog;
 }): ICartItem[] {
-  const { existingLines, input, product, productObjectId } = params;
+  const { existingLines, input, product, productObjectId, catalog } = params;
 
   const productIdStr = String(productObjectId);
   const inputSwatch = product.swatches.find((s) => s.id === input.swatchId);
@@ -476,8 +540,16 @@ export function computeCartAddMutation(params: {
     );
   }
 
-  // Server computes unit price & rejects invalid swatch or customization options.
-  const unitPrice = computeServerItemUnitPrice(product, {
+  if (catalog && input.entrySource === 'customizer' && input.customization?.prescriptionData) {
+    validatePrescriptionAgainstCatalog(
+      catalog,
+      input.customization.usageId,
+      input.customization.prescriptionData
+    );
+  }
+
+  // Server computes unit price, breakdown, enhancements summary & rejects invalid selections.
+  const previewInput = {
     productId: product.id,
     swatchId: input.swatchId,
     quantity: input.quantity,
@@ -485,13 +557,24 @@ export function computeCartAddMutation(params: {
     quickViewOptionId: input.quickViewOptionId,
     lensOption: input.lensOption,
     customization: input.customization,
-  });
+  };
+  const serverCustomPricing =
+    input.entrySource === 'customizer'
+      ? catalog
+        ? resolveServerCustomizationPricingWithCatalog(catalog, product, previewInput)
+        : resolveServerCustomizationPricing(product, previewInput)
+      : undefined;
+  const unitPrice = serverCustomPricing
+    ? serverCustomPricing.unitPrice
+    : catalog
+    ? computeServerItemUnitPriceWithCatalog(catalog, product, previewInput)
+    : computeServerItemUnitPrice(product, previewInput);
 
   const targetConfigKey =
     input.customization?.configKey || input.lensOption || 'standard';
 
   const storedCustomization = input.customization
-    ? toStoredCustomization(input.customization)
+    ? toStoredCustomization(input.customization, serverCustomPricing)
     : undefined;
 
   const existingIndex = existingLines.findIndex(
@@ -548,8 +631,9 @@ export function computeCartUpdateQtyMutation(params: {
   lineId: string;
   input: UpdateCartItemQtyInput;
   productsByObjectId: Map<string, EyewearProduct>;
+  catalog?: CustomizationCatalog;
 }): ICartItem[] {
-  const { existingLines, lineId, input, productsByObjectId } = params;
+  const { existingLines, lineId, input, productsByObjectId, catalog } = params;
   const targetIdx = existingLines.findIndex((ci) => String(ci._id) === lineId);
   if (targetIdx === -1) {
     throw new ApiError('Cart item not found.', 404);
@@ -597,14 +681,18 @@ export function computeCartUpdateQtyMutation(params: {
     }
   }
 
-  const unitPrice = computeStoredLineUnitPrice(product, {
-    swatchId: targetLine.swatchId,
-    quantity: nextQty,
-    entrySource: targetLine.entrySource,
-    quickViewOptionId: targetLine.quickViewOptionId,
-    lensOption: targetLine.lensOption,
-    customization: targetLine.customization,
-  });
+  const unitPrice = computeStoredLineUnitPrice(
+    product,
+    {
+      swatchId: targetLine.swatchId,
+      quantity: nextQty,
+      entrySource: targetLine.entrySource,
+      quickViewOptionId: targetLine.quickViewOptionId,
+      lensOption: targetLine.lensOption,
+      customization: targetLine.customization,
+    },
+    catalog
+  );
 
   return existingLines.map((ci, idx) =>
     idx === targetIdx ? { ...ci, quantity: nextQty, unitPrice } : ci
@@ -620,8 +708,9 @@ export function mergeCartLines(params: {
   targetLines: ICartItem[];
   sourceLines: ICartItem[];
   productsByObjectId: Map<string, EyewearProduct>;
+  catalog?: CustomizationCatalog;
 }): ICartItem[] {
-  const { targetLines, sourceLines, productsByObjectId } = params;
+  const { targetLines, sourceLines, productsByObjectId, catalog } = params;
   const merged = targetLines.map((line) => ({
     ...line,
     _id: line._id ?? new Types.ObjectId(),
@@ -648,9 +737,74 @@ export function mergeCartLines(params: {
     if (remainingProductCapacity <= 0) continue;
 
     let unitPrice: number;
+    let resolvedCustomization = src.customization;
     try {
-      unitPrice = computeStoredLineUnitPrice(product, src);
-    } catch {
+      if (catalog && src.entrySource === 'customizer' && src.customization) {
+        validatePrescriptionAgainstCatalog(
+          catalog,
+          src.customization.usageId,
+          src.customization.prescriptionData
+        );
+        const serverCustomPricing = resolveServerCustomizationPricingWithCatalog(
+          catalog,
+          product,
+          {
+            productId: product.id,
+            swatchId: src.swatchId,
+            quantity: src.quantity,
+            entrySource: 'customizer',
+            lensOption: src.lensOption,
+            customization: {
+              configKey: src.customization.configKey,
+              usageId: src.customization.usageId,
+              lensTypeId: src.customization.lensTypeId,
+              lensTypeLabel: src.customization.lensTypeLabel,
+              ...(src.customization.tintColor ? { tintColor: src.customization.tintColor } : {}),
+              lensIndexId: src.customization.lensIndexId,
+              lensIndexLabel: src.customization.lensIndexLabel,
+              coatingId: src.customization.coatingId,
+              coatingLabel: src.customization.coatingLabel,
+              isPolarized: src.customization.isPolarized,
+              insideEngraving: src.customization.engraving?.insideEnabled,
+              outsideEngraving: src.customization.engraving?.outsideEnabled,
+              ...(src.customization.engraving
+                ? { engraving: { ...src.customization.engraving } }
+                : {}),
+              extraAddOnIds: src.customization.extraAddOns,
+              enhancementsSummary: src.customization.enhancementsSummary,
+            },
+          }
+        );
+        unitPrice = roundCurrency(serverCustomPricing.unitPrice);
+        resolvedCustomization = toStoredCustomization(
+          {
+            configKey: src.customization.configKey,
+            usageId: src.customization.usageId,
+            usageLabel: src.customization.usageLabel,
+            prescriptionSummary: src.customization.prescriptionSummary,
+            prescriptionData: src.customization.prescriptionData,
+            lensTypeId: src.customization.lensTypeId,
+            lensTypeLabel: src.customization.lensTypeLabel,
+            tintColor: src.customization.tintColor,
+            lensIndexId: src.customization.lensIndexId,
+            lensIndexLabel: src.customization.lensIndexLabel,
+            coatingId: src.customization.coatingId,
+            coatingLabel: src.customization.coatingLabel,
+            isPolarized: src.customization.isPolarized,
+            engraving: src.customization.engraving,
+            extraAddOnIds: src.customization.extraAddOns,
+            enhancementsSummary: src.customization.enhancementsSummary,
+            breakdown: src.customization.breakdown,
+          },
+          serverCustomPricing
+        );
+      } else {
+        unitPrice = computeStoredLineUnitPrice(product, src, catalog);
+      }
+    } catch (err) {
+      if (err instanceof CustomizationConfigError && err.code === 'CONFIG_UNAVAILABLE') {
+        throw err;
+      }
       continue;
     }
 
@@ -673,8 +827,8 @@ export function mergeCartLines(params: {
           unitPrice,
           ...(existing.customization
             ? {}
-            : src.customization
-            ? { customization: src.customization }
+            : resolvedCustomization
+            ? { customization: resolvedCustomization }
             : {}),
         };
       }
@@ -695,27 +849,142 @@ export function mergeCartLines(params: {
       lensOption: src.lensOption,
       configKey: src.configKey || srcKey,
       unitPrice,
-      ...(src.customization ? { customization: src.customization } : {}),
+      ...(resolvedCustomization ? { customization: resolvedCustomization } : {}),
     });
   }
 
   return merged;
 }
 
-export function repriceCartLines(
+export interface RepricedCartLinesResult {
+  items: ICartItem[];
+  warningsByLineKey: Map<string, CartItemWarning>;
+}
+
+/**
+ * Reprices cart lines against live product & customization catalog data.
+ * Never swallows `CONFIG_UNAVAILABLE` (503). Preserves stale/invalid lines with
+ * explicit blocking warnings instead of silently masking configuration drift.
+ */
+export function repriceCartLinesWithWarnings(
   lines: ICartItem[],
-  productsByObjectId: Map<string, EyewearProduct>
-): ICartItem[] {
-  return lines.map((line) => {
+  productsByObjectId: Map<string, EyewearProduct>,
+  catalog?: CustomizationCatalog
+): RepricedCartLinesResult {
+  const warningsByLineKey = new Map<string, CartItemWarning>();
+
+  const items = lines.map((line, index) => {
     const product = productsByObjectId.get(String(line.productId));
     if (!product) return line;
+    const lineKey = line._id ? String(line._id) : `idx:${index}`;
+
     try {
-      const unitPrice = roundCurrency(computeStoredLineUnitPrice(product, line));
+      if (line.entrySource === 'customizer' && line.customization) {
+        const previewInput = {
+          productId: product.id,
+          swatchId: line.swatchId,
+          quantity: line.quantity,
+          entrySource: 'customizer' as const,
+          lensOption: line.lensOption,
+          customization: {
+            configKey: line.customization.configKey,
+            usageId: line.customization.usageId,
+            lensTypeId: line.customization.lensTypeId,
+            lensTypeLabel: line.customization.lensTypeLabel,
+            ...(line.customization.tintColor ? { tintColor: line.customization.tintColor } : {}),
+            lensIndexId: line.customization.lensIndexId,
+            lensIndexLabel: line.customization.lensIndexLabel,
+            coatingId: line.customization.coatingId,
+            coatingLabel: line.customization.coatingLabel,
+            isPolarized: line.customization.isPolarized,
+            insideEngraving: line.customization.engraving?.insideEnabled,
+            outsideEngraving: line.customization.engraving?.outsideEnabled,
+            ...(line.customization.engraving ? { engraving: { ...line.customization.engraving } } : {}),
+            extraAddOnIds: line.customization.extraAddOns,
+            enhancementsSummary: line.customization.enhancementsSummary,
+          },
+        };
+        const serverCustomPricing = catalog
+          ? resolveServerCustomizationPricingWithCatalog(catalog, product, previewInput)
+          : resolveServerCustomizationPricing(product, previewInput);
+        const unitPrice = roundCurrency(serverCustomPricing.unitPrice);
+        if (typeof line.unitPrice === 'number' && unitPrice !== line.unitPrice) {
+          warningsByLineKey.set(lineKey, {
+            code: 'PRICE_CHANGED',
+            message: `Price updated from $${line.unitPrice.toFixed(2)} to $${unitPrice.toFixed(2)} based on current lens options.`,
+            previousPrice: line.unitPrice,
+            currentPrice: unitPrice,
+          });
+        }
+        if (unitPrice === line.unitPrice) return line;
+        return {
+          ...line,
+          unitPrice,
+          customization: toStoredCustomization(
+            {
+              configKey: line.customization.configKey,
+              usageId: line.customization.usageId,
+              usageLabel: line.customization.usageLabel,
+              prescriptionSummary: line.customization.prescriptionSummary,
+              prescriptionData: line.customization.prescriptionData,
+              lensTypeId: line.customization.lensTypeId,
+              lensTypeLabel: line.customization.lensTypeLabel,
+              tintColor: line.customization.tintColor,
+              lensIndexId: line.customization.lensIndexId,
+              lensIndexLabel: line.customization.lensIndexLabel,
+              coatingId: line.customization.coatingId,
+              coatingLabel: line.customization.coatingLabel,
+              isPolarized: line.customization.isPolarized,
+              engraving: line.customization.engraving,
+              extraAddOnIds: line.customization.extraAddOns,
+              enhancementsSummary: line.customization.enhancementsSummary,
+              breakdown: line.customization.breakdown,
+            },
+            serverCustomPricing
+          ),
+        };
+      }
+      const unitPrice = roundCurrency(computeStoredLineUnitPrice(product, line, catalog));
+      if (typeof line.unitPrice === 'number' && unitPrice !== line.unitPrice) {
+        warningsByLineKey.set(lineKey, {
+          code: 'PRICE_CHANGED',
+          message: `Price updated from $${line.unitPrice.toFixed(2)} to $${unitPrice.toFixed(2)} based on current pricing.`,
+          previousPrice: line.unitPrice,
+          currentPrice: unitPrice,
+        });
+      }
       return unitPrice === line.unitPrice ? line : { ...line, unitPrice };
-    } catch {
+    } catch (err) {
+      if (err instanceof CustomizationConfigError) {
+        if (err.code === 'CONFIG_UNAVAILABLE') {
+          throw err;
+        }
+        warningsByLineKey.set(lineKey, {
+          code: err.code,
+          message: err.message,
+        });
+        return line;
+      }
+      warningsByLineKey.set(lineKey, {
+        code: 'INVALID_SELECTION',
+        message:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Selected customization options are no longer valid. Please remove or reconfigure this item.',
+      });
       return line;
     }
   });
+
+  return { items, warningsByLineKey };
+}
+
+export function repriceCartLines(
+  lines: ICartItem[],
+  productsByObjectId: Map<string, EyewearProduct>,
+  catalog?: CustomizationCatalog
+): ICartItem[] {
+  return repriceCartLinesWithWarnings(lines, productsByObjectId, catalog).items;
 }
 
 export function toCheckoutDraftDto(

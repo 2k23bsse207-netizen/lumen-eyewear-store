@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { Types } from 'mongoose';
+import { toCustomizationDto } from '@/lib/api/dto/customization';
 import {
   makeLoginHandler,
   makeLogoutHandler,
@@ -151,22 +152,7 @@ function createMemoryCartAndWishlistEnv() {
           lensOption: line.lensOption,
           unitPrice: line.unitPrice,
           ...(line.customization
-            ? {
-                customization: {
-                  configKey: line.customization.configKey,
-                  usageId: line.customization.usageId,
-                  usageLabel: line.customization.usageLabel,
-                  prescriptionSummary: line.customization.prescriptionSummary,
-                  ...(line.customization.prescriptionData
-                    ? { prescriptionData: line.customization.prescriptionData }
-                    : {}),
-                  lensTypeLabel: line.customization.lensTypeLabel,
-                  lensIndexLabel: line.customization.lensIndexLabel,
-                  coatingLabel: line.customization.coatingLabel,
-                  enhancementsSummary: line.customization.enhancementsSummary,
-                  breakdown: line.customization.breakdown,
-                },
-              }
+            ? { customization: toCustomizationDto(line.customization) }
             : {}),
         };
       }),

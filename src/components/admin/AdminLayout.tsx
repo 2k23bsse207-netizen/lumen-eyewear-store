@@ -4,6 +4,7 @@ import { ReactNode, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
+  BarChart3,
   Bell,
   Boxes,
   ChevronDown,
@@ -11,17 +12,32 @@ import {
   Glasses,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Menu,
   Package,
   PanelLeftClose,
   PanelLeftOpen,
+  Percent,
   ShoppingBag,
+  SlidersHorizontal,
+  Tag,
   Users,
   X,
 } from 'lucide-react';
 import type { AdminUser } from '@/types/eyewear';
 
-export type AdminNavTab = 'dashboard' | 'products' | 'inventory' | 'orders' | 'customers';
+export type AdminNavTab =
+  | 'dashboard'
+  | 'analytics'
+  | 'products'
+  | 'customization'
+  | 'discounts'
+  | 'coupons'
+  | 'promotions'
+  | 'campaigns'
+  | 'inventory'
+  | 'orders'
+  | 'customers';
 
 export interface AdminNotificationItem {
   id: string;
@@ -43,21 +59,62 @@ interface AdminLayoutProps {
   children: ReactNode;
 }
 
-const NAV_ITEMS: {
-  id: AdminNavTab;
-  href: string;
+interface NavGroup {
   label: string;
-  icon: typeof LayoutDashboard;
-}[] = [
-  { id: 'dashboard', href: '/admin', label: 'Dashboard', icon: LayoutDashboard },
-  { id: 'products', href: '/admin/products', label: 'Products', icon: Glasses },
-  { id: 'inventory', href: '/admin/inventory', label: 'Inventory', icon: Boxes },
-  { id: 'orders', href: '/admin/orders', label: 'Orders', icon: ShoppingBag },
-  { id: 'customers', href: '/admin/customers', label: 'Customers', icon: Users },
+  items: {
+    id: AdminNavTab;
+    href: string;
+    label: string;
+    icon: typeof LayoutDashboard;
+  }[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    label: 'Overview',
+    items: [
+      { id: 'dashboard', href: '/admin', label: 'Dashboard', icon: LayoutDashboard },
+      { id: 'analytics', href: '/admin/analytics', label: 'Analytics', icon: BarChart3 },
+    ],
+  },
+  {
+    label: 'Catalog',
+    items: [
+      { id: 'products', href: '/admin/products', label: 'Products', icon: Glasses },
+      {
+        id: 'customization',
+        href: '/admin/customization',
+        label: 'Customization',
+        icon: SlidersHorizontal,
+      },
+      { id: 'inventory', href: '/admin/inventory', label: 'Inventory', icon: Boxes },
+    ],
+  },
+  {
+    label: 'Marketing',
+    items: [
+      { id: 'discounts', href: '/admin/discounts', label: 'Discounts', icon: Percent },
+      { id: 'coupons', href: '/admin/coupons', label: 'Coupons', icon: Tag },
+      { id: 'campaigns', href: '/admin/campaigns', label: 'Campaigns', icon: Megaphone },
+    ],
+  },
+  {
+    label: 'Operations',
+    items: [
+      { id: 'orders', href: '/admin/orders', label: 'Orders', icon: ShoppingBag },
+      { id: 'customers', href: '/admin/customers', label: 'Customers', icon: Users },
+    ],
+  },
 ];
 
 export function tabToHref(tab: AdminNavTab): string {
+  if (tab === 'analytics') return '/admin/analytics';
   if (tab === 'products') return '/admin/products';
+  if (tab === 'customization') return '/admin/customization';
+  if (tab === 'discounts') return '/admin/discounts';
+  if (tab === 'coupons') return '/admin/coupons';
+  if (tab === 'promotions') return '/admin/coupons';
+  if (tab === 'campaigns') return '/admin/campaigns';
   if (tab === 'inventory') return '/admin/inventory';
   if (tab === 'orders') return '/admin/orders';
   if (tab === 'customers') return '/admin/customers';
@@ -122,109 +179,164 @@ export function AdminLayout({
   };
 
   return (
-    <div className="min-h-screen flex bg-[#F8FAFB] text-slate-900">
-      {/* Desktop Collapsible Sidebar */}
+    <div className="min-h-screen flex bg-[#F7F9F9] text-[#0B1F22]">
+      {/* Desktop White Luxury Sidebar */}
       <aside
-        className={`hidden lg:flex flex-col shrink-0 bg-white border-r border-slate-200 transition-[width] duration-200 sticky top-0 h-screen ${
-          sidebarCollapsed ? 'w-[74px]' : 'w-[248px]'
+        className={`hidden lg:flex flex-col shrink-0 bg-white border-r border-[#E5EAEA] transition-[width] duration-200 sticky top-0 h-screen ${
+          sidebarCollapsed ? 'w-[76px]' : 'w-[256px]'
         }`}
       >
         {/* Brand Row */}
-        <div className="h-16 px-4 border-b border-slate-200 flex items-center justify-between gap-2">
+        <div className="h-[64px] px-4 border-b border-[#EAEFEF] flex items-center justify-between gap-2 shrink-0">
           <Link
             href="/admin"
             onClick={() => onClearInspectOrder?.()}
-            className="flex items-center gap-2.5 min-w-0 text-left"
+            className={`flex items-center gap-2.5 min-w-0 ${sidebarCollapsed ? 'mx-auto' : ''}`}
           >
-            <span className="w-8 h-8 rounded-lg bg-[#054A50] text-white flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-lg bg-[#054A50] text-white flex items-center justify-center shrink-0 shadow-[0_1px_2px_rgba(5,74,80,0.25)]">
               <Glasses className="w-4 h-4" />
             </span>
             {!sidebarCollapsed && (
-              <span className="font-display font-extrabold text-base tracking-[0.12em] text-slate-950 whitespace-nowrap truncate">
+              <span className="font-display font-bold text-[15px] tracking-[0.16em] text-[#0B1F22] whitespace-nowrap">
                 LUMEN
               </span>
             )}
           </Link>
 
-          <button
-            type="button"
-            onClick={() => setSidebarCollapsed((c) => !c)}
-            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900 transition-colors cursor-pointer shrink-0"
-          >
-            {sidebarCollapsed ? (
-              <PanelLeftOpen className="w-4 h-4" />
-            ) : (
+          {!sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(true)}
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+              className="p-1.5 rounded-lg text-slate-400 hover:bg-[#F1F5F5] hover:text-slate-800 transition-colors cursor-pointer shrink-0"
+            >
               <PanelLeftClose className="w-4 h-4" />
-            )}
-          </button>
+            </button>
+          )}
         </div>
 
-        {/* Navigation Links */}
-        <nav aria-label="Admin navigation" className="flex-1 p-3 space-y-1">
-          {!sidebarCollapsed && (
-            <p className="px-3 pt-1 pb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              Admin Console
-            </p>
-          )}
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const active = activeTab === item.id;
-            const badge = getTabBadge(item.id);
+        {/* Grouped Navigation */}
+        <nav
+          aria-label="Admin navigation"
+          className="flex-1 overflow-y-auto px-3 py-4 space-y-5"
+        >
+          {NAV_GROUPS.map((group) => (
+            <div key={group.label} className="space-y-0.5">
+              {!sidebarCollapsed && (
+                <p className="px-3 pb-1.5 text-[11px] font-medium text-slate-400 tracking-[0.01em]">
+                  {group.label}
+                </p>
+              )}
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active =
+                  activeTab === item.id ||
+                  (activeTab === 'promotions' && item.id === 'coupons');
+                const badge = getTabBadge(item.id);
 
-            return (
-              <Link
-                key={item.id}
-                href={item.href}
-                onClick={() => onClearInspectOrder?.()}
-                title={sidebarCollapsed ? item.label : undefined}
-                className={`w-full flex items-center ${
-                  sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
-                } py-2.5 rounded-lg text-sm transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-[#E3F2F6] text-[#054A50] font-semibold'
-                    : 'text-slate-600 font-medium hover:bg-slate-100/80 hover:text-slate-950'
-                }`}
-              >
-                <span className="flex items-center gap-2.5 min-w-0">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  {!sidebarCollapsed && <span>{item.label}</span>}
-                </span>
-                {!sidebarCollapsed && badge !== null && (
-                  <span className="text-xs font-semibold text-slate-500 tabular-nums">
-                    {badge}
-                  </span>
-                )}
-              </Link>
-            );
-          })}
+                return (
+                  <Link
+                    key={item.id}
+                    href={item.href}
+                    onClick={() => onClearInspectOrder?.()}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    className={`group w-full flex items-center ${
+                      sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
+                    } h-9 rounded-lg text-[13px] transition-all duration-150 whitespace-nowrap ${
+                      active
+                        ? 'bg-[#EDF5F6] text-[#054A50] font-semibold'
+                        : 'text-slate-600 font-medium hover:bg-[#F3F7F7] hover:text-[#0B1F22]'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon
+                        className={`w-[17px] h-[17px] shrink-0 transition-colors ${
+                          active
+                            ? 'text-[#054A50]'
+                            : 'text-slate-400 group-hover:text-slate-700'
+                        }`}
+                        strokeWidth={active ? 2.1 : 1.75}
+                      />
+                      {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+                    </span>
+                    {!sidebarCollapsed && badge !== null && (
+                      <span
+                        className={`text-[11px] font-semibold tabular-nums px-1.5 py-0.5 rounded-md ${
+                          active
+                            ? 'bg-white text-[#054A50]'
+                            : 'bg-[#F1F5F5] text-slate-600'
+                        }`}
+                      >
+                        {badge}
+                      </span>
+                    )}
+                  </Link>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
-        {/* Bottom Storefront & Sign Out */}
-        <div className="p-3 border-t border-slate-200 space-y-1">
+        {/* Bottom Storefront / Expand / Profile Footer */}
+        <div className="p-3 border-t border-[#EAEFEF] space-y-2 shrink-0 bg-[#FCFCFC]">
+          {sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={() => setSidebarCollapsed(false)}
+              aria-label="Expand sidebar"
+              title="Expand sidebar"
+              className="w-full h-9 rounded-lg text-slate-500 hover:bg-[#F1F5F5] hover:text-slate-900 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <PanelLeftOpen className="w-4 h-4" />
+            </button>
+          )}
+
           <Link
             href="/"
             title={sidebarCollapsed ? 'View Storefront' : undefined}
             className={`w-full flex items-center ${
               sidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
-            } py-2 rounded-lg text-xs font-medium text-slate-600 hover:bg-slate-100 hover:text-slate-950 transition-colors whitespace-nowrap`}
+            } h-9 rounded-lg text-[12.5px] font-medium text-slate-600 hover:bg-[#F1F5F5] hover:text-[#0B1F22] transition-colors whitespace-nowrap`}
           >
-            <ExternalLink className="w-4 h-4 shrink-0" />
+            <ExternalLink className="w-4 h-4 text-slate-400 shrink-0" />
             {!sidebarCollapsed && <span>View Storefront</span>}
           </Link>
 
-          <button
-            type="button"
-            onClick={onSignOut}
-            title={sidebarCollapsed ? 'Sign Out' : undefined}
-            className={`w-full flex items-center ${
-              sidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
-            } py-2 rounded-lg text-xs font-medium text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer whitespace-nowrap`}
-          >
-            <LogOut className="w-4 h-4 shrink-0" />
-            {!sidebarCollapsed && <span>Sign Out</span>}
-          </button>
+          {!sidebarCollapsed && (
+            <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-[#F4F7F7] border border-[#E8EDED]">
+              <span className="w-8 h-8 rounded-lg bg-[#054A50] text-white text-xs font-semibold flex items-center justify-center shrink-0">
+                {initials || 'AD'}
+              </span>
+              <div className="min-w-0 flex-1 leading-tight">
+                <p className="text-[12.5px] font-semibold text-[#0B1F22] truncate">
+                  {admin.name}
+                </p>
+                <p className="text-[11px] text-slate-500 truncate">{admin.roleTitle}</p>
+              </div>
+              <button
+                type="button"
+                onClick={onSignOut}
+                title="Sign Out"
+                aria-label="Sign Out"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
+          {sidebarCollapsed && (
+            <button
+              type="button"
+              onClick={onSignOut}
+              title="Sign Out"
+              aria-label="Sign Out"
+              className="w-full h-9 rounded-lg text-rose-700 hover:bg-rose-50 flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </aside>
 
@@ -232,17 +344,17 @@ export function AdminLayout({
       {mobileNavOpen && (
         <div className="lg:hidden fixed inset-0 z-50 flex">
           <div
-            className="fixed inset-0 bg-slate-950/40"
+            className="fixed inset-0 bg-[#07191C]/35 backdrop-blur-[2px]"
             onClick={() => setMobileNavOpen(false)}
             aria-hidden="true"
           />
-          <aside className="relative w-72 max-w-[85vw] bg-white h-full border-r border-slate-200 flex flex-col z-10">
-            <div className="h-16 px-4 border-b border-slate-200 flex items-center justify-between">
+          <aside className="relative w-72 max-w-[85vw] bg-white h-full border-r border-[#E5EAEA] flex flex-col z-10 shadow-2xl">
+            <div className="h-[64px] px-4 border-b border-[#EAEFEF] flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <span className="w-8 h-8 rounded-lg bg-[#054A50] text-white flex items-center justify-center">
                   <Glasses className="w-4 h-4" />
                 </span>
-                <span className="font-display font-extrabold text-base tracking-[0.12em] text-slate-950">
+                <span className="font-display font-bold text-[15px] tracking-[0.16em] text-[#0B1F22]">
                   LUMEN
                 </span>
               </div>
@@ -250,52 +362,68 @@ export function AdminLayout({
                 type="button"
                 onClick={() => setMobileNavOpen(false)}
                 aria-label="Close admin menu"
-                className="p-2 rounded-lg text-slate-500 hover:bg-slate-100 cursor-pointer"
+                className="p-2 rounded-lg text-slate-500 hover:bg-[#F1F5F5] cursor-pointer"
               >
-                <X className="w-5 h-5" />
+                <X className="w-4 h-4" />
               </button>
             </div>
 
-            <nav aria-label="Mobile admin navigation" className="flex-1 p-3 space-y-1">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                const badge = getTabBadge(item.id);
-                return (
-                  <Link
-                    key={item.id}
-                    href={item.href}
-                    onClick={() => {
-                      onClearInspectOrder?.();
-                      setMobileNavOpen(false);
-                    }}
-                    className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-lg text-sm ${
-                      active
-                        ? 'bg-[#E3F2F6] text-[#054A50] font-semibold'
-                        : 'text-slate-700 font-medium hover:bg-slate-100'
-                    }`}
-                  >
-                    <span className="flex items-center gap-2.5">
-                      <Icon className="w-4 h-4" />
-                      <span>{item.label}</span>
-                    </span>
-                    {badge !== null && (
-                      <span className="text-xs font-semibold tabular-nums text-slate-500">
-                        {badge}
-                      </span>
-                    )}
-                  </Link>
-                );
-              })}
+            <nav
+              aria-label="Mobile admin navigation"
+              className="flex-1 overflow-y-auto px-3 py-4 space-y-5"
+            >
+              {NAV_GROUPS.map((group) => (
+                <div key={group.label} className="space-y-0.5">
+                  <p className="px-3 pb-1.5 text-[11px] font-medium text-slate-400">
+                    {group.label}
+                  </p>
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active =
+                      activeTab === item.id ||
+                      (activeTab === 'promotions' && item.id === 'coupons');
+                    const badge = getTabBadge(item.id);
+                    return (
+                      <Link
+                        key={item.id}
+                        href={item.href}
+                        onClick={() => {
+                          onClearInspectOrder?.();
+                          setMobileNavOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between px-3 h-10 rounded-lg text-[13.5px] ${
+                          active
+                            ? 'bg-[#EDF5F6] text-[#054A50] font-semibold'
+                            : 'text-slate-700 font-medium hover:bg-[#F3F7F7]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Icon
+                            className={`w-[17px] h-[17px] ${
+                              active ? 'text-[#054A50]' : 'text-slate-400'
+                            }`}
+                          />
+                          <span>{item.label}</span>
+                        </span>
+                        {badge !== null && (
+                          <span className="text-[11px] font-semibold tabular-nums text-slate-500 bg-[#F1F5F5] px-1.5 py-0.5 rounded-md">
+                            {badge}
+                          </span>
+                        )}
+                      </Link>
+                    );
+                  })}
+                </div>
+              ))}
             </nav>
 
-            <div className="p-3 border-t border-slate-200 space-y-1">
+            <div className="p-3 border-t border-[#EAEFEF] space-y-1.5 bg-[#FCFCFC]">
               <Link
                 href="/"
                 onClick={() => setMobileNavOpen(false)}
-                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-medium text-slate-700 hover:bg-slate-100"
+                className="w-full flex items-center gap-2.5 px-3 h-10 rounded-lg text-[13px] font-medium text-slate-700 hover:bg-[#F1F5F5]"
               >
-                <ExternalLink className="w-4 h-4" />
+                <ExternalLink className="w-4 h-4 text-slate-400" />
                 <span>View Storefront</span>
               </Link>
               <button
@@ -304,7 +432,7 @@ export function AdminLayout({
                   setMobileNavOpen(false);
                   onSignOut();
                 }}
-                className="w-full flex items-center gap-2.5 px-3.5 py-2.5 rounded-lg text-xs font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
+                className="w-full flex items-center gap-2.5 px-3 h-10 rounded-lg text-[13px] font-semibold text-rose-700 hover:bg-rose-50 cursor-pointer"
               >
                 <LogOut className="w-4 h-4" />
                 <span>Sign Out</span>
@@ -316,35 +444,36 @@ export function AdminLayout({
 
       {/* Main Content Area */}
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* Top Admin Navbar */}
-        <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+        {/* Compact Sticky Topbar */}
+        <header className="sticky top-0 z-30 h-[64px] bg-white/95 backdrop-blur-sm border-b border-[#E5EAEA] px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileNavOpen(true)}
               aria-label="Open admin navigation"
-              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-slate-100 cursor-pointer"
+              className="lg:hidden p-2 -ml-2 rounded-lg text-slate-600 hover:bg-[#F1F5F5] cursor-pointer"
             >
               <Menu className="w-5 h-5" />
             </button>
 
             <div className="min-w-0">
-              <div className="flex items-center gap-2 text-xs text-slate-500">
-                <span>Admin</span>
-                <span aria-hidden="true">/</span>
-                <span className="font-semibold text-slate-900 truncate">{pageTitle}</span>
+              <div className="flex items-center gap-2 text-[13px] min-w-0">
+                <span className="text-slate-400 hidden sm:inline">Admin</span>
+                <span aria-hidden="true" className="text-slate-300 hidden sm:inline">
+                  /
+                </span>
+                <span className="font-semibold text-[#0B1F22] truncate">{pageTitle}</span>
               </div>
               {pageSubtitle && (
-                <p className="hidden sm:block text-xs text-slate-500 truncate">
+                <p className="hidden md:block text-[11px] text-slate-400 truncate mt-0.5">
                   {pageSubtitle}
                 </p>
               )}
             </div>
           </div>
 
-          {/* Right Navbar Controls: Notifications + Admin Profile */}
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
-            {/* Notifications Menu */}
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Store Alerts Menu */}
             <div className="relative" ref={notifRef}>
               <button
                 type="button"
@@ -354,7 +483,7 @@ export function AdminLayout({
                 }}
                 aria-label="Admin notifications"
                 aria-expanded={notificationsOpen}
-                className="relative p-2 rounded-lg border border-slate-200 bg-white text-slate-600 hover:text-slate-950 hover:border-slate-300 transition-colors cursor-pointer"
+                className="relative h-9 w-9 rounded-lg border border-[#DCE3E3] bg-white text-slate-600 hover:text-[#0B1F22] hover:border-[#B9C9CB] flex items-center justify-center transition-colors cursor-pointer"
               >
                 <Bell className="w-4 h-4" />
                 {notifications.length > 0 && (
@@ -365,20 +494,20 @@ export function AdminLayout({
               </button>
 
               {notificationsOpen && (
-                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-xl border border-slate-200 bg-white shadow-lg py-2 z-50">
-                  <div className="px-4 py-2 border-b border-slate-100 flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-950">
+                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-2xl border border-[#E5EAEA] bg-white shadow-[0_12px_36px_rgba(5,25,28,0.12)] py-2 z-50">
+                  <div className="px-4 py-2.5 border-b border-[#EAEFEF] flex items-center justify-between">
+                    <span className="text-xs font-semibold text-[#0B1F22]">
                       Store Alerts ({notifications.length})
                     </span>
-                    <span className="text-[11px] text-slate-500">Live inventory &amp; orders</span>
+                    <span className="text-[11px] text-slate-400">Inventory &amp; orders</span>
                   </div>
 
                   {notifications.length === 0 ? (
-                    <div className="px-4 py-6 text-center text-xs text-slate-500">
+                    <div className="px-4 py-7 text-center text-xs text-slate-500">
                       All inventory levels and order queues are healthy.
                     </div>
                   ) : (
-                    <div className="divide-y divide-slate-100 max-h-72 overflow-y-auto">
+                    <div className="divide-y divide-[#F0F4F4] max-h-72 overflow-y-auto">
                       {notifications.map((note) => (
                         <Link
                           key={note.id}
@@ -387,7 +516,7 @@ export function AdminLayout({
                             setNotificationsOpen(false);
                             onClearInspectOrder?.();
                           }}
-                          className="w-full px-4 py-2.5 text-left hover:bg-slate-50 transition-colors flex items-start gap-2.5"
+                          className="w-full px-4 py-3 text-left hover:bg-[#F7F9F9] transition-colors flex items-start gap-2.5"
                         >
                           {note.targetTab === 'inventory' || note.targetTab === 'products' ? (
                             <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
@@ -395,7 +524,7 @@ export function AdminLayout({
                             <Package className="w-4 h-4 text-[#054A50] shrink-0 mt-0.5" />
                           )}
                           <div className="min-w-0">
-                            <p className="text-xs font-semibold text-slate-900 truncate">
+                            <p className="text-xs font-semibold text-[#0B1F22] truncate">
                               {note.title}
                             </p>
                             <p className="text-[11px] text-slate-500 mt-0.5 truncate">
@@ -410,7 +539,7 @@ export function AdminLayout({
               )}
             </div>
 
-            {/* Admin Profile Menu */}
+            {/* Admin Profile Dropdown */}
             <div className="relative" ref={profileRef}>
               <button
                 type="button"
@@ -419,36 +548,31 @@ export function AdminLayout({
                   setNotificationsOpen(false);
                 }}
                 aria-expanded={profileMenuOpen}
-                className="flex items-center gap-2.5 pl-2 pr-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:border-slate-300 transition-colors cursor-pointer"
+                className="flex items-center gap-2 h-9 pl-1.5 pr-2.5 rounded-lg border border-[#DCE3E3] bg-white hover:border-[#B9C9CB] transition-colors cursor-pointer"
               >
-                <span className="w-7 h-7 rounded-md bg-[#054A50] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                <span className="w-6 h-6 rounded-md bg-[#054A50] text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
                   {initials || 'AD'}
                 </span>
-                <span className="hidden sm:block text-left leading-tight">
-                  <span className="block text-xs font-semibold text-slate-950 whitespace-nowrap">
-                    {admin.name}
-                  </span>
-                  <span className="block text-[11px] text-slate-500 whitespace-nowrap">
-                    {admin.roleTitle}
-                  </span>
+                <span className="hidden sm:block text-xs font-semibold text-[#0B1F22] whitespace-nowrap">
+                  {admin.name}
                 </span>
                 <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" />
               </button>
 
               {profileMenuOpen && (
-                <div className="absolute right-0 mt-2 w-60 rounded-xl border border-slate-200 bg-white shadow-lg py-2 z-50">
-                  <div className="px-4 py-2 border-b border-slate-100">
-                    <p className="text-xs font-bold text-slate-950 truncate">{admin.name}</p>
+                <div className="absolute right-0 mt-2 w-60 rounded-2xl border border-[#E5EAEA] bg-white shadow-[0_12px_36px_rgba(5,25,28,0.12)] py-2 z-50">
+                  <div className="px-4 py-2.5 border-b border-[#EAEFEF]">
+                    <p className="text-xs font-semibold text-[#0B1F22] truncate">{admin.name}</p>
                     <p className="text-[11px] text-slate-500 truncate">{admin.email}</p>
-                    <p className="text-[11px] text-slate-400 mt-0.5">Admin Session</p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">{admin.roleTitle}</p>
                   </div>
 
                   <Link
                     href="/"
                     onClick={() => setProfileMenuOpen(false)}
-                    className="w-full px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-2"
+                    className="w-full px-4 py-2 text-left text-xs font-medium text-slate-700 hover:bg-[#F7F9F9] flex items-center gap-2"
                   >
-                    <ExternalLink className="w-3.5 h-3.5" />
+                    <ExternalLink className="w-3.5 h-3.5 text-slate-400" />
                     <span>Open Storefront</span>
                   </Link>
 
@@ -469,7 +593,7 @@ export function AdminLayout({
           </div>
         </header>
 
-        {/* Main Admin Page Viewport */}
+        {/* Main Viewport */}
         <main className="flex-1 p-4 sm:p-6 lg:p-8 max-w-[1440px] w-full mx-auto">
           {children}
         </main>

@@ -2,18 +2,20 @@
 
 import { useState } from 'react';
 import {
+  AlertCircle,
   Check,
   CreditCard,
   Heart,
   Minus,
   Plus,
+  RefreshCw,
   ShieldCheck,
   ShoppingBag,
   SlidersHorizontal,
   Star,
   Truck,
 } from 'lucide-react';
-import { EyewearProduct, FrameSwatch, LensTintType } from '@/types/eyewear';
+import { EyewearProduct, FrameSwatch } from '@/types/eyewear';
 import {
   isValidPurchaseQuantity,
   resolveSwatchStock,
@@ -22,74 +24,53 @@ import {
   resolveSwatchFramePrice,
   resolveVariantSku,
 } from '@/lib/productVariants';
-import { roundCurrency } from '@/lib/quickViewPricing';
-
-export interface LensPackageOption {
-  id: string;
-  label: string;
-  subtitle: string;
-  priceAdd: number;
-  tint: LensTintType;
-}
-
-export const PDP_LENS_OPTIONS: LensPackageOption[] = [
-  {
-    id: 'single-vision',
-    label: 'Standard Clear Lenses',
-    subtitle: 'Anti-scratch 1.57 mid-index lenses included',
-    priceAdd: 0,
-    tint: 'clear',
-  },
-  {
-    id: 'blokz-blue',
-    label: 'Blokz® Blue Light Blocking',
-    subtitle: 'Filters high-energy digital blue light & UV400',
-    priceAdd: 16.95,
-    tint: 'bluelight',
-  },
-  {
-    id: 'polarized-sun',
-    label: 'Polarized Sun Tint',
-    subtitle: 'Glare-cutting outdoor polarization with UV protection',
-    priceAdd: 32.95,
-    tint: 'sun-green',
-  },
-  {
-    id: 'transitions',
-    label: 'Transitions® Gen S™',
-    subtitle: 'Clear indoors, darkens in seconds outdoors',
-    priceAdd: 49.0,
-    tint: 'transition-amber',
-  },
-];
+import {
+  formatOptionAddPrice,
+  getQuickSelectConfig,
+  roundCurrency,
+  type ProductCustomizationOption,
+} from '@/lib/productCustomizationShared';
 
 interface ProductPurchasePanelProps {
   product: EyewearProduct;
   selectedSwatch: FrameSwatch;
   onSelectSwatch: (swatch: FrameSwatch) => void;
-  selectedLens: LensPackageOption;
-  onSelectLens: (lens: LensPackageOption) => void;
+  lensOptions: ProductCustomizationOption[];
+  selectedLens: ProductCustomizationOption | null;
+  onSelectLens: (lens: ProductCustomizationOption) => void;
+  customizationLoading?: boolean;
+  customizationError?: string | null;
+  customizationNotice?: string | null;
+  onRetryCustomization?: () => void;
   isFavorite: boolean;
   onToggleFavorite: () => void;
   onAddToBag: (quantity: number) => boolean | void;
   onStartCustomizer: (quantity: number) => void;
   totalReviewsCount: number;
   remainingStock?: number;
+  recommendedCodes?: string[];
 }
 
 export function ProductPurchasePanel({
   product,
   selectedSwatch,
   onSelectSwatch,
+  lensOptions,
   selectedLens,
   onSelectLens,
+  customizationLoading = false,
+  customizationError = null,
+  customizationNotice = null,
+  onRetryCustomization,
   isFavorite,
   onToggleFavorite,
   onAddToBag,
   onStartCustomizer,
   totalReviewsCount,
   remainingStock,
+  recommendedCodes = [],
 }: ProductPurchasePanelProps) {
+  const recommendedCodeSet = new Set(recommendedCodes);
   const [quantity, setQuantity] = useState(1);
   const [addedJustNow, setAddedJustNow] = useState(false);
 
@@ -102,6 +83,9 @@ export function ProductPurchasePanel({
   const maxSelectableQty = Math.min(10, effectiveStock);
   const isOutOfStock = availableStock <= 0;
   const hasValidQuantity = isValidPurchaseQuantity(quantity, effectiveStock);
+  const optionsReady = !customizationLoading && !customizationError && lensOptions.length > 0 && Boolean(selectedLens);
+  const canQuickAdd = hasValidQuantity && optionsReady;
+  const canCustomize = hasValidQuantity && !customizationLoading && !customizationError;
 
   const variantSku = resolveVariantSku(product.sku, selectedSwatch);
   const framePrice = resolveSwatchFramePrice(product.price, selectedSwatch);
@@ -110,11 +94,15 @@ export function ProductPurchasePanel({
     typeof product.originalPrice === 'number'
       ? roundCurrency(Math.max(0.01, product.originalPrice + priceDelta))
       : undefined;
-  const unitPrice = roundCurrency(framePrice + selectedLens.priceAdd);
+  const selectedPriceAdd = selectedLens ? selectedLens.priceAdd : 0;
+  const selectedLabel = selectedLens
+    ? getQuickSelectConfig(selectedLens).pdpLabel || selectedLens.name
+    : '';
+  const unitPrice = roundCurrency(framePrice + selectedPriceAdd);
   const totalLinePrice = roundCurrency(unitPrice * quantity);
 
   const handleAdd = () => {
-    if (!hasValidQuantity) return;
+    if (!canQuickAdd) return;
     const added = onAddToBag(quantity);
     if (added === false) return;
     setAddedJustNow(true);
@@ -178,13 +166,13 @@ export function ProductPurchasePanel({
           <span className="font-display font-extrabold text-3xl text-gray-950">
             ${unitPrice.toFixed(2)}
           </span>
-          {adjustedOriginalPrice !== undefined && adjustedOriginalPrice + selectedLens.priceAdd > unitPrice && (
+          {adjustedOriginalPrice !== undefined && adjustedOriginalPrice + selectedPriceAdd > unitPrice && (
             <span className="text-base text-gray-400 line-through">
-              ${(adjustedOriginalPrice + selectedLens.priceAdd).toFixed(2)}
+              ${(adjustedOriginalPrice + selectedPriceAdd).toFixed(2)}
             </span>
           )}
           <span className="text-xs font-semibold text-[#054A50] bg-[#E3F2F6] px-2.5 py-0.5 rounded">
-            20% Off Sitewide · Code FF20
+            Free Shipping $65+
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2 mt-2 text-xs text-gray-600">
@@ -283,48 +271,108 @@ export function ProductPurchasePanel({
           </span>
           <button
             type="button"
-            disabled={!hasValidQuantity}
-            onClick={() => hasValidQuantity && onStartCustomizer(quantity)}
+            disabled={!canCustomize}
+            onClick={() => canCustomize && onStartCustomizer(quantity)}
             className="text-xs font-semibold text-[#054A50] hover:underline cursor-pointer disabled:text-gray-400 disabled:no-underline disabled:cursor-not-allowed"
           >
             Full RX &amp; Coating Builder &rarr;
           </button>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {PDP_LENS_OPTIONS.map((opt) => {
-            const active = opt.id === selectedLens.id;
-            return (
+        {customizationNotice && (
+          <div
+            role="status"
+            className="mb-2.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-medium text-amber-900"
+          >
+            {customizationNotice}
+          </div>
+        )}
+        {customizationLoading ? (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5" aria-busy="true" aria-label="Loading lens options">
+            {[0, 1, 2, 3].map((slot) => (
+              <div
+                key={slot}
+                className="h-[68px] rounded-xl border border-gray-200 bg-gray-100/80 animate-pulse"
+              />
+            ))}
+          </div>
+        ) : customizationError ? (
+          <div
+            role="alert"
+            className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 flex items-start justify-between gap-3 text-xs text-rose-800"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+              <span>{customizationError}</span>
+            </div>
+            {onRetryCustomization && (
               <button
-                key={opt.id}
                 type="button"
-                onClick={() => onSelectLens(opt)}
-                className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
-                  active
-                    ? 'border-[#054A50] bg-[#E3F2F6]/50 ring-1 ring-[#054A50]'
-                    : 'border-gray-200 bg-white hover:border-gray-400'
-                }`}
+                onClick={onRetryCustomization}
+                className="inline-flex items-center gap-1 font-bold text-rose-900 hover:underline shrink-0 cursor-pointer"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-gray-950">{opt.label}</span>
-                  <span className="text-xs font-semibold text-[#054A50] tabular-nums shrink-0">
-                    {opt.priceAdd === 0 ? 'Included' : `+$${opt.priceAdd.toFixed(2)}`}
-                  </span>
-                </div>
-                <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
-                  {opt.subtitle}
-                </p>
+                <RefreshCw className="w-3.5 h-3.5" />
+                Retry
               </button>
-            );
-          })}
-        </div>
+            )}
+          </div>
+        ) : lensOptions.length === 0 ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs text-amber-900">
+            No quick-select lens packages are currently available for this frame. You can still configure custom lenses in the full builder.
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {lensOptions.map((opt) => {
+              const cfg = getQuickSelectConfig(opt);
+              const label = cfg.pdpLabel || opt.name;
+              const subtitle = cfg.subtitle || opt.description;
+              const active = selectedLens?.code === opt.code;
+              return (
+                <button
+                  key={opt.code}
+                  type="button"
+                  onClick={() => onSelectLens(opt)}
+                  className={`p-3 rounded-xl border text-left transition-all cursor-pointer ${
+                    active
+                      ? 'border-[#054A50] bg-[#E3F2F6]/50 ring-1 ring-[#054A50]'
+                      : 'border-gray-200 bg-white hover:border-gray-400'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-gray-950 truncate">{label}</span>
+                    <span className="text-xs font-semibold text-[#054A50] tabular-nums shrink-0">
+                      {formatOptionAddPrice(opt.priceAdd)}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-500 mt-0.5 leading-snug">
+                    {subtitle}
+                  </p>
+                  {(opt.badge || recommendedCodeSet.has(opt.code)) && (
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                      {recommendedCodeSet.has(opt.code) && (
+                        <span className="inline-block text-[10px] font-bold uppercase tracking-wider text-emerald-800 bg-emerald-50 border border-emerald-200 px-1.5 py-0.5 rounded">
+                          Recommended
+                        </span>
+                      )}
+                      {opt.badge && (
+                        <span className="inline-block text-[10px] font-bold uppercase tracking-wider text-[#054A50] bg-[#E3F2F6] px-1.5 py-0.5 rounded">
+                          {opt.badge}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       <div className="pt-1 space-y-2.5">
         <div className="flex items-center gap-2.5">
           <button
             type="button"
-            disabled={!hasValidQuantity}
-            onClick={() => hasValidQuantity && onStartCustomizer(quantity)}
+            disabled={!canCustomize}
+            onClick={() => canCustomize && onStartCustomizer(quantity)}
             className="flex-1 h-12 rounded-full bg-[#054A50] text-white text-sm font-bold hover:bg-[#03373C] active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer px-6 shadow-sm disabled:bg-gray-200 disabled:text-gray-500 disabled:hover:bg-gray-200 disabled:active:scale-100 disabled:cursor-not-allowed"
           >
             <SlidersHorizontal className="w-4 h-4" />
@@ -333,6 +381,10 @@ export function ProductPurchasePanel({
                 ? 'Out of Stock'
                 : effectiveStock <= 0
                 ? 'Max Stock in Bag'
+                : customizationLoading
+                ? 'Loading Lens Options...'
+                : customizationError
+                ? 'Lens Builder Unavailable'
                 : 'Select Lenses & Prescription'}
             </span>
           </button>
@@ -383,7 +435,7 @@ export function ProductPurchasePanel({
 
           <button
             type="button"
-            disabled={!hasValidQuantity}
+            disabled={!canQuickAdd}
             onClick={handleAdd}
             className={`flex-1 h-11 rounded-full border text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap px-4 disabled:border-gray-200 disabled:bg-gray-100 disabled:text-gray-400 disabled:hover:bg-gray-100 disabled:cursor-not-allowed ${
               addedJustNow
@@ -399,6 +451,12 @@ export function ProductPurchasePanel({
                   ? 'Max Stock in Bag'
                   : `Only ${effectiveStock} Available`}
               </span>
+            ) : !optionsReady ? (
+              <span>
+                {customizationLoading
+                  ? 'Loading Lens Pricing...'
+                  : 'Quick Add Unavailable'}
+              </span>
             ) : addedJustNow ? (
               <>
                 <Check className="w-4 h-4" />
@@ -408,7 +466,7 @@ export function ProductPurchasePanel({
               <>
                 <ShoppingBag className="w-3.5 h-3.5" />
                 <span className="tabular-nums">
-                  Quick Add ({selectedLens.label.split(' ')[0]}) &mdash; $
+                  Quick Add ({selectedLabel.split(' ')[0]}) &mdash; $
                   {totalLinePrice.toFixed(2)}
                 </span>
               </>
@@ -442,7 +500,7 @@ export function ProductPurchasePanel({
           <div>
             <p className="font-semibold text-gray-900">{product.deliveryNote}</p>
             <p className="text-gray-600">
-              Free standard shipping on orders $65+. Express Delivery available for Dec. 24 arrival.
+              Free standard shipping on orders $65+. Express Delivery upgrades are available at checkout.
             </p>
           </div>
         </div>

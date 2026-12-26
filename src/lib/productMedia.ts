@@ -288,9 +288,18 @@ export interface ImageDisplayOptions {
   preferSwatch?: boolean;
 }
 
+export type StorefrontGalleryImageSource = 'variant' | 'product';
+
+export interface StorefrontGalleryImage {
+  asset: ProductImageAsset;
+  source: StorefrontGalleryImageSource;
+}
+
 export interface StorefrontGalleryResolution {
   source: 'variant' | 'product' | 'none';
   images: ProductImageAsset[];
+  /** Per-image origin matching `images` in the same order. */
+  entries: StorefrontGalleryImage[];
   /** Main product gallery assets to fall back to if every variant image fails to load. */
   fallbackImages: ProductImageAsset[];
 }
@@ -320,6 +329,19 @@ function getSwatchGalleryAssets(
   }
 
   return [];
+}
+
+function appendUniqueGalleryEntries(
+  target: StorefrontGalleryImage[],
+  seenUrls: Set<string>,
+  assets: ProductImageAsset[],
+  source: StorefrontGalleryImageSource
+): void {
+  for (const asset of assets) {
+    if (seenUrls.has(asset.url)) continue;
+    seenUrls.add(asset.url);
+    target.push({ asset, source });
+  }
 }
 
 /**
@@ -380,7 +402,8 @@ export function resolveProductDisplayImage(
 /**
  * Shared gallery resolver for Product Detail Page.
  * - When `useVariantGallery` is true and the selected swatch has its own images,
- *   returns that variant's gallery with the main product gallery as fallback.
+ *   returns that variant's gallery first (cover promoted first), followed by
+ *   deduplicated main product images (main cover order preserved).
  * - Otherwise returns the main product gallery (cover promoted first).
  * - Only falls back to swatch images when no main product gallery exists at all.
  */
@@ -393,25 +416,41 @@ export function resolveStorefrontGallery(
   const swatchImages = getSwatchGalleryAssets(product, swatch);
 
   if (options.useVariantGallery && swatchImages.length > 0) {
+    const entries: StorefrontGalleryImage[] = [];
+    const seenUrls = new Set<string>();
+    appendUniqueGalleryEntries(entries, seenUrls, swatchImages, 'variant');
+    appendUniqueGalleryEntries(entries, seenUrls, productImages, 'product');
+
     return {
       source: 'variant',
-      images: swatchImages,
+      images: entries.map((entry) => entry.asset),
+      entries,
       fallbackImages: productImages,
     };
   }
 
   if (productImages.length > 0) {
+    const entries: StorefrontGalleryImage[] = [];
+    const seenUrls = new Set<string>();
+    appendUniqueGalleryEntries(entries, seenUrls, productImages, 'product');
+
     return {
       source: 'product',
-      images: productImages,
+      images: entries.map((entry) => entry.asset),
+      entries,
       fallbackImages: swatchImages,
     };
   }
 
   if (swatchImages.length > 0) {
+    const entries: StorefrontGalleryImage[] = [];
+    const seenUrls = new Set<string>();
+    appendUniqueGalleryEntries(entries, seenUrls, swatchImages, 'variant');
+
     return {
       source: 'variant',
-      images: swatchImages,
+      images: entries.map((entry) => entry.asset),
+      entries,
       fallbackImages: [],
     };
   }
@@ -419,14 +458,15 @@ export function resolveStorefrontGallery(
   return {
     source: 'none',
     images: [],
+    entries: [],
     fallbackImages: [],
   };
 }
 
 /**
  * Resolves the ordered gallery images for a selected frame color swatch:
- * swatch.images (cover promoted first) -> swatch.coverImageUrl -> product-level
- * fallback gallery -> [] (caller renders interactive SVG studio views).
+ * swatch.images (cover promoted first) + deduplicated main product images ->
+ * product-level fallback gallery -> [] (caller renders interactive SVG studio views).
  */
 export function resolveGalleryImagesForSwatch(
   product?: Partial<ProductMediaSource> | null,

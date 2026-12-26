@@ -30,6 +30,9 @@ interface CheckoutOrderSummaryProps {
   items: CartItem[];
   serverLineItems?: OrderPreviewLineItem[];
   totals: CheckoutTotals;
+  promotionSource?: 'coupon' | 'automatic' | null;
+  appliedPromotionTitle?: string | null;
+  appliedPromotionScope?: 'store' | 'products' | 'variants' | null;
   shippingMethodId: ShippingMethodId;
   externalPromoFeedback?: { type: 'success' | 'error'; text: string } | null;
   onApplyPromoCode: (code: string | null, rule?: AppliedPromoRule | null) => void;
@@ -42,6 +45,9 @@ export function CheckoutOrderSummary({
   items,
   serverLineItems,
   totals,
+  promotionSource = null,
+  appliedPromotionTitle = null,
+  appliedPromotionScope = null,
   shippingMethodId,
   externalPromoFeedback = null,
   onApplyPromoCode,
@@ -171,6 +177,18 @@ export function CheckoutOrderSummary({
                 </div>
               </div>
 
+              {item.warning && (
+                <div
+                  role="alert"
+                  className={
+                    item.warning.code === 'PRICE_CHANGED'
+                      ? 'mt-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-medium text-amber-900'
+                      : 'mt-2 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-[11px] font-medium text-rose-800'
+                  }
+                >
+                  {item.warning.message}
+                </div>
+              )}
               <div className="mt-2 space-y-1 text-[11px] text-gray-600 bg-[#F8FAFB] rounded-lg px-2.5 py-2 border border-gray-200/70">
                 <p>
                   <span className="font-semibold text-gray-800">Lens Type:</span>{' '}
@@ -222,14 +240,35 @@ export function CheckoutOrderSummary({
   const renderTotalsAndPromo = () => (
     <div className="space-y-4">
       {/* Promo Code */}
-      <div className="pt-4 border-t border-gray-200">
+      <div className="pt-4 border-t border-gray-200 space-y-2.5">
+        {promotionSource === 'automatic' && totals.discountAmount > 0 && (
+          <div className="flex items-center justify-between text-xs bg-[#EBF7F4] border border-emerald-200 rounded-lg px-3 py-2.5">
+            <div className="flex items-center gap-2 text-emerald-900 font-medium">
+              <Tag className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
+              <span>
+                <strong className="font-bold">
+                  {appliedPromotionTitle || 'Automatic Offer'}
+                </strong>{' '}
+                applied automatically ({formatPromoDiscountTag(totals.discountType, totals.discountValue)}
+                {appliedPromotionScope && appliedPromotionScope !== 'store'
+                  ? ' eligible items'
+                  : ''}
+                )
+              </span>
+            </div>
+          </div>
+        )}
         {totals.appliedPromoCode ? (
           <div className="flex items-center justify-between text-xs bg-[#EBF7F4] border border-emerald-200 rounded-lg px-3 py-2.5">
             <div className="flex items-center gap-2 text-emerald-900 font-medium">
               <Tag className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
               <span>
                 Promo <strong className="font-bold">{totals.appliedPromoCode}</strong> applied (
-                {formatPromoDiscountTag(totals.discountType, totals.discountValue)})
+                {formatPromoDiscountTag(totals.discountType, totals.discountValue)}
+                {appliedPromotionScope && appliedPromotionScope !== 'store'
+                  ? ' eligible items'
+                  : ''}
+                )
               </span>
             </div>
             <button
@@ -261,7 +300,7 @@ export function CheckoutOrderSummary({
                   setPromoInput(e.target.value);
                   if (promoFeedback) setPromoFeedback(null);
                 }}
-                placeholder="Enter promo code (FF20)"
+                placeholder="Enter promo code"
                 className="flex-1 h-10 px-3 rounded-lg border border-gray-300 bg-white text-xs text-gray-900 placeholder:text-gray-400 focus:outline-none focus:border-[#054A50] disabled:bg-gray-100"
               />
               <button
@@ -282,7 +321,7 @@ export function CheckoutOrderSummary({
               </p>
             ) : (
               <p className="text-[11px] text-gray-500">
-                Use code <strong className="text-gray-800">FF20</strong> for 20% off Friends &amp; Family savings.
+                Eligible automatic offers apply at checkout. One promotion per order.
               </p>
             )}
           </form>
@@ -301,8 +340,11 @@ export function CheckoutOrderSummary({
         {totals.discountAmount > 0 && (
           <div className="flex items-center justify-between text-emerald-700">
             <span>
-              Discount ({totals.appliedPromoCode} ·{' '}
-              {formatPromoDiscountTag(totals.discountType, totals.discountValue)})
+              Discount (
+              {promotionSource === 'automatic'
+                ? appliedPromotionTitle || 'Automatic Offer'
+                : totals.appliedPromoCode}{' '}
+              · {formatPromoDiscountTag(totals.discountType, totals.discountValue)})
             </span>
             <span className="font-semibold tabular-nums">
               -${totals.discountAmount.toFixed(2)}

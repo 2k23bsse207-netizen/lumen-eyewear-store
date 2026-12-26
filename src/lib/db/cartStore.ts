@@ -5,11 +5,12 @@ import {
   computeCartUpdateQtyMutation,
   isValidLineId,
   mergeCartLines,
-  repriceCartLines,
+  repriceCartLinesWithWarnings,
   toCheckoutDraftDto,
   toStoredCheckoutDraft,
   toStoredCustomization,
 } from '@/lib/api/cartService';
+import { loadCustomizationCatalog } from '@/lib/api/customizationResolver';
 import { toCartDto, type CartDto } from '@/lib/api/dto/cart';
 import { toProductDto, type ProductRecord } from '@/lib/api/dto/product';
 import { normalizePromoCode } from '@/lib/api/promoPricing';
@@ -153,13 +154,22 @@ async function hydrateCart(cart: ICart & { _id?: Types.ObjectId }): Promise<Cart
   const { recordMap, dtoMap } = await fetchProductRecordsByObjectIds(
     cart.items.map((item) => item.productId)
   );
-  const repricedItems = repriceCartLines(cart.items, dtoMap);
+  if (cart.items.length === 0) {
+    return toCartDto(cart, recordMap);
+  }
+  const catalog = await loadCustomizationCatalog();
+  const { items: repricedItems, warningsByLineKey } = repriceCartLinesWithWarnings(
+    cart.items,
+    dtoMap,
+    catalog
+  );
   return toCartDto(
     {
       ...cart,
       items: repricedItems,
     },
-    recordMap
+    recordMap,
+    warningsByLineKey
   );
 }
 
@@ -195,11 +205,13 @@ export const mongoCartStore: CartStore = {
       cart.expiresAt = undefined;
     }
 
+    const catalog = await loadCustomizationCatalog();
     const nextItems = computeCartAddMutation({
       existingLines: cart.items.map(toPlainCartItem),
       input,
       product: productDto,
       productObjectId: new Types.ObjectId(String(productDoc._id)),
+      catalog,
     });
 
     cart.items = nextItems;
@@ -222,11 +234,13 @@ export const mongoCartStore: CartStore = {
       plainLines.map((line) => line.productId)
     );
 
+    const catalog = await loadCustomizationCatalog();
     const nextItems = computeCartUpdateQtyMutation({
       existingLines: plainLines,
       lineId,
       input,
       productsByObjectId: dtoMap,
+      catalog,
     });
 
     cart.items = nextItems;
@@ -389,10 +403,12 @@ export const mongoCartStore: CartStore = {
     ];
     const { dtoMap } = await fetchProductRecordsByObjectIds(allProductIds);
 
+    const catalog = await loadCustomizationCatalog();
     userCart.items = mergeCartLines({
       targetLines: existingUserLines,
       sourceLines: guestLines,
       productsByObjectId: dtoMap,
+      catalog,
     });
 
     if (!userCart.promoCode && guestCart.promoCode) {
@@ -455,10 +471,12 @@ export const mongoCartStore: CartStore = {
       });
     }
 
+    const catalog = await loadCustomizationCatalog();
     cart.items = mergeCartLines({
       targetLines: existingLines,
       sourceLines,
       productsByObjectId: dtoMap,
+      catalog,
     });
 
     if (!cart.promoCode && input.promoCode) {

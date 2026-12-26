@@ -5,12 +5,18 @@ import { ApiError } from '@/lib/api/response';
 import {
   computeStoredLineUnitPrice,
   toStoredCustomization,
+  validatePrescriptionAgainstCatalog,
 } from '@/lib/api/cartService';
+import type { CustomizationCatalog } from '@/lib/api/customizationResolver';
 import { toOrderDto, type OrderDtoOptions } from '@/lib/api/dto/order';
 import { toSwatchDto } from '@/lib/api/dto/product';
 import {
   evaluatePromotion,
   normalizePromoCode,
+  resolveServerCustomizationPricing,
+  resolveServerCustomizationPricingWithCatalog,
+  selectBestAutomaticPromotion,
+  type EligiblePromoLine,
   type PromotionRecord,
 } from '@/lib/api/promoPricing';
 import { hasVariantStock, resolveProductStock, resolveSwatchStock } from '@/lib/cartStock';
@@ -341,9 +347,12 @@ export function computeOrderSnapshot(params: {
   cartItems: ICartItem[];
   cartPromoCode?: string | null;
   productsByObjectId: Map<string, EyewearProduct>;
+  sourceIdByObjectId?: Map<string, string>;
   promoRecord: PromotionRecord | null;
+  automaticPromotions?: PromotionRecord[];
   hasPriorOrder: boolean;
   input: PlaceOrderInput;
+  catalog?: CustomizationCatalog;
   now?: Date;
 }): ComputedOrderSnapshot {
   const {
@@ -351,9 +360,12 @@ export function computeOrderSnapshot(params: {
     cartItems,
     cartPromoCode,
     productsByObjectId,
+    sourceIdByObjectId,
     promoRecord,
+    automaticPromotions = [],
     hasPriorOrder,
     input,
+    catalog,
     now = new Date(),
   } = params;
 
@@ -362,6 +374,7 @@ export function computeOrderSnapshot(params: {
   }
 
   const orderItems: IOrderItemSnapshot[] = [];
+  const eligiblePromoLines: EligiblePromoLine[] = [];
   const deductionByProductId = new Map<
     string,
     {
@@ -393,9 +406,69 @@ export function computeOrderSnapshot(params: {
       );
     }
 
-    const unitPrice = roundCurrency(computeStoredLineUnitPrice(product, line));
+    if (catalog && line.customization?.prescriptionData) {
+      validatePrescriptionAgainstCatalog(
+        catalog,
+        line.customization.usageId,
+        line.customization.prescriptionData
+      );
+    }
+
+    const customPreviewInput = line.customization
+      ? {
+          productId: product.id,
+          swatchId: line.swatchId,
+          quantity: line.quantity,
+          entrySource: 'customizer' as const,
+          lensOption: line.lensOption,
+          customization: {
+            configKey: line.customization.configKey,
+            usageId: line.customization.usageId,
+            lensTypeId: line.customization.lensTypeId,
+            lensTypeLabel: line.customization.lensTypeLabel,
+            ...(line.customization.tintColor
+              ? { tintColor: line.customization.tintColor }
+              : {}),
+            lensIndexId: line.customization.lensIndexId,
+            lensIndexLabel: line.customization.lensIndexLabel,
+            coatingId: line.customization.coatingId,
+            coatingLabel: line.customization.coatingLabel,
+            isPolarized: line.customization.isPolarized,
+            insideEngraving: line.customization.engraving?.insideEnabled,
+            outsideEngraving: line.customization.engraving?.outsideEnabled,
+            ...(line.customization.engraving
+              ? { engraving: { ...line.customization.engraving } }
+              : {}),
+            extraAddOnIds: line.customization.extraAddOns,
+            enhancementsSummary: line.customization.enhancementsSummary,
+          },
+        }
+      : undefined;
+
+    const serverCustomPricing = customPreviewInput
+      ? catalog
+        ? resolveServerCustomizationPricingWithCatalog(catalog, product, customPreviewInput)
+        : resolveServerCustomizationPricing(product, customPreviewInput)
+      : undefined;
+
+    const unitPrice = serverCustomPricing
+      ? serverCustomPricing.unitPrice
+      : roundCurrency(computeStoredLineUnitPrice(product, line, catalog));
     const lineTotal = roundCurrency(unitPrice * line.quantity);
     subtotal = roundCurrency(subtotal + lineTotal);
+
+    const aliases = [
+      product.id,
+      product.slug,
+      productObjIdStr,
+      sourceIdByObjectId?.get(productObjIdStr),
+    ].filter((v): v is string => Boolean(v));
+    eligiblePromoLines.push({
+      productId: product.id,
+      productAliases: aliases,
+      swatchId: swatch.id,
+      lineTotal,
+    });
 
     // Variant-tracked products deduct per colour; pooled products share one bucket.
     const perColour = hasVariantStock(product);
@@ -415,37 +488,40 @@ export function computeOrderSnapshot(params: {
     }
 
     const storedCustomization = line.customization
-      ? toStoredCustomization({
-          configKey: line.customization.configKey,
-          usageId: line.customization.usageId,
-          usageLabel: line.customization.usageLabel,
-          ...(line.customization.lensTypeId
-            ? { lensTypeId: line.customization.lensTypeId }
-            : {}),
-          lensTypeLabel: line.customization.lensTypeLabel,
-          ...(line.customization.tintColor
-            ? { tintColor: line.customization.tintColor }
-            : {}),
-          ...(line.customization.lensIndexId
-            ? { lensIndexId: line.customization.lensIndexId }
-            : {}),
-          lensIndexLabel: line.customization.lensIndexLabel,
-          ...(line.customization.coatingId
-            ? { coatingId: line.customization.coatingId }
-            : {}),
-          coatingLabel: line.customization.coatingLabel,
-          isPolarized: line.customization.isPolarized,
-          ...(line.customization.engraving
-            ? { engraving: line.customization.engraving }
-            : {}),
-          extraAddOnIds: line.customization.extraAddOns,
-          prescriptionSummary: line.customization.prescriptionSummary,
-          ...(line.customization.prescriptionData
-            ? { prescriptionData: line.customization.prescriptionData }
-            : {}),
-          enhancementsSummary: line.customization.enhancementsSummary,
-          breakdown: line.customization.breakdown,
-        })
+      ? toStoredCustomization(
+          {
+            configKey: line.customization.configKey,
+            usageId: line.customization.usageId,
+            usageLabel: line.customization.usageLabel,
+            ...(line.customization.lensTypeId
+              ? { lensTypeId: line.customization.lensTypeId }
+              : {}),
+            lensTypeLabel: line.customization.lensTypeLabel,
+            ...(line.customization.tintColor
+              ? { tintColor: line.customization.tintColor }
+              : {}),
+            ...(line.customization.lensIndexId
+              ? { lensIndexId: line.customization.lensIndexId }
+              : {}),
+            lensIndexLabel: line.customization.lensIndexLabel,
+            ...(line.customization.coatingId
+              ? { coatingId: line.customization.coatingId }
+              : {}),
+            coatingLabel: line.customization.coatingLabel,
+            isPolarized: line.customization.isPolarized,
+            ...(line.customization.engraving
+              ? { engraving: line.customization.engraving }
+              : {}),
+            extraAddOnIds: line.customization.extraAddOns,
+            prescriptionSummary: line.customization.prescriptionSummary,
+            ...(line.customization.prescriptionData
+              ? { prescriptionData: line.customization.prescriptionData }
+              : {}),
+            enhancementsSummary: line.customization.enhancementsSummary,
+            breakdown: line.customization.breakdown,
+          },
+          serverCustomPricing
+        )
       : undefined;
 
     const resolvedSnapshotImageUrl =
@@ -507,7 +583,7 @@ export function computeOrderSnapshot(params: {
     }
   }
 
-  // Determine effective promo code and validate strictly on the server
+  // Determine effective promo code and validate strictly on the server (never stack)
   const rawPromo =
     input.promoCode !== undefined ? input.promoCode : cartPromoCode ?? null;
   const trimmedPromo = rawPromo?.trim() || '';
@@ -515,6 +591,7 @@ export function computeOrderSnapshot(params: {
   let appliedPromoCode: string | null = null;
   let discountAmount = 0;
   let requiresPromoUsageIncrement = false;
+  let appliedMaxRedemptions: number | null = null;
 
   if (trimmedPromo.length > 0) {
     const normalized = normalizePromoCode(trimmedPromo);
@@ -523,6 +600,7 @@ export function computeOrderSnapshot(params: {
     const promoEval = evaluatePromotion(matchedPromo, {
       rawCode: trimmedPromo,
       subtotal,
+      items: eligiblePromoLines,
       isAuthenticated: owner.type === 'user',
       hasPriorOrder,
       now,
@@ -534,10 +612,24 @@ export function computeOrderSnapshot(params: {
 
     appliedPromoCode = promoEval.normalizedCode;
     discountAmount = promoEval.discountAmount;
-    requiresPromoUsageIncrement = Boolean(
-      matchedPromo && typeof matchedPromo.maxRedemptions === 'number'
-    );
+    appliedMaxRedemptions = matchedPromo?.maxRedemptions ?? null;
+    requiresPromoUsageIncrement = Boolean(matchedPromo);
+  } else if (automaticPromotions.length > 0) {
+    const autoWinner = selectBestAutomaticPromotion(automaticPromotions, {
+      subtotal,
+      items: eligiblePromoLines,
+      isAuthenticated: owner.type === 'user',
+      hasPriorOrder,
+      now,
+    });
+    if (autoWinner && autoWinner.result.valid && autoWinner.result.normalizedCode) {
+      appliedPromoCode = autoWinner.result.normalizedCode;
+      discountAmount = autoWinner.result.discountAmount;
+      appliedMaxRedemptions = autoWinner.promo.maxRedemptions ?? null;
+      requiresPromoUsageIncrement = true;
+    }
   }
+  void appliedMaxRedemptions;
 
   const shippingOption = SHIPPING_METHODS.find((m) => m.id === input.shippingMethodId);
   if (!shippingOption) {

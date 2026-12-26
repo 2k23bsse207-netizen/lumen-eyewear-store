@@ -12,7 +12,13 @@ import {
 
 function resolveAdminTab(pathname: string | null): AdminNavTab {
   if (!pathname) return 'dashboard';
+  if (pathname.startsWith('/admin/analytics')) return 'analytics';
   if (pathname.startsWith('/admin/products')) return 'products';
+  if (pathname.startsWith('/admin/customization')) return 'customization';
+  if (pathname.startsWith('/admin/discounts')) return 'discounts';
+  if (pathname.startsWith('/admin/coupons')) return 'coupons';
+  if (pathname.startsWith('/admin/promotions')) return 'coupons';
+  if (pathname.startsWith('/admin/campaigns')) return 'campaigns';
   if (pathname.startsWith('/admin/inventory')) return 'inventory';
   if (pathname.startsWith('/admin/orders')) return 'orders';
   if (pathname.startsWith('/admin/customers')) return 'customers';
@@ -55,9 +61,9 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
 
   if (!adminHydrated || !currentAdmin) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#F8FAFB] px-4">
-        <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-          {!adminHydrated ? 'Loading Lumen Admin Console...' : 'Redirecting to Admin Sign In...'}
+      <div className="min-h-screen flex items-center justify-center bg-[#F7F9F9] px-4">
+        <div className="w-full max-w-sm rounded-2xl border border-[#E5EAEA] bg-white p-10 text-center text-[13px] text-slate-500 shadow-[0_4px_24px_rgba(5,25,28,0.04)]">
+          {!adminHydrated ? 'Loading Lumen Admin...' : 'Redirecting to sign in...'}
         </div>
       </div>
     );
@@ -87,8 +93,20 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
   ];
 
   const pageTitle =
-    activeTab === 'products'
+    activeTab === 'analytics'
+      ? 'Analytics'
+      : activeTab === 'products'
       ? 'Products'
+      : activeTab === 'customization'
+      ? 'Customization'
+      : activeTab === 'discounts'
+      ? 'Discounts'
+      : activeTab === 'coupons'
+      ? 'Coupons'
+      : activeTab === 'promotions'
+      ? 'Coupons'
+      : activeTab === 'campaigns'
+      ? 'Campaigns'
       : activeTab === 'inventory'
       ? 'Inventory'
       : activeTab === 'orders'
@@ -102,7 +120,6 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
       admin={currentAdmin}
       activeTab={activeTab}
       pageTitle={pageTitle}
-      pageSubtitle="Lumen Store Operations"
       lowStockCount={analytics?.kpis.lowStockProducts ?? 0}
       pendingOrdersCount={pendingOrdersCount}
       notifications={notifications}

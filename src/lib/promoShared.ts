@@ -1,8 +1,10 @@
 import type { ShippingMethodOption } from '@/lib/checkout';
-import { QUICK_VIEW_LENS_OPTIONS } from '@/lib/quickViewPricing';
+import { resolveQuickSelectLensOption } from '@/lib/quickViewPricing';
+import type { PromotionScope, PromotionType } from '@/types/promotion';
 import type {
   CartItem,
   CoatingId,
+  EngravingConfig,
   LensIndexId,
   LensTypeId,
   LensUsageId,
@@ -15,6 +17,7 @@ export interface PreviewCustomizationInput {
   usageId: LensUsageId | string;
   lensTypeId?: LensTypeId | string;
   lensTypeLabel?: string;
+  tintColor?: string;
   lensIndexId?: LensIndexId | string;
   lensIndexLabel?: string;
   coatingId?: CoatingId | string;
@@ -22,6 +25,7 @@ export interface PreviewCustomizationInput {
   isPolarized?: boolean;
   insideEngraving?: boolean;
   outsideEngraving?: boolean;
+  engraving?: EngravingConfig;
   extraAddOnIds?: string[];
   enhancementsSummary?: string[];
   configKey?: string;
@@ -47,6 +51,11 @@ export interface PromoValidationResult {
   minSubtotal: number | null;
   firstOrderOnly: boolean;
   message: string;
+  promotionType?: PromotionType | null;
+  scope?: PromotionScope | null;
+  eligibleSubtotal?: number;
+  isAutomatic?: boolean;
+  title?: string;
 }
 
 export interface OrderPreviewLineItem {
@@ -73,6 +82,11 @@ export interface OrderPreviewResult {
   remainingForFreeShipping: number;
   promoValid: boolean | null;
   promoMessage: string | null;
+  promotionSource?: 'coupon' | 'automatic' | null;
+  appliedPromotionTitle?: string | null;
+  appliedPromotionScope?: PromotionScope | null;
+  eligibleSubtotal?: number;
+  autoPromoSuppressed?: boolean;
   stockValidation: {
     valid: boolean;
     errors: string[];
@@ -97,13 +111,17 @@ export function serializeCartItemsForPreview(items: CartItem[]): PreviewItemInpu
           usageId: item.customization.usageId,
           lensTypeId: item.customization.lensTypeId,
           lensTypeLabel: item.customization.lensTypeLabel,
+          ...(item.customization.tintColor ? { tintColor: item.customization.tintColor } : {}),
           lensIndexId: item.customization.lensIndexId,
           lensIndexLabel: item.customization.lensIndexLabel,
           coatingId: item.customization.coatingId,
           coatingLabel: item.customization.coatingLabel,
           isPolarized: item.customization.isPolarized,
-          insideEngraving: item.customization.insideEngraving,
-          outsideEngraving: item.customization.outsideEngraving,
+          insideEngraving:
+            item.customization.engraving?.insideEnabled ?? item.customization.insideEngraving,
+          outsideEngraving:
+            item.customization.engraving?.outsideEnabled ?? item.customization.outsideEngraving,
+          ...(item.customization.engraving ? { engraving: { ...item.customization.engraving } } : {}),
           extraAddOnIds: item.customization.extraAddOnIds,
           enhancementsSummary: item.customization.enhancementsSummary,
           configKey: item.customization.configKey,
@@ -111,9 +129,18 @@ export function serializeCartItemsForPreview(items: CartItem[]): PreviewItemInpu
       };
     }
 
-    const qvMatch = QUICK_VIEW_LENS_OPTIONS.find(
-      (opt) => opt.label === item.lensOption || opt.id === item.lensOption
-    );
+    if (item.quickViewOptionId) {
+      return {
+        productId: item.product.id,
+        swatchId: item.swatch.id,
+        quantity: item.quantity,
+        entrySource: 'quick-view',
+        quickViewOptionId: item.quickViewOptionId,
+        lensOption: item.lensOption,
+      };
+    }
+
+    const qvMatch = resolveQuickSelectLensOption(item.lensOption);
     if (qvMatch) {
       return {
         productId: item.product.id,

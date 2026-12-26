@@ -6,6 +6,7 @@ import { toProductDto, type ProductRecord } from '@/lib/api/dto/product';
 import { ApiError } from '@/lib/api/response';
 import {
   applyMediaReorderAndMetadata,
+  toPlainImageAsset,
   type AdminMediaStore,
   type MediaReorderParsed,
   type MediaTargetLookup,
@@ -40,14 +41,14 @@ export const mongoAdminMediaStore: AdminMediaStore = {
         productId: String(record._id),
         product: dto,
         swatchId,
-        currentAssets: (swatch.images ?? []).map((img) => ({ ...img })),
+        currentAssets: (swatch.images ?? []).map((img) => toPlainImageAsset(img)),
       };
     }
 
     return {
       productId: String(record._id),
       product: dto,
-      currentAssets: (record.galleryImages ?? []).map((img) => ({ ...img })),
+      currentAssets: (record.galleryImages ?? []).map((img) => toPlainImageAsset(img)),
     };
   },
 
@@ -68,8 +69,8 @@ export const mongoAdminMediaStore: AdminMediaStore = {
       }
       const swatch = existing.swatches[swatchIdx]!;
       const nextImages: StoredProductImageAsset[] = [
-        ...(swatch.images ?? []),
-        ...assets,
+        ...(swatch.images ?? []).map((img) => toPlainImageAsset(img)),
+        ...assets.map((img) => toPlainImageAsset(img)),
       ].map((img, idx) => ({ ...img, sortOrder: idx }));
       swatch.images = nextImages;
 
@@ -83,8 +84,8 @@ export const mongoAdminMediaStore: AdminMediaStore = {
       existing.markModified('swatches');
     } else {
       const nextGallery: StoredProductImageAsset[] = [
-        ...(existing.galleryImages ?? []),
-        ...assets,
+        ...(existing.galleryImages ?? []).map((img) => toPlainImageAsset(img)),
+        ...assets.map((img) => toPlainImageAsset(img)),
       ].map((img, idx) => ({ ...img, sortOrder: idx }));
       existing.galleryImages = nextGallery;
       existing.images = nextGallery.map((img) => img.url);
@@ -188,7 +189,7 @@ export const mongoAdminMediaStore: AdminMediaStore = {
       removedStorageKey = target.storageKey;
       const nextImages = current
         .filter((img) => img.id !== assetId)
-        .map((img, idx) => ({ ...img, sortOrder: idx }));
+        .map((img, idx) => ({ ...toPlainImageAsset(img), sortOrder: idx }));
       swatch.images = nextImages;
 
       if (swatch.coverImageId === assetId) {
@@ -204,7 +205,7 @@ export const mongoAdminMediaStore: AdminMediaStore = {
       removedStorageKey = target.storageKey;
       const nextGallery = current
         .filter((img) => img.id !== assetId)
-        .map((img, idx) => ({ ...img, sortOrder: idx }));
+        .map((img, idx) => ({ ...toPlainImageAsset(img), sortOrder: idx }));
       existing.galleryImages = nextGallery;
       existing.images = nextGallery.map((img) => img.url);
 

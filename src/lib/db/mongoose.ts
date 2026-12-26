@@ -3,7 +3,7 @@ import { assertServerRuntime, getServerEnv } from '@/config/serverEnv';
 
 interface MongooseCache {
   conn: Mongoose | null;
-  promise: Promise<Mongoose> | null;
+  promise: Promise<void> | null;
 }
 
 declare global {
@@ -27,12 +27,16 @@ export class DatabaseConnectionError extends Error {
 /**
  * Establishes or reuses a cached Mongoose connection across Next.js
  * hot reloads and route handler invocations.
+ *
+ * Intentionally resolves to `void` (including the cached promise itself) so
+ * awaiting it inside Server Components cannot serialize Mongoose internals or
+ * connection strings into Next.js dev-mode Flight debug streams.
  */
-export async function connectToDatabase(): Promise<Mongoose> {
+export async function connectToDatabase(): Promise<void> {
   assertServerRuntime();
 
   if (cached.conn && cached.conn.connection.readyState === 1) {
-    return cached.conn;
+    return;
   }
 
   const { MONGODB_URI } = getServerEnv();
@@ -47,10 +51,10 @@ export async function connectToDatabase(): Promise<Mongoose> {
         maxPoolSize: 10,
       })
       .then((instance) => {
+        cached.conn = instance;
         console.log(
           `[db] MongoDB connected successfully to ${instance.connection.host}/${instance.connection.name}`
         );
-        return instance;
       })
       .catch((error) => {
         console.error(
@@ -66,8 +70,7 @@ export async function connectToDatabase(): Promise<Mongoose> {
   }
 
   try {
-    cached.conn = await cached.promise;
-    return cached.conn;
+    await cached.promise;
   } catch (error) {
     cached.promise = null;
     cached.conn = null;
@@ -78,6 +81,16 @@ export async function connectToDatabase(): Promise<Mongoose> {
       'Failed to establish a connection to MongoDB.'
     );
   }
+}
+
+export async function pingDatabase(): Promise<boolean> {
+  assertServerRuntime();
+  const conn = cached.conn;
+  if (!conn || conn.connection.readyState !== 1) return false;
+  if (conn.connection.db) {
+    await conn.connection.db.admin().ping();
+  }
+  return true;
 }
 
 export function getMongooseReadyState(): number {

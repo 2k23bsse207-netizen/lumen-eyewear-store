@@ -24,3 +24,11 @@ export {
   type DiscountType,
 } from '@/models/Promotion';
 export { SessionModel, type ISession } from '@/models/Session';
+export {
+  CustomizationOptionModel,
+  CUSTOMIZATION_GROUPS,
+  CUSTOMIZATION_SCOPE_TYPES,
+  OPTION_CODE_REGEX,
+  type ICustomizationOption,
+} from '@/models/CustomizationOption';
+export { CampaignModel, type ICampaign } from '@/models/Campaign';

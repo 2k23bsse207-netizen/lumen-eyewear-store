@@ -1,3 +1,5 @@
+import type { CustomizationGroup } from '@/types/customization';
+
 export type FrameShape =
   | 'square'
   | 'rectangle'
@@ -64,6 +66,44 @@ export interface FrameSpecifications {
   pdRange?: string;
 }
 
+export interface ProductCustomizationDefaults {
+  quickSelectCode?: string;
+  usageCode?: string;
+  lensTypeCode?: string;
+  lensIndexCode?: string;
+  coatingCode?: string;
+  isPolarized?: boolean;
+}
+
+export interface ProductCustomizationRecommendedUpgrades {
+  lensTypeCodes?: string[];
+  lensIndexCodes?: string[];
+  coatingCodes?: string[];
+  addonCodes?: string[];
+  quickSelectCodes?: string[];
+}
+
+export interface ProductCustomizationSettings {
+  /** Option codes explicitly disabled for this product, keyed by CustomizationGroup. */
+  disabledOptions?: Partial<Record<CustomizationGroup, string[]>>;
+  /**
+   * Optional allowlist per CustomizationGroup. When omitted or empty for a group,
+   * all active global/scoped options apply (minus `disabledOptions`).
+   */
+  allowedOptions?: Partial<Record<CustomizationGroup, string[]>>;
+  defaults?: ProductCustomizationDefaults;
+  recommendedUpgrades?: ProductCustomizationRecommendedUpgrades;
+}
+
+export interface ProductRelatedProductsConfig {
+  /** Manually pinned related product IDs in display priority order. */
+  pinnedProductIds?: string[];
+  /** Product IDs explicitly excluded from automatic or manual recommendations. */
+  excludedProductIds?: string[];
+  /** Fill remaining slots with automatic recommendations (defaults to true). */
+  fillRemaining?: boolean;
+}
+
 export interface EyewearProduct {
   id: string;
   slug: string;
@@ -88,6 +128,8 @@ export interface EyewearProduct {
   imageUrl?: string;
   coverImageId?: string;
   galleryImages?: ProductImageAsset[];
+  customizationSettings?: ProductCustomizationSettings;
+  relatedProductsConfig?: ProductRelatedProductsConfig;
 }
 
 export interface EyeRxValues {
@@ -157,22 +199,37 @@ export interface EngravingConfig {
 
 export interface LensCustomizationSummary {
   configKey: string;
-  usageId: LensUsageId;
+  usageId: LensUsageId | (string & {});
   usageLabel: string;
   prescriptionSummary: string;
   prescriptionData?: PrescriptionData;
-  lensTypeId?: LensTypeId;
+  lensTypeId?: LensTypeId | (string & {});
   lensTypeLabel: string;
-  lensIndexId?: LensIndexId;
+  tintColor?: string;
+  lensIndexId?: LensIndexId | (string & {});
   lensIndexLabel: string;
-  coatingId?: CoatingId;
+  coatingId?: CoatingId | (string & {});
   coatingLabel: string;
   isPolarized?: boolean;
   insideEngraving?: boolean;
   outsideEngraving?: boolean;
+  engraving?: EngravingConfig;
   extraAddOnIds?: string[];
   enhancementsSummary: string[];
   breakdown: { label: string; price: number }[];
+}
+
+export interface CartItemWarning {
+  code:
+    | 'OPTION_NOT_FOUND'
+    | 'OPTION_INACTIVE'
+    | 'OPTION_OUT_OF_SCOPE'
+    | 'OPTION_INCOMPATIBLE'
+    | 'INVALID_SELECTION'
+    | 'PRICE_CHANGED';
+  message: string;
+  previousPrice?: number;
+  currentPrice?: number;
 }
 
 export interface CartItem {
@@ -181,8 +238,10 @@ export interface CartItem {
   swatch: FrameSwatch;
   quantity: number;
   lensOption: string;
+  quickViewOptionId?: string;
   unitPrice?: number;
   customization?: LensCustomizationSummary;
+  warning?: CartItemWarning;
 }
 
 export interface FrameShapeItem {

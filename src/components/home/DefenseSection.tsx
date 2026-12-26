@@ -1,117 +1,177 @@
 'use client';
 
-import { useState } from 'react';
-import Image from 'next/image';
 import Link from 'next/link';
-import { MoonStar, ShieldCheck, Sun } from 'lucide-react';
 import { DEFENSE_CARDS } from '@/data/catalog';
 import { SectionHeader } from '@/components/ui/SectionHeader';
+import { ResponsiveCampaignImage } from '@/components/ui/ResponsiveCampaignImage';
+import { CampaignProductsShelf } from '@/components/home/CampaignProductsShelf';
+import {
+  isExternalCampaignUrl,
+  resolveCampaignHref,
+  type CampaignDto,
+  type CampaignResponsiveMedia,
+} from '@/types/campaign';
 
-export function DefenseSection() {
-  const [activeIndex, setActiveIndex] = useState(0);
+interface DefenseSectionProps {
+  campaigns?: CampaignDto[];
+  isManaged?: boolean;
+}
 
-  const renderBadgeIcon = (icon?: 'night' | 'uv' | 'bluelight') => {
-    switch (icon) {
-      case 'night':
-        return <MoonStar className="w-5 h-5 text-amber-300" />;
-      case 'uv':
-        return <Sun className="w-5 h-5 text-amber-300" />;
-      default:
-        return <ShieldCheck className="w-5 h-5 text-sky-300" />;
-    }
-  };
+interface RenderCardItem {
+  key: string;
+  href: string;
+  title: string;
+  subtitle: string;
+  ctaLabel: string;
+  bgColor: string;
+  media: CampaignResponsiveMedia | null;
+}
+
+export function DefenseSection({
+  campaigns = [],
+  isManaged = false,
+}: DefenseSectionProps) {
+  if (isManaged && campaigns.length === 0) return null;
+
+  const items: RenderCardItem[] =
+    campaigns.length > 0
+      ? campaigns.map((campaign) => ({
+          key: campaign.id,
+          href: resolveCampaignHref(campaign),
+          title: campaign.title,
+          subtitle: campaign.subtitle || '',
+          ctaLabel: campaign.ctaLabel || 'Explore',
+          bgColor: '#0B2D33',
+          media: campaign.media,
+        }))
+      : DEFENSE_CARDS.map((card) => ({
+          key: card.id,
+          href: `/collections/${card.collectionSlug}`,
+          title: card.title,
+          subtitle: card.subtitle,
+          ctaLabel: card.ctaLabel,
+          bgColor: card.bgColor,
+          media: card.imageUrl
+            ? {
+                desktop: {
+                  url: card.imageUrl,
+                  alt: card.title,
+                  focalX: 50,
+                  focalY: 15,
+                },
+              }
+            : null,
+        }));
+
+  const isOddThree = items.length === 3;
 
   return (
-    <section className="max-w-[1400px] mx-auto px-4 lg:px-8 py-8 sm:py-10">
+    <section className="max-w-[1400px] mx-auto px-4 lg:px-8 py-12 sm:py-14">
       <SectionHeader
         title="SMARTER DEFENSE STARTS HERE"
         subtitle="Lenses engineered to protect and perform with purpose."
         centered
       />
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {DEFENSE_CARDS.map((card, idx) => (
-          <div
-            key={card.id}
-            style={{ backgroundColor: card.bgColor }}
-            className={`relative rounded-xl overflow-hidden min-h-[250px] sm:min-h-[275px] flex flex-col justify-between p-6 text-white group ${
-              activeIndex === idx ? 'ring-2 ring-offset-2 ring-[#054A50]/25' : ''
-            }`}
-          >
-            {card.imageUrl ? (
-              <>
-                {card.imageUrl.startsWith('/') ? (
-                  <Image
-                    src={card.imageUrl}
-                    alt={card.title}
-                    fill
-                    sizes="(max-width: 768px) 100vw, 33vw"
-                    className="object-cover object-center transition-transform duration-500 group-hover:scale-105"
-                  />
-                ) : (
-                  <img
-                    src={card.imageUrl}
-                    alt={card.title}
-                    referrerPolicy="no-referrer"
-                    className="absolute inset-0 w-full h-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        {items.map((item, idx) => {
+          const isTabletSplit = isOddThree && idx === 2;
+
+          if (isTabletSplit) {
+            return (
+              <Link
+                key={item.key}
+                href={item.href}
+                rel={isExternalCampaignUrl(item.href) ? 'noopener noreferrer' : undefined}
+                style={{ backgroundColor: item.bgColor }}
+                className="relative rounded-2xl overflow-hidden text-white group transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#054A50] aspect-[4/3] sm:aspect-auto lg:aspect-[4/3] flex flex-col justify-end p-5 sm:p-0 sm:col-span-2 sm:grid sm:grid-cols-2 lg:col-span-1 lg:flex lg:flex-col lg:justify-end lg:p-6"
+              >
+                {item.media && (
+                  <div className="absolute inset-0 sm:relative sm:order-2 sm:aspect-[4/3] lg:absolute lg:inset-0 lg:order-none lg:aspect-auto overflow-hidden">
+                    <ResponsiveCampaignImage
+                      media={item.media}
+                      altFallback={item.title}
+                      sizes="(max-width: 639px) 100vw, (max-width: 1023px) 50vw, 33vw"
+                      imgClassName="transition-transform duration-500 group-hover:scale-[1.04]"
+                    />
+                  </div>
+                )}
+                {item.media && (
+                  <div
+                    className="absolute inset-0 sm:hidden lg:block bg-gradient-to-t from-[#06181C]/92 via-[#06181C]/48 via-[46%] to-transparent pointer-events-none"
+                    aria-hidden="true"
                   />
                 )}
-                <div
-                  className="absolute inset-0 bg-gradient-to-r from-black/80 via-black/45 to-black/15"
-                  aria-hidden="true"
-                />
-              </>
-            ) : (
-              <svg
-                className="absolute inset-0 w-full h-full pointer-events-none"
-                viewBox="0 0 400 280"
-                preserveAspectRatio="none"
-                aria-hidden="true"
-              >
-                <circle cx="315" cy="175" r="115" fill="#0EA5E9" opacity="0.22" />
-                <circle cx="290" cy="145" r="72" fill="#38BDF8" opacity="0.18" />
-              </svg>
-            )}
 
-            <div className="relative z-10 flex items-start justify-between gap-3">
-              <div className="max-w-[230px]">
-                <h3 className="font-display font-extrabold text-lg sm:text-xl leading-tight uppercase">
-                  {card.title}
-                </h3>
-                <p className="mt-2 text-xs sm:text-[13px] text-white/90 leading-snug">
-                  {card.subtitle}
-                </p>
-              </div>
-              <div className="w-10 h-10 rounded-full bg-white/15 backdrop-blur-sm border border-white/20 flex items-center justify-center shrink-0">
-                {renderBadgeIcon(card.badgeIcon)}
-              </div>
-            </div>
-
-            <div className="relative z-10 mt-6">
-              <Link
-                href={`/collections/${card.collectionSlug}`}
-                className="inline-flex items-center justify-center px-5 py-1.5 rounded-full bg-gray-950/90 border border-white/20 text-white text-xs font-semibold hover:bg-gray-950 transition-colors cursor-pointer whitespace-nowrap"
-              >
-                {card.ctaLabel}
+                <div className="relative z-10 sm:order-1 sm:flex sm:flex-col sm:justify-center sm:p-7 lg:order-none lg:p-0 max-w-[300px] lg:max-w-full">
+                  <h3 className="font-display font-bold text-lg sm:text-xl lg:text-[21px] leading-[1.12] tracking-tight uppercase text-balance">
+                    {item.title}
+                  </h3>
+                  {item.subtitle && (
+                    <p className="mt-1.5 text-xs sm:text-sm text-white/90 leading-snug line-clamp-2">
+                      {item.subtitle}
+                    </p>
+                  )}
+                  <div className="mt-3.5">
+                    <span className="inline-flex items-center justify-center px-4 py-1.5 sm:px-5 sm:py-2 rounded-full bg-white text-gray-950 text-xs font-semibold group-hover:bg-[#E3F2F6] transition-colors whitespace-nowrap">
+                      {item.ctaLabel}
+                    </span>
+                  </div>
+                </div>
               </Link>
-            </div>
-          </div>
-        ))}
+            );
+          }
+
+          return (
+            <Link
+              key={item.key}
+              href={item.href}
+              rel={isExternalCampaignUrl(item.href) ? 'noopener noreferrer' : undefined}
+              style={{ backgroundColor: item.bgColor }}
+              className="relative rounded-2xl overflow-hidden aspect-[4/3] flex flex-col justify-end p-5 sm:p-6 text-white group transition-all duration-200 hover:-translate-y-0.5 hover:shadow-lg focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#054A50]"
+            >
+              {item.media && (
+                <>
+                  <div className="absolute inset-0">
+                    <ResponsiveCampaignImage
+                      media={item.media}
+                      altFallback={item.title}
+                      sizes="(max-width: 639px) 100vw, (max-width: 1023px) 50vw, 33vw"
+                      imgClassName="transition-transform duration-500 group-hover:scale-[1.04]"
+                    />
+                  </div>
+                  <div
+                    className="absolute inset-0 bg-gradient-to-t from-[#06181C]/92 via-[#06181C]/48 via-[46%] to-transparent pointer-events-none"
+                    aria-hidden="true"
+                  />
+                </>
+              )}
+
+              <div className="relative z-10">
+                <h3 className="font-display font-bold text-lg sm:text-xl lg:text-[21px] leading-[1.12] tracking-tight uppercase text-balance">
+                  {item.title}
+                </h3>
+                {item.subtitle && (
+                  <p className="mt-1.5 text-xs sm:text-sm text-white/90 leading-snug line-clamp-2">
+                    {item.subtitle}
+                  </p>
+                )}
+                <div className="mt-3.5">
+                  <span className="inline-flex items-center justify-center px-4 py-1.5 sm:px-5 sm:py-2 rounded-full bg-white text-gray-950 text-xs font-semibold group-hover:bg-[#E3F2F6] transition-colors whitespace-nowrap">
+                    {item.ctaLabel}
+                  </span>
+                </div>
+              </div>
+            </Link>
+          );
+        })}
       </div>
 
-      <div className="flex items-center justify-center gap-2 mt-4">
-        {DEFENSE_CARDS.map((card, idx) => (
-          <button
-            key={card.id}
-            type="button"
-            onClick={() => setActiveIndex(idx)}
-            aria-label={`Select ${card.title}`}
-            className={`w-2.5 h-2.5 rounded-full transition-all cursor-pointer ${
-              activeIndex === idx ? 'bg-gray-950 scale-110' : 'bg-gray-300 hover:bg-gray-400'
-            }`}
-          />
+      {campaigns
+        .filter((c) => c.displayMode === 'banner_and_products')
+        .map((c) => (
+          <CampaignProductsShelf key={`products-${c.id}`} campaign={c} compact />
         ))}
-      </div>
     </section>
   );
 }

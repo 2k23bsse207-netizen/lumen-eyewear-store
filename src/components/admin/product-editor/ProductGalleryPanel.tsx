@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   ChevronDown,
+  ImageOff,
   ImagePlus,
   Loader2,
   Star,
@@ -110,6 +111,20 @@ export function ProductGalleryPanel({
   const [uploadAlt, setUploadAlt] = useState('');
   const [showUploadOptions, setShowUploadOptions] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+  const [failedUrls, setFailedUrls] = useState<Record<string, true>>({});
+
+  const markImageFailed = (url: string) => {
+    setFailedUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
+  };
+
+  const clearImageFailed = (url: string) => {
+    setFailedUrls((prev) => {
+      if (!prev[url]) return prev;
+      const next = { ...prev };
+      delete next[url];
+      return next;
+    });
+  };
 
   const canAddMore = assets.length + queued.length < MAX_GALLERY_IMAGES;
   const uploadDisabled = busy || !canAddMore;
@@ -371,12 +386,30 @@ export function ProductGalleryPanel({
                     compact ? 'h-32' : 'h-40'
                   }`}
                 >
-                  <img
-                    src={asset.url}
-                    alt={asset.alt || scopeLabel}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-contain"
-                  />
+                  {failedUrls[asset.url] ? (
+                    <div
+                      role="img"
+                      aria-label={`Image unavailable: ${asset.alt || scopeLabel}`}
+                      className="flex flex-col items-center justify-center gap-1.5 text-center px-3 text-amber-800"
+                    >
+                      <ImageOff className="w-6 h-6 text-amber-600" />
+                      <span className="text-[11px] font-semibold">
+                        Image unavailable
+                      </span>
+                      <span className="text-[10px] text-amber-700/80 leading-tight">
+                        File missing or failed to load. Re-upload or delete.
+                      </span>
+                    </div>
+                  ) : (
+                    <img
+                      src={asset.url}
+                      alt={asset.alt || scopeLabel}
+                      referrerPolicy="no-referrer"
+                      onError={() => markImageFailed(asset.url)}
+                      onLoad={() => clearImageFailed(asset.url)}
+                      className="w-full h-full object-contain"
+                    />
+                  )}
                   {isCover && (
                     <span className="absolute top-2 left-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#054A50] text-white text-[10px] font-bold">
                       <Star className="w-3 h-3 fill-current" />

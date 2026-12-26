@@ -5,12 +5,12 @@ import {
   CustomizationSnapshotSchema,
   ENTRY_SOURCE_ENUM,
   type ItemEntrySource,
-  QUICK_VIEW_OPTION_ID_ENUM,
   SHIPPING_METHOD_ENUM,
   ShippingAddressSnapshotSchema,
   type StoredCustomizationData,
   type StoredShippingAddress,
 } from '@/models/subschemas';
+import { OPTION_CODE_REGEX } from '@/types/customization';
 import type { CheckoutContactInfo, ShippingMethodId } from '@/types/eyewear';
 
 export const DEFAULT_GUEST_CART_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -71,7 +71,9 @@ const CartItemSchema = new Schema<ICartItem>({
   },
   quickViewOptionId: {
     type: String,
-    enum: QUICK_VIEW_OPTION_ID_ENUM,
+    trim: true,
+    lowercase: true,
+    match: [OPTION_CODE_REGEX, 'Invalid quick-select option code.'],
   },
   lensOption: { type: String, required: true, trim: true },
   configKey: { type: String, required: true, trim: true, default: 'standard' },

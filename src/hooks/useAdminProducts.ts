@@ -65,6 +65,7 @@ export function useCreateAdminProductMutation() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminProductKeys.all });
       void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ['product-customization'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'analytics'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-log'] });
     },
@@ -79,6 +80,7 @@ export function useUpdateAdminProductMutation() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminProductKeys.all });
       void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ['product-customization'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'analytics'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-log'] });
     },
@@ -92,6 +94,7 @@ export function useDeleteAdminProductMutation() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminProductKeys.all });
       void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ['product-customization'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'analytics'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-log'] });
     },
@@ -106,6 +109,7 @@ export function useSetAdminProductStatusMutation() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: adminProductKeys.all });
       void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ['product-customization'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'analytics'] });
       void queryClient.invalidateQueries({ queryKey: ['admin', 'audit-log'] });
     },

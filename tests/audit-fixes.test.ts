@@ -23,6 +23,8 @@ import {
   type AdminOrderStore,
 } from '@/lib/api/adminOrderService';
 import { previewOrderWithStore, type PromotionPricingStore } from '@/lib/api/promoPricing';
+import { buildCustomizationCatalog } from '@/lib/api/customizationResolver';
+import { buildSeedCustomizationOptions } from '@/lib/db/seedCustomization';
 import { computeOrderSnapshot } from '@/lib/api/orderService';
 import { RateLimiter } from '@/lib/api/rateLimit';
 import { deriveEffectiveInventoryStockState } from '@/lib/adminInventoryShared';
@@ -33,7 +35,8 @@ import { getInitialCatalogProducts } from '@/lib/data';
 import { CustomizerSidebarSummary } from '@/components/customizer/CustomizerSidebarSummary';
 import { ProductCard } from '@/components/ui/ProductCard';
 import { ProductSpecsSection } from '@/components/pdp/ProductSpecsSection';
-import { PDP_LENS_OPTIONS, ProductPurchasePanel } from '@/components/pdp/ProductPurchasePanel';
+import { ProductPurchasePanel } from '@/components/pdp/ProductPurchasePanel';
+import type { ProductCustomizationOption } from '@/lib/productCustomizationShared';
 import { createMemoryAuthDeps } from './auth-routes.test';
 import { hashPassword } from '@/lib/api/password';
 import { createSession, SESSION_COOKIE_NAME } from '@/lib/api/session';
@@ -358,6 +361,9 @@ describe('Audit Fixes Regression Suite', () => {
       async hasUserPriorOrder() {
         return false;
       },
+      async loadCustomizationCatalog() {
+        return buildCustomizationCatalog(buildSeedCustomizationOptions());
+      },
     };
 
     const outOfStockRes = await previewOrderWithStore(
@@ -617,12 +623,28 @@ describe('Audit Fixes Regression Suite', () => {
     );
     assert.equal(specsHtml.includes('undefined'), false);
 
+    const sampleLens: ProductCustomizationOption = {
+      group: 'quick-select',
+      code: 'single-vision',
+      name: 'Single Vision',
+      description: 'Distance or reading clarity',
+      priceAdd: 0,
+      displayOrder: 10,
+      config: {
+        pdpLabel: 'Single Vision',
+        subtitle: 'Distance or reading clarity',
+        tint: 'clear',
+        showInQuickView: true,
+      },
+      compatibility: {},
+    };
     const panelHtml = renderToStaticMarkup(
       createElement(ProductPurchasePanel, {
         product: minimal,
         selectedSwatch: minimal.swatches[1]!,
         onSelectSwatch: () => {},
-        selectedLens: PDP_LENS_OPTIONS[0]!,
+        lensOptions: [sampleLens],
+        selectedLens: sampleLens,
         onSelectLens: () => {},
         remainingStock: 10,
         onAddToBag: () => true,
@@ -756,6 +778,9 @@ describe('Audit Fixes Regression Suite', () => {
         },
         async hasUserPriorOrder() {
           return false;
+        },
+        async loadCustomizationCatalog() {
+          return buildCustomizationCatalog(buildSeedCustomizationOptions());
         },
       }
     );

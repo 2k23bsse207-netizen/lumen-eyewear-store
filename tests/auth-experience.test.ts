@@ -108,6 +108,7 @@ describe('Auth routes: role-aware login response and customer registration isola
     const register = makeRegisterHandler(env.deps);
     const authDeps: AuthDeps = {
       sessionStore: env.deps.sessionStore,
+      now: env.deps.now,
       findUser: async (userId) => {
         const user = env.usersById.get(userId);
         return user ? { role: user.role, status: user.status } : null;
@@ -204,7 +205,7 @@ describe('Auth routes: role-aware login response and customer registration isola
 });
 
 describe('Header & AuthLayout UI hygiene', () => {
-  it('removes Admin Portal links from customer Header while keeping customer account actions', () => {
+  it('gates Admin Dashboard strictly on server-verified isServerAdmin while keeping customer account actions', () => {
     const headerSource = fs.readFileSync(
       path.join(process.cwd(), 'src/components/layout/Header.tsx'),
       'utf8'
@@ -212,7 +213,9 @@ describe('Header & AuthLayout UI hygiene', () => {
 
     assert.equal(headerSource.includes('/admin/login'), false);
     assert.equal(headerSource.includes('Admin Portal'), false);
-    assert.equal(headerSource.includes('Admin Dashboard'), false);
+    assert.match(headerSource, /isServerAdmin\s*=\s*false/);
+    assert.equal(headerSource.match(/Admin Dashboard/g)?.length ?? 0, 2);
+    assert.equal(headerSource.match(/\{isServerAdmin && \(/g)?.length ?? 0, 2);
     assert.ok(headerSource.includes('My Account'));
     assert.ok(headerSource.includes('Order History'));
     assert.ok(headerSource.includes('Saved Addresses'));

@@ -78,6 +78,7 @@ export interface AuthContextValue extends ProviderHydrationState {
     password: string;
   }) => Promise<DemoUser>;
   signOutCustomer: () => Promise<void>;
+  refreshSession: () => Promise<DemoUser | null>;
   updateProfile: (updated: DemoUser) => Promise<DemoUser>;
   addAddress: (addrData: Omit<SavedAddress, 'id'>) => Promise<SavedAddress[]>;
   updateAddress: (updated: SavedAddress) => Promise<SavedAddress[]>;
@@ -112,6 +113,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setActiveUserSettings(DEFAULT_SETTINGS);
     setPasswordUpdatedAt(null);
   }, []);
+
+  const refreshSession = useCallback(async (): Promise<DemoUser | null> => {
+    try {
+      const sessionPayload = await fetchSession();
+      if (!sessionPayload.user) {
+        clearClientSession();
+        return null;
+      }
+      try {
+        const summary = await fetchAccountSummary();
+        setCurrentUser(summary.user);
+        setActiveUserAddresses(summary.addresses);
+        setActiveUserSettings(summary.settings);
+        setPasswordUpdatedAt(summary.passwordUpdatedAt ?? null);
+        return summary.user;
+      } catch {
+        setCurrentUser(sessionPayload.user);
+        return sessionPayload.user;
+      }
+    } catch {
+      clearClientSession();
+      return null;
+    } finally {
+      setHasHydrated(true);
+    }
+  }, [clearClientSession]);
 
   useEffect(() => {
     let cancelled = false;
@@ -351,6 +378,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signIn,
       createAccount,
       signOutCustomer,
+      refreshSession,
       updateProfile,
       addAddress,
       updateAddress,
@@ -372,6 +400,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signIn,
       createAccount,
       signOutCustomer,
+      refreshSession,
       updateProfile,
       addAddress,
       updateAddress,

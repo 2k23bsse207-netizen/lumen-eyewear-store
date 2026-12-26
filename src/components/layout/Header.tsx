@@ -10,6 +10,7 @@ import {
   Gem,
   Glasses,
   Heart,
+  LayoutDashboard,
   Leaf,
   LogOut,
   MapPin,
@@ -40,6 +41,8 @@ interface HeaderProps {
   cartCount: number;
   favoritesCount: number;
   currentUser: DemoUser | null;
+  /** Strictly server-verified admin status from StorefrontLayout; never read from client role state. */
+  isServerAdmin?: boolean;
   onOpenCart: () => void;
   onOpenGuestFavorites: (e: React.MouseEvent<HTMLAnchorElement>) => void;
   onSignOut: () => void;
@@ -82,6 +85,7 @@ export const Header = memo(function Header({
   cartCount,
   favoritesCount,
   currentUser,
+  isServerAdmin = false,
   onOpenCart,
   onOpenGuestFavorites,
   onSignOut,
@@ -110,10 +114,11 @@ export const Header = memo(function Header({
   }, [accountMenuOpen]);
 
   return (
-    <header className="sticky top-0 z-40 bg-white border-b border-gray-200/80">
-      <div className="max-w-[1400px] mx-auto px-4 lg:px-8">
-        {/* Row 1: Wordmark + Search + Utility Icons */}
-        <div className="h-16 flex items-center justify-between gap-4 lg:gap-8">
+    <>
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm border-b border-gray-200/80">
+        <div className="max-w-[1400px] mx-auto px-4 lg:px-8">
+          {/* Sticky Primary Row: Wordmark + Search (desktop) + Utility Icons */}
+          <div className="h-14 sm:h-16 flex items-center justify-between gap-4 lg:gap-8">
           <div className="flex items-center gap-3 shrink-0">
             <button
               type="button"
@@ -171,12 +176,18 @@ export const Header = memo(function Header({
           {/* Right Utility Actions */}
           <div className="flex items-center gap-3 sm:gap-5 shrink-0 text-xs font-medium text-gray-700">
             <div className="hidden sm:flex flex-col items-center gap-0.5 text-[11px] text-gray-600 select-none">
-              <span
-                className="w-5 h-3.5 rounded-[2px] border border-gray-200 inline-flex items-center justify-center text-[9px] font-bold bg-gradient-to-b from-blue-900 via-white to-red-600 text-white"
+              <svg
+                className="w-5 h-3.5 rounded-[2px] border border-gray-200 overflow-hidden"
+                viewBox="0 0 20 14"
                 aria-hidden="true"
               >
-                US
-              </span>
+                <rect width="20" height="14" fill="#FFFFFF" />
+                <rect width="20" height="2" y="0" fill="#B22234" />
+                <rect width="20" height="2" y="4" fill="#B22234" />
+                <rect width="20" height="2" y="8" fill="#B22234" />
+                <rect width="20" height="2" y="12" fill="#B22234" />
+                <rect width="9" height="8" fill="#3C3B6E" />
+              </svg>
               <span>US</span>
             </div>
 
@@ -265,6 +276,20 @@ export const Header = memo(function Header({
                         <Settings className="w-3.5 h-3.5" />
                         <span>Account Settings</span>
                       </Link>
+                      {isServerAdmin && (
+                        <>
+                          <div className="my-1 border-t border-gray-100" />
+                          <Link
+                            href="/admin"
+                            role="menuitem"
+                            onClick={() => setAccountMenuOpen(false)}
+                            className="w-full px-4 py-2 text-left text-xs font-semibold text-[#054A50] hover:bg-[#E3F2F6] flex items-center gap-2.5"
+                          >
+                            <LayoutDashboard className="w-3.5 h-3.5" />
+                            <span>Admin Dashboard</span>
+                          </Link>
+                        </>
+                      )}
                       <div className="my-1 border-t border-gray-100" />
                       <button
                         type="button"
@@ -362,111 +387,117 @@ export const Header = memo(function Header({
               <span className="hidden sm:inline text-[11px]">Cart</span>
             </button>
           </div>
-        </div>
-
-        {/* Mobile Search Bar */}
-        <div className="md:hidden pb-3">
-          <div className="relative">
-            <Search className="w-4 h-4 text-gray-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="What can we help you find?"
-              aria-label="Search eyewear frames"
-              className="w-full h-9 pl-9 pr-10 rounded-full border border-gray-300 bg-gray-50 text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none focus:border-[#054A50]"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => onSearchChange('')}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
-                aria-label="Clear search"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
           </div>
         </div>
+      </header>
 
-        {/* Row 2: Desktop Category Navigation */}
-        <nav
-          aria-label="Primary categories"
-          className="hidden lg:flex items-center justify-center gap-6 xl:gap-8 h-10 text-[13px] font-medium border-t border-gray-100"
-        >
-          {PRIMARY_NAV_CATEGORIES.map((item) => {
-            const isActive =
-              (item.collectionSlug && activeCollectionSlug === item.collectionSlug) ||
-              activeFilter === item.filterTag;
-            const cls = `whitespace-nowrap shrink-0 flex items-center gap-1 py-1 border-b-2 transition-colors cursor-pointer ${
-              isActive
-                ? 'border-[#054A50] text-[#054A50] font-semibold'
-                : item.highlight
-                ? 'border-transparent text-[#09737D] hover:border-[#09737D] font-semibold'
-                : 'border-transparent text-gray-800 hover:text-[#054A50] hover:border-gray-300'
-            }`;
-
-            if (item.id === 'try-on' || !item.collectionSlug) {
-              return (
+      {/* Non-sticky secondary rows scroll away naturally to maximize viewport space */}
+      <div className="bg-white border-b border-gray-200/70">
+        <div className="max-w-[1400px] mx-auto px-4 lg:px-8">
+          {/* Mobile Search Bar */}
+          <div className="md:hidden py-2.5">
+            <div className="relative">
+              <Search className="w-4 h-4 text-gray-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder="What can we help you find?"
+                aria-label="Search eyewear frames"
+                className="w-full h-9 pl-9 pr-10 rounded-full border border-gray-300 bg-gray-50 text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none focus:border-[#054A50]"
+              />
+              {searchQuery && (
                 <button
-                  key={item.id}
                   type="button"
-                  onClick={() => {
-                    if (item.id === 'try-on') {
-                      onOpenTryOn();
-                    } else {
-                      onSelectFilter(isActive ? null : item.filterTag);
-                    }
-                  }}
+                  onClick={() => onSearchChange('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
+                  aria-label="Clear search"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Row 2: Desktop Category Navigation */}
+          <nav
+            aria-label="Primary categories"
+            className="hidden lg:flex items-center justify-center gap-6 xl:gap-8 h-10 text-[13px] font-medium"
+          >
+            {PRIMARY_NAV_CATEGORIES.map((item) => {
+              const isActive =
+                (item.collectionSlug && activeCollectionSlug === item.collectionSlug) ||
+                activeFilter === item.filterTag;
+              const cls = `whitespace-nowrap shrink-0 flex items-center gap-1 py-1 border-b-2 transition-colors cursor-pointer ${
+                isActive
+                  ? 'border-[#054A50] text-[#054A50] font-semibold'
+                  : item.highlight
+                  ? 'border-transparent text-[#09737D] hover:border-[#09737D] font-semibold'
+                  : 'border-transparent text-gray-800 hover:text-[#054A50] hover:border-gray-300'
+              }`;
+
+              if (item.id === 'try-on' || !item.collectionSlug) {
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      if (item.id === 'try-on') {
+                        onOpenTryOn();
+                      } else {
+                        onSelectFilter(isActive ? null : item.filterTag);
+                      }
+                    }}
+                    className={cls}
+                  >
+                    {item.isDeal && <Tag className="w-3.5 h-3.5 text-rose-600" />}
+                    <span>{item.label}</span>
+                  </button>
+                );
+              }
+
+              return (
+                <Link
+                  key={item.id}
+                  href={`/collections/${item.collectionSlug}`}
                   className={cls}
                 >
                   {item.isDeal && <Tag className="w-3.5 h-3.5 text-rose-600" />}
                   <span>{item.label}</span>
-                </button>
-              );
-            }
-
-            return (
-              <Link
-                key={item.id}
-                href={`/collections/${item.collectionSlug}`}
-                className={cls}
-              >
-                {item.isDeal && <Tag className="w-3.5 h-3.5 text-rose-600" />}
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
-
-        {/* Row 3: Quick Filter Strip */}
-        <div className="border-t border-gray-100 py-2.5 overflow-x-auto no-scrollbar">
-          <div className="flex items-center lg:justify-center gap-2 min-w-max">
-            {QUICK_FILTER_CHIPS.map((chip) => {
-              const isSelected =
-                activeCollectionSlug === chip.collectionSlug || activeFilter === chip.id;
-              return (
-                <Link
-                  key={chip.id}
-                  href={`/collections/${chip.collectionSlug}`}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#054A50] text-white border-[#054A50]'
-                      : 'bg-white text-gray-700 border-gray-200 hover:border-gray-400 hover:bg-gray-50'
-                  }`}
-                >
-                  {!isSelected && renderChipIcon(chip.iconName)}
-                  <span>{chip.label}</span>
                 </Link>
               );
             })}
+          </nav>
+
+          {/* Row 3: Quick Filter Strip */}
+          <div className="border-t border-gray-100 py-2 overflow-x-auto no-scrollbar">
+            <div className="flex items-center lg:justify-center gap-2 min-w-max">
+              {QUICK_FILTER_CHIPS.map((chip) => {
+                const isSelected =
+                  activeCollectionSlug === chip.collectionSlug || activeFilter === chip.id;
+                return (
+                  <Link
+                    key={chip.id}
+                    href={`/collections/${chip.collectionSlug}`}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      isSelected
+                        ? 'bg-[#054A50] text-white border-[#054A50]'
+                        : 'bg-white text-gray-700 border-gray-200 hover:border-[#054A50]/40 hover:bg-[#F3F8FA]'
+                    }`}
+                  >
+                    {!isSelected && renderChipIcon(chip.iconName)}
+                    <span>{chip.label}</span>
+                  </Link>
+                );
+              })}
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Mobile Dropdown Drawer */}
+      {/* Mobile Dropdown Drawer anchored beneath the sticky header */}
       {mobileMenuOpen && (
-        <div className="lg:hidden border-t border-gray-200 bg-white px-4 py-3 space-y-1 shadow-lg">
+        <div className="lg:hidden fixed inset-x-0 top-14 max-h-[calc(100vh-3.5rem)] overflow-y-auto z-40 border-t border-gray-200 bg-white px-4 py-3 space-y-1 shadow-lg">
           {PRIMARY_NAV_CATEGORIES.map((item) =>
             item.id === 'try-on' || !item.collectionSlug ? (
               <button
@@ -525,6 +556,16 @@ export const Header = memo(function Header({
                   <Settings className="w-4 h-4" />
                   <span>Account Settings</span>
                 </Link>
+                {isServerAdmin && (
+                  <Link
+                    href="/admin"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-semibold text-[#054A50] hover:bg-[#E3F2F6] flex items-center gap-2"
+                  >
+                    <LayoutDashboard className="w-4 h-4" />
+                    <span>Admin Dashboard</span>
+                  </Link>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -558,6 +599,6 @@ export const Header = memo(function Header({
           </div>
         </div>
       )}
-    </header>
+    </>
   );
 });

@@ -176,6 +176,12 @@ export const mongoAdminProductStore: AdminProductStore = {
         features: input.features,
         specifications: input.specifications,
         swatches: input.swatches,
+        ...(input.customizationSettings !== undefined
+          ? { customizationSettings: input.customizationSettings }
+          : {}),
+        ...(input.relatedProductsConfig !== undefined
+          ? { relatedProductsConfig: input.relatedProductsConfig }
+          : {}),
         // rating & reviewCount stay server-managed via ProductModel defaults.
       });
       return toProductDto(created.toObject() as ProductRecord);
@@ -305,6 +311,16 @@ export const mongoAdminProductStore: AdminProductStore = {
             : {}),
         };
       });
+    }
+    if (input.customizationSettings === null) {
+      existing.set('customizationSettings', undefined);
+    } else if (input.customizationSettings !== undefined) {
+      existing.set('customizationSettings', input.customizationSettings);
+    }
+    if (input.relatedProductsConfig === null) {
+      existing.set('relatedProductsConfig', undefined);
+    } else if (input.relatedProductsConfig !== undefined) {
+      existing.set('relatedProductsConfig', input.relatedProductsConfig);
     }
 
     // Variant-tracked products recompute the product-level total from their

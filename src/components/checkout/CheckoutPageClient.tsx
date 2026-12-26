@@ -95,6 +95,7 @@ export function CheckoutPageClient() {
     FREE_SHIPPING_THRESHOLD
   );
   const [serverPreview, setServerPreview] = useState<OrderPreviewResult | null>(null);
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [externalPromoFeedback, setExternalPromoFeedback] = useState<{
     type: 'success' | 'error';
     text: string;
@@ -216,6 +217,7 @@ export function CheckoutPageClient() {
   useEffect(() => {
     if (!storeHydrated || !authHydrated || previewItems.length === 0) {
       setServerPreview(null);
+      setPreviewError(null);
       return;
     }
 
@@ -229,11 +231,13 @@ export function CheckoutPageClient() {
         });
         if (cancelled) return;
         setServerPreview(preview);
+        setPreviewError(null);
 
         if (promoCode && preview.promoValid === false && preview.promoMessage) {
           setPromoCode(null, null);
           setExternalPromoFeedback({ type: 'error', text: preview.promoMessage });
         } else if (
+          preview.promotionSource !== 'automatic' &&
           preview.appliedPromoCode &&
           preview.discountType &&
           preview.discountValue > 0 &&
@@ -245,8 +249,14 @@ export function CheckoutPageClient() {
             discountValue: preview.discountValue,
           });
         }
-      } catch {
-        // Preserve fallback calculation on transient error
+      } catch (error) {
+        if (cancelled) return;
+        setServerPreview(null);
+        const message =
+          error instanceof ApiClientError
+            ? error.message
+            : 'Unable to verify current lens pricing and availability. Please review your bag before placing your order.';
+        setPreviewError(message);
       }
     })();
 
@@ -287,6 +297,9 @@ export function CheckoutPageClient() {
   const stockValidation = serverPreview
     ? serverPreview.stockValidation
     : fallbackStockValidation;
+  const hasBlockingCartWarning = cartItems.some(
+    (item) => item.warning && item.warning.code !== 'PRICE_CHANGED'
+  );
 
   const handleBackToBag = () => {
     if (typeof window !== 'undefined' && window.history.length > 1) {
@@ -399,6 +412,15 @@ export function CheckoutPageClient() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (cartItems.length === 0 || isSubmitting) return;
+
+    if (hasBlockingCartWarning) {
+      setErrors((prev) => ({
+        ...prev,
+        'submit.server':
+          'One or more items in your bag have unavailable lens options. Please remove or replace them before placing your order.',
+      }));
+      return;
+    }
 
     if (!stockValidation.valid) {
       setErrors((prev) => ({
@@ -600,6 +622,9 @@ export function CheckoutPageClient() {
             items={cartItems}
             serverLineItems={serverPreview?.items}
             totals={totals}
+            promotionSource={serverPreview?.promotionSource ?? null}
+            appliedPromotionTitle={serverPreview?.appliedPromotionTitle ?? null}
+            appliedPromotionScope={serverPreview?.appliedPromotionScope ?? null}
             shippingMethodId={draft.shippingMethodId}
             externalPromoFeedback={externalPromoFeedback}
             onApplyPromoCode={(nextCode, rule) => {
@@ -619,6 +644,22 @@ export function CheckoutPageClient() {
             noValidate
             className="lg:col-span-7 space-y-6"
           >
+            {(previewError || hasBlockingCartWarning) && !errors['submit.server'] && (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 flex items-start gap-2.5 text-xs text-rose-900"
+              >
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Lens configuration needs review</p>
+                  <p className="mt-0.5 text-rose-700">
+                    {previewError ||
+                      'One or more items in your bag contain options that are no longer available. Please return to your bag to remove or reconfigure them.'}
+                  </p>
+                </div>
+              </div>
+            )}
+
             {errors['stock.availability'] && (
               <div
                 role="alert"
@@ -1249,6 +1290,9 @@ export function CheckoutPageClient() {
               items={cartItems}
               serverLineItems={serverPreview?.items}
               totals={totals}
+              promotionSource={serverPreview?.promotionSource ?? null}
+              appliedPromotionTitle={serverPreview?.appliedPromotionTitle ?? null}
+              appliedPromotionScope={serverPreview?.appliedPromotionScope ?? null}
               shippingMethodId={draft.shippingMethodId}
               externalPromoFeedback={externalPromoFeedback}
               onApplyPromoCode={(nextCode, rule) => {

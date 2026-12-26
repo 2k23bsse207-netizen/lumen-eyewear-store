@@ -1,7 +1,10 @@
 'use client';
 
-import { memo, useCallback, useRef } from 'react';
-import { SEASONAL_PROMO_CARDS, SPOTLIGHT_PROMO_CARDS } from '@/data/catalog';
+import { memo, useCallback, useMemo, useRef } from 'react';
+import { SEASONAL_PROMO_CARDS } from '@/data/catalog';
+import { getActiveCatalogProducts } from '@/lib/data';
+import { selectHomepageCarousels } from '@/lib/homepageCatalog';
+import type { Paginated } from '@/lib/api/pagination';
 import {
   useStoreActions,
   useStoreCatalog,
@@ -9,42 +12,41 @@ import {
   useStoreFilter,
 } from '@/context/StoreContext';
 import type { EyewearProduct, FrameSwatch } from '@/types/eyewear';
+import type { CampaignDto, CampaignPlacement } from '@/types/campaign';
+import type { StorefrontPromotionDto } from '@/types/promotion';
 import { FilteredCatalogBanner } from '@/components/home/FilteredCatalogBanner';
 import { HeroBanner } from '@/components/home/HeroBanner';
-import { HolidayDeliveryBanner } from '@/components/home/HolidayDeliveryBanner';
 import { TrustStrip } from '@/components/home/TrustStrip';
 import { FrameShapeGrid } from '@/components/home/FrameShapeGrid';
 import { ProductCarouselSection } from '@/components/home/ProductCarouselSection';
 import { PromoCarouselSection } from '@/components/home/PromoCarouselSection';
 import { FaceShapeSection } from '@/components/home/FaceShapeSection';
-import { StatementBanner } from '@/components/home/StatementBanner';
 import { ShopByPriceSection } from '@/components/home/ShopByPriceSection';
-import { FramesForLifeSection } from '@/components/home/FramesForLifeSection';
 import { DefenseSection } from '@/components/home/DefenseSection';
 import { DualFeatureSection } from '@/components/home/DualFeatureSection';
-import { PaymentOptionsSection } from '@/components/home/PaymentOptionsSection';
 import { NewsletterSection } from '@/components/home/NewsletterSection';
-import { AppDownloadBanner } from '@/components/home/AppDownloadBanner';
 
 const MemoHeroBanner = memo(HeroBanner);
-const MemoHolidayDeliveryBanner = memo(HolidayDeliveryBanner);
 const MemoTrustStrip = memo(TrustStrip);
 const MemoPromoCarouselSection = memo(PromoCarouselSection);
 const MemoFaceShapeSection = memo(FaceShapeSection);
-const MemoStatementBanner = memo(StatementBanner);
-const MemoFramesForLifeSection = memo(FramesForLifeSection);
 const MemoDefenseSection = memo(DefenseSection);
 const MemoDualFeatureSection = memo(DualFeatureSection);
-const MemoPaymentOptionsSection = memo(PaymentOptionsSection);
 const MemoNewsletterSection = memo(NewsletterSection);
-const MemoAppDownloadBanner = memo(AppDownloadBanner);
 
-/** Loading placeholder for API-backed product carousels. */
+interface HomePageClientProps {
+  initialCatalog?: Paginated<EyewearProduct> | null;
+  initialCampaigns?: CampaignDto[];
+  managedPlacements?: CampaignPlacement[];
+  initialPromotions?: StorefrontPromotionDto[];
+}
+
+/** Fallback loading placeholder only shown when server preload failed and client fetch is still in flight. */
 function CarouselSkeleton({ theme }: { theme: 'ice' | 'teal' }) {
   const isTeal = theme === 'teal';
   return (
     <section
-      className={`py-10 sm:py-12 ${isTeal ? 'bg-[#054A50]' : 'bg-[#E3F2F6]'}`}
+      className={`py-12 sm:py-14 ${isTeal ? 'bg-[#054A50]' : 'bg-[#E3F2F6]'}`}
       aria-busy="true"
       aria-label="Loading frames"
     >
@@ -54,11 +56,11 @@ function CarouselSkeleton({ theme }: { theme: 'ice' | 'teal' }) {
             isTeal ? 'bg-white/20' : 'bg-white/70'
           }`}
         />
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="flex gap-4 sm:gap-5 overflow-hidden">
           {[0, 1, 2, 3].map((i) => (
             <div
               key={i}
-              className={`h-64 rounded-2xl animate-pulse ${
+              className={`w-[268px] sm:w-[278px] shrink-0 h-72 rounded-2xl animate-pulse ${
                 isTeal ? 'bg-white/10' : 'bg-white/60'
               }`}
             />
@@ -69,7 +71,11 @@ function CarouselSkeleton({ theme }: { theme: 'ice' | 'teal' }) {
   );
 }
 
-const FilteredCatalogBannerSlot = memo(function FilteredCatalogBannerSlot() {
+const FilteredCatalogBannerSlot = memo(function FilteredCatalogBannerSlot({
+  hasInitialCatalog,
+}: {
+  hasInitialCatalog: boolean;
+}) {
   const {
     filteredProducts,
     searchQuery,
@@ -97,8 +103,16 @@ const FilteredCatalogBannerSlot = memo(function FilteredCatalogBannerSlot() {
     [addToCart]
   );
 
-  // Honest loading/error states: never claim "no matches" before the catalog arrived.
+  const hasActiveCriteria =
+    Boolean(searchQuery) ||
+    activeFilter !== null ||
+    activeShape !== null ||
+    maxPrice !== null ||
+    favoritesOnly;
+
+  // Honest loading/error states: never flash "Loading frames…" when no filter is active or SSR data exists.
   if (catalogStatus === 'loading') {
+    if (!hasActiveCriteria || hasInitialCatalog) return null;
     return (
       <p
         id="filtered-results"
@@ -137,7 +151,11 @@ const ShopByPriceSlot = memo(function ShopByPriceSlot() {
   return <ShopByPriceSection activeMaxPrice={maxPrice} />;
 });
 
-const HolidayBestSellersSlot = memo(function HolidayBestSellersSlot() {
+const HolidayBestSellersSlot = memo(function HolidayBestSellersSlot({
+  initialProducts,
+}: {
+  initialProducts: EyewearProduct[];
+}) {
   const { liveHolidayBestSellers, catalogStatus } = useStoreCatalog();
   const { favorites } = useStoreFavorites();
   const { toggleFavorite, setQuickViewState, addToCart } = useStoreActions();
@@ -156,14 +174,19 @@ const HolidayBestSellersSlot = memo(function HolidayBestSellersSlot() {
     [addToCart]
   );
 
-  if (catalogStatus === 'loading') return <CarouselSkeleton theme="ice" />;
-  if (catalogStatus === 'error') return null;
+  const products =
+    catalogStatus === 'ready' ? liveHolidayBestSellers : initialProducts;
+
+  if (products.length === 0) {
+    if (catalogStatus === 'loading') return <CarouselSkeleton theme="ice" />;
+    return null;
+  }
 
   return (
     <ProductCarouselSection
       id="holiday-best-sellers"
       title="HOLIDAY BEST SELLERS"
-      products={liveHolidayBestSellers}
+      products={products}
       theme="ice"
       favorites={favorites}
       onToggleFavorite={toggleFavorite}
@@ -174,7 +197,11 @@ const HolidayBestSellersSlot = memo(function HolidayBestSellersSlot() {
   );
 });
 
-const TrendingNowSlot = memo(function TrendingNowSlot() {
+const TrendingNowSlot = memo(function TrendingNowSlot({
+  initialProducts,
+}: {
+  initialProducts: EyewearProduct[];
+}) {
   const { liveTrendingNowProducts, catalogStatus } = useStoreCatalog();
   const { favorites } = useStoreFavorites();
   const { toggleFavorite, setQuickViewState, addToCart } = useStoreActions();
@@ -193,14 +220,19 @@ const TrendingNowSlot = memo(function TrendingNowSlot() {
     [addToCart]
   );
 
-  if (catalogStatus === 'loading') return <CarouselSkeleton theme="teal" />;
-  if (catalogStatus === 'error') return null;
+  const products =
+    catalogStatus === 'ready' ? liveTrendingNowProducts : initialProducts;
+
+  if (products.length === 0) {
+    if (catalogStatus === 'loading') return <CarouselSkeleton theme="teal" />;
+    return null;
+  }
 
   return (
     <ProductCarouselSection
       id="trending-now"
       title="TRENDING NOW"
-      products={liveTrendingNowProducts}
+      products={products}
       theme="teal"
       favorites={favorites}
       onToggleFavorite={toggleFavorite}
@@ -211,12 +243,16 @@ const TrendingNowSlot = memo(function TrendingNowSlot() {
   );
 });
 
-const TrustStripSlot = memo(function TrustStripSlot() {
+const TrustStripSlot = memo(function TrustStripSlot({
+  fallbackHeroFrame,
+}: {
+  fallbackHeroFrame?: EyewearProduct;
+}) {
   const { liveHolidayBestSellers } = useStoreCatalog();
   const { setQuickViewState, setInfoModal } = useStoreActions();
 
   const firstBestSellerRef = useRef<EyewearProduct | undefined>(undefined);
-  firstBestSellerRef.current = liveHolidayBestSellers[0];
+  firstBestSellerRef.current = liveHolidayBestSellers[0] ?? fallbackHeroFrame;
 
   const handleOpenTryOn = useCallback(() => {
     const heroFrame = firstBestSellerRef.current;
@@ -243,16 +279,49 @@ const TrustStripSlot = memo(function TrustStripSlot() {
   );
 });
 
-export function HomePageClient() {
+export function HomePageClient({
+  initialCatalog = null,
+  initialCampaigns = [],
+  managedPlacements = [],
+  initialPromotions = [],
+}: HomePageClientProps) {
   const { setInfoModal, retryCatalog } = useStoreActions();
   const { catalogStatus } = useStoreCatalog();
 
-  const handleHolidayLearnMore = useCallback(() => {
-    setInfoModal({
-      title: 'Holiday Shipping Cutoff Dates',
-      body: 'Place your order by Dec. 12 with Express Delivery ($19) for guaranteed delivery by Dec. 24. Standard shipping orders placed by Dec. 10 also arrive before the holidays.',
-    });
-  }, [setInfoModal]);
+  const managedSet = useMemo(
+    () => new Set<CampaignPlacement>(managedPlacements),
+    [managedPlacements]
+  );
+
+  const initialCarousels = useMemo(() => {
+    const active = getActiveCatalogProducts(initialCatalog?.items ?? []);
+    return selectHomepageCarousels(active);
+  }, [initialCatalog]);
+
+  const campaignsByPlacement = useMemo(() => {
+    const grouped: Record<'hero' | 'promo_row' | 'defense_row' | 'dual_feature', CampaignDto[]> = {
+      hero: [],
+      promo_row: [],
+      defense_row: [],
+      dual_feature: [],
+    };
+    for (const c of initialCampaigns) {
+      if (c.placement in grouped) {
+        grouped[c.placement].push(c);
+      }
+    }
+    return grouped;
+  }, [initialCampaigns]);
+
+  const featuredPromotion = useMemo(
+    () =>
+      initialPromotions.find((p) => p.showInAnnouncementBar) ??
+      initialPromotions[0] ??
+      null,
+    [initialPromotions]
+  );
+
+  const hasInitialCatalog = (initialCatalog?.items.length ?? 0) > 0;
 
   const handleGiftLearnMore = useCallback(() => {
     setInfoModal({
@@ -261,23 +330,9 @@ export function HomePageClient() {
     });
   }, [setInfoModal]);
 
-  const handleSelectPaymentInfo = useCallback(
-    (title: string, body: string) => {
-      setInfoModal({ title, body });
-    },
-    [setInfoModal]
-  );
-
-  const handleShowAppInfo = useCallback(() => {
-    setInfoModal({
-      title: 'Get the Lumen Eyewear App',
-      body: 'Try on 3,000+ frames in real-time 3D, scan your pupillary distance (PD) in seconds, and track your orders on iOS and Android.',
-    });
-  }, [setInfoModal]);
-
   return (
     <>
-      {catalogStatus === 'error' && (
+      {catalogStatus === 'error' && !hasInitialCatalog && (
         <div
           role="alert"
           className="bg-[#FDECEC] border-b border-[#F3C2C2] text-[#8A1F1F] text-center text-xs sm:text-sm font-semibold py-2.5 px-4 flex flex-wrap items-center justify-center gap-3"
@@ -294,41 +349,44 @@ export function HomePageClient() {
       )}
 
       {/* Active Search / Favorites Results Panel */}
-      <FilteredCatalogBannerSlot />
+      <FilteredCatalogBannerSlot hasInitialCatalog={hasInitialCatalog} />
 
-      <MemoHeroBanner />
+      <MemoHeroBanner
+        campaign={campaignsByPlacement.hero[0] ?? null}
+        isManaged={managedSet.has('hero')}
+        activePromotion={featuredPromotion}
+      />
 
-      <MemoHolidayDeliveryBanner onLearnMore={handleHolidayLearnMore} />
-
-      <TrustStripSlot />
+      <TrustStripSlot fallbackHeroFrame={initialCarousels.bestSellers[0]} />
 
       <FrameShapeGridSlot />
 
-      <HolidayBestSellersSlot />
+      <HolidayBestSellersSlot initialProducts={initialCarousels.bestSellers} />
 
-      <MemoPromoCarouselSection cards={SEASONAL_PROMO_CARDS} />
+      <MemoPromoCarouselSection
+        cards={SEASONAL_PROMO_CARDS}
+        campaigns={campaignsByPlacement.promo_row}
+        isManaged={managedSet.has('promo_row')}
+      />
 
       <MemoFaceShapeSection />
 
-      <MemoStatementBanner />
-
-      <MemoPromoCarouselSection cards={SPOTLIGHT_PROMO_CARDS} />
-
-      <TrendingNowSlot />
+      <TrendingNowSlot initialProducts={initialCarousels.trendingNow} />
 
       <ShopByPriceSlot />
 
-      <MemoFramesForLifeSection />
+      <MemoDefenseSection
+        campaigns={campaignsByPlacement.defense_row}
+        isManaged={managedSet.has('defense_row')}
+      />
 
-      <MemoDefenseSection />
+      <MemoDualFeatureSection
+        campaigns={campaignsByPlacement.dual_feature}
+        isManaged={managedSet.has('dual_feature')}
+        onLearnMoreGift={handleGiftLearnMore}
+      />
 
-      <MemoDualFeatureSection onLearnMoreGift={handleGiftLearnMore} />
-
-      <MemoPaymentOptionsSection onSelectPaymentInfo={handleSelectPaymentInfo} />
-
-      <MemoNewsletterSection />
-
-      <MemoAppDownloadBanner onShowAppInfo={handleShowAppInfo} />
+      <MemoNewsletterSection promotion={featuredPromotion} />
     </>
   );
 }

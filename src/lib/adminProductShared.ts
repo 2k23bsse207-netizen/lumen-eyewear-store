@@ -4,7 +4,9 @@ import type {
   FrameSpecifications,
   FrameSwatch,
   LensTintType,
+  ProductCustomizationSettings,
   ProductImageAsset,
+  ProductRelatedProductsConfig,
 } from '@/types/eyewear';
 import type { Paginated } from '@/lib/api/pagination';
 
@@ -84,6 +86,8 @@ export interface AdminProductWriteInput {
   features?: string[];
   specifications?: { [K in keyof FrameSpecifications]?: FrameSpecifications[K] | null };
   swatches?: AdminProductSwatchInput[];
+  customizationSettings?: ProductCustomizationSettings | null;
+  relatedProductsConfig?: ProductRelatedProductsConfig | null;
 }
 
 export type AdminProductUpdateInput = Partial<AdminProductWriteInput>;

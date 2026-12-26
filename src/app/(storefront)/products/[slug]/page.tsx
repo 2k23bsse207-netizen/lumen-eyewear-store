@@ -4,6 +4,11 @@ import { cookies } from 'next/headers';
 import { appConfig } from '@/config/env';
 import { resolveSession, SESSION_COOKIE_NAME } from '@/lib/api/session';
 import { listProductReviewsWithStore } from '@/lib/api/reviewService';
+import {
+  buildProductCustomizationPayload,
+  loadCustomizationCatalog,
+} from '@/lib/api/customizationResolver';
+import type { ProductCustomizationCatalog } from '@/lib/productCustomizationShared';
 import { mongoCatalog } from '@/lib/db/catalog';
 import { mongoReviewStore } from '@/lib/db/reviewStore';
 import { mongoSessionStore } from '@/lib/db/sessionStore';
@@ -76,7 +81,7 @@ export default async function ProductPage({ params, searchParams }: ProductRoute
   ]);
   const viewerUserId = product ? resolvedViewerUserId : null;
 
-  const [related, initialReviews] = product
+  const [related, initialReviews, initialCustomization] = product
     ? await Promise.all([
         mongoCatalog.getRelatedProducts(product, 4),
         listProductReviewsWithStore({
@@ -85,8 +90,17 @@ export default async function ProductPage({ params, searchParams }: ProductRoute
           viewerUserId,
           store: mongoReviewStore,
         }),
+        (async (): Promise<ProductCustomizationCatalog | null> => {
+          try {
+            const catalog = await loadCustomizationCatalog();
+            return buildProductCustomizationPayload(catalog, product);
+          } catch (error) {
+            console.error('[pdp] failed to load customization options:', error);
+            return null;
+          }
+        })(),
       ])
-    : [[], null];
+    : [[], null, null];
 
   return (
     <ProductDetailPageClient
@@ -96,6 +110,7 @@ export default async function ProductPage({ params, searchParams }: ProductRoute
       initialSwatchId={initialSwatchId}
       initialReviews={initialReviews}
       initialViewerId={viewerUserId}
+      initialCustomization={initialCustomization}
     />
   );
 }

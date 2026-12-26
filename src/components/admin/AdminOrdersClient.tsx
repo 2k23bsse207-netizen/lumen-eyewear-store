@@ -153,7 +153,7 @@ export function AdminOrdersClient() {
 
           {detailQuery.isLoading ? (
             <div
-              className="rounded-xl border border-slate-200 bg-white p-12 text-center text-sm text-slate-500"
+              className="rounded-2xl border border-[#E5EAEA] bg-white shadow-[0_1px_2px_rgba(5,25,28,0.03),0_4px_14px_rgba(5,25,28,0.025)] p-12 text-center text-[13px] text-slate-500"
               aria-busy="true"
             >
               Loading order #{selectedOrderNumber}...
@@ -193,16 +193,16 @@ export function AdminOrdersClient() {
                   <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
                     <div>
                       <div className="flex flex-wrap items-center gap-3">
-                        <h1 className="font-display font-extrabold text-2xl text-slate-950">
+                        <h1 className="font-display font-bold text-[26px] leading-tight tracking-[-0.02em] text-[#0B1F22]">
                           Order #{activeOrder.orderNumber}
                         </h1>
                         <span
-                          className={`inline-flex items-center px-2.5 py-0.5 rounded text-xs font-semibold border ${badge.bg} ${badge.text} ${badge.border}`}
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-xs font-semibold border ${badge.bg} ${badge.text} ${badge.border}`}
                         >
                           {badge.label}
                         </span>
                       </div>
-                      <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                      <p className="text-[13px] text-slate-500 mt-1">
                         Placed {formatAdminDateTime(activeOrder.placedAt)} · {totalCount}{' '}
                         {totalCount === 1 ? 'item' : 'items'} ·{' '}
                         {activeOrder.contact.firstName} {activeOrder.contact.lastName}
@@ -210,7 +210,7 @@ export function AdminOrdersClient() {
                     </div>
 
                     {/* Validated Status Transition Controls */}
-                    <div className="rounded-xl border border-slate-200 bg-white p-3.5 space-y-2.5 min-w-[280px]">
+                    <div className="rounded-2xl border border-[#E5EAEA] bg-white shadow-[0_1px_2px_rgba(5,25,28,0.03),0_4px_14px_rgba(5,25,28,0.025)] p-4 space-y-2.5 min-w-[290px]">
                       {canTransition ? (
                         <>
                           <div className="flex items-center gap-2">
@@ -280,12 +280,12 @@ export function AdminOrdersClient() {
                   </div>
 
                   {/* Eyewear Items & Customizations */}
-                  <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
-                    <h2 className="font-display font-bold text-base text-slate-950 border-b border-slate-100 pb-3">
+                  <section className="rounded-2xl border border-[#E5EAEA] bg-white shadow-[0_1px_2px_rgba(5,25,28,0.03),0_4px_14px_rgba(5,25,28,0.025)] p-5 sm:p-6 space-y-4">
+                    <h2 className="font-display font-bold text-[15px] text-[#0B1F22] border-b border-[#EAEFEF] pb-3">
                       Customized Eyewear Line Items ({totalCount})
                     </h2>
 
-                    <div className="divide-y divide-slate-100">
+                    <div className="divide-y divide-[#F0F4F4]">
                       {activeOrder.items.map((item) => {
                         const key = `${item.productId}-${item.swatch.id}-${
                           item.customization?.configKey || item.lensOption
@@ -402,8 +402,8 @@ export function AdminOrdersClient() {
 
                   {/* Customer Shipping, Pricing & Status History */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                    <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
-                      <h2 className="font-display font-bold text-base text-slate-950 flex items-center gap-2 border-b border-slate-100 pb-3">
+                    <section className="rounded-2xl border border-[#E5EAEA] bg-white shadow-[0_1px_2px_rgba(5,25,28,0.03),0_4px_14px_rgba(5,25,28,0.025)] p-5 sm:p-6 space-y-4">
+                      <h2 className="font-display font-bold text-[15px] text-[#0B1F22] flex items-center gap-2 border-b border-[#EAEFEF] pb-3">
                         <MapPin className="w-4 h-4 text-[#054A50]" />
                         <span>Customer &amp; Shipping Details</span>
                       </h2>
@@ -441,8 +441,8 @@ export function AdminOrdersClient() {
                       </div>
                     </section>
 
-                    <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
-                      <h2 className="font-display font-bold text-base text-slate-950 flex items-center gap-2 border-b border-slate-100 pb-3">
+                    <section className="rounded-2xl border border-[#E5EAEA] bg-white shadow-[0_1px_2px_rgba(5,25,28,0.03),0_4px_14px_rgba(5,25,28,0.025)] p-5 sm:p-6 space-y-4">
+                      <h2 className="font-display font-bold text-[15px] text-[#0B1F22] flex items-center gap-2 border-b border-[#EAEFEF] pb-3">
                         <CreditCard className="w-4 h-4 text-[#054A50]" />
                         <span>Payment &amp; Pricing Summary</span>
                       </h2>
@@ -468,7 +468,12 @@ export function AdminOrdersClient() {
                         </div>
                         {activeOrder.pricing.discountAmount > 0 && (
                           <div className="flex items-center justify-between text-emerald-700">
-                            <span>Discount ({activeOrder.pricing.promoCode})</span>
+                            <span>
+                              {!activeOrder.pricing.promoCode ||
+                              activeOrder.pricing.promoCode.startsWith('AUTO_')
+                                ? 'Automatic discount'
+                                : `Discount (${activeOrder.pricing.promoCode})`}
+                            </span>
                             <span className="font-semibold tabular-nums">
                               -${activeOrder.pricing.discountAmount.toFixed(2)}
                             </span>
@@ -495,8 +500,8 @@ export function AdminOrdersClient() {
                   </div>
 
                   {/* Status History Timeline */}
-                  <section className="rounded-xl border border-slate-200 bg-white p-5 sm:p-6 space-y-4">
-                    <h2 className="font-display font-bold text-base text-slate-950 flex items-center gap-2 border-b border-slate-100 pb-3">
+                  <section className="rounded-2xl border border-[#E5EAEA] bg-white shadow-[0_1px_2px_rgba(5,25,28,0.03),0_4px_14px_rgba(5,25,28,0.025)] p-5 sm:p-6 space-y-4">
+                    <h2 className="font-display font-bold text-[15px] text-[#0B1F22] flex items-center gap-2 border-b border-[#EAEFEF] pb-3">
                       <Clock className="w-4 h-4 text-[#054A50]" />
                       <span>Fulfillment Status History</span>
                     </h2>
@@ -534,26 +539,28 @@ export function AdminOrdersClient() {
       ) : (
         <div className="space-y-6">
           {/* Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div>
-              <h1 className="font-display font-extrabold text-2xl text-slate-950">
-                Order Management
-              </h1>
-              <p className="text-xs sm:text-sm text-slate-500 mt-0.5">
+              <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <h1 className="font-display font-bold text-[26px] leading-tight tracking-[-0.02em] text-[#0B1F22]">
+                  Orders
+                </h1>
+                {ordersData && (
+                  <span className="text-xs text-slate-500 tabular-nums">
+                    {ordersData.statusCounts.total} total ·{' '}
+                    {ordersData.statusCounts.confirmed + ordersData.statusCounts.processing}{' '}
+                    pending fulfillment
+                  </span>
+                )}
+              </div>
+              <p className="text-[13px] text-slate-500 mt-1">
                 Inspect persisted eyewear orders and advance fulfillment through validated status transitions.
               </p>
             </div>
-            {ordersData && (
-              <div className="text-xs text-slate-500 tabular-nums">
-                {ordersData.statusCounts.total} total ·{' '}
-                {ordersData.statusCounts.confirmed + ordersData.statusCounts.processing}{' '}
-                pending fulfillment
-              </div>
-            )}
           </div>
 
           {/* Filters Toolbar */}
-          <section className="rounded-xl border border-slate-200 bg-white p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <section className="rounded-2xl border border-[#E5EAEA] bg-white shadow-[0_1px_2px_rgba(5,25,28,0.03),0_4px_14px_rgba(5,25,28,0.025)] p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
             <div className="relative flex-1 max-w-md">
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -561,7 +568,7 @@ export function AdminOrdersClient() {
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Search by order #, customer name/email, or SKU..."
-                className="w-full h-10 pl-9 pr-3 rounded-lg border border-slate-300 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#054A50]"
+                className="w-full h-10 pl-9 pr-3 rounded-lg border border-[#DCE3E3] bg-white text-[13px] text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-[#054A50] focus:ring-2 focus:ring-[#054A50]/12"
               />
             </div>
 
@@ -573,7 +580,7 @@ export function AdminOrdersClient() {
                   setPage(1);
                 }}
                 aria-label="Filter by order status"
-                className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#054A50] cursor-pointer"
+                className="h-10 px-3 pr-8 rounded-lg border border-[#DCE3E3] bg-white text-[13px] font-medium text-slate-800 focus:outline-none focus:border-[#054A50] focus:ring-2 focus:ring-[#054A50]/12 cursor-pointer"
               >
                 <option value="all">All Statuses</option>
                 {ORDER_STATUS_OPTIONS.map((st) => (
@@ -590,7 +597,7 @@ export function AdminOrdersClient() {
                   setPage(1);
                 }}
                 aria-label="Filter by date range"
-                className="h-10 px-3 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 focus:outline-none focus:border-[#054A50] cursor-pointer"
+                className="h-10 px-3 pr-8 rounded-lg border border-[#DCE3E3] bg-white text-[13px] font-medium text-slate-800 focus:outline-none focus:border-[#054A50] focus:ring-2 focus:ring-[#054A50]/12 cursor-pointer"
               >
                 <option value="all">All Dates</option>
                 <option value="today">Today (UTC)</option>
@@ -602,7 +609,7 @@ export function AdminOrdersClient() {
 
           {/* Error State */}
           {ordersQuery.isError && (
-            <section className="rounded-xl border border-rose-200 bg-rose-50/70 p-5 flex items-center justify-between gap-4">
+            <section className="rounded-2xl border border-rose-200 bg-rose-50/80 p-5 flex items-center justify-between gap-4">
               <p className="text-xs font-medium text-rose-800">
                 {ordersQuery.error instanceof Error
                   ? ordersQuery.error.message
@@ -620,14 +627,16 @@ export function AdminOrdersClient() {
           )}
 
           {/* Orders Table */}
-          <section className="rounded-xl border border-slate-200 bg-white overflow-hidden">
+          <section className="rounded-2xl border border-[#E5EAEA] bg-white shadow-[0_1px_2px_rgba(5,25,28,0.03),0_4px_14px_rgba(5,25,28,0.025)] overflow-hidden">
             {ordersQuery.isLoading && !ordersData ? (
-              <div className="p-12 text-center text-sm text-slate-500" aria-busy="true">
+              <div className="p-14 text-center text-[13px] text-slate-500" aria-busy="true">
                 Loading orders...
               </div>
             ) : orders.length === 0 ? (
-              <div className="p-12 text-center space-y-2.5">
-                <Package className="w-9 h-9 text-slate-300 mx-auto" />
+              <div className="p-12 text-center space-y-2.5 bg-[#FAFCFC]/50">
+                <div className="w-11 h-11 rounded-xl bg-white border border-[#E5EAEA] text-slate-400 flex items-center justify-center mx-auto mb-1">
+                  <Package className="w-5 h-5" />
+                </div>
                 <p className="font-display font-bold text-base text-slate-950">
                   {hasFilters ? 'No orders match those filters' : 'No orders created yet'}
                 </p>
@@ -656,7 +665,7 @@ export function AdminOrdersClient() {
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="border-b border-slate-200 bg-slate-50/70 text-slate-500 font-semibold">
+                      <tr className="border-b border-[#EAEFEF] bg-[#FAFCFC] text-[11px] font-semibold tracking-[0.02em] text-slate-500">
                         <th className="py-3 px-4">Order</th>
                         <th className="py-3 px-3">Date</th>
                         <th className="py-3 px-3">Customer</th>
@@ -666,11 +675,11 @@ export function AdminOrdersClient() {
                         <th className="py-3 px-4 text-right">Action</th>
                       </tr>
                     </thead>
-                    <tbody className="divide-y divide-slate-100">
+                    <tbody className="divide-y divide-[#F0F4F4]">
                       {orders.map((order) => {
                         const badge = getStatusBadgeStyle(order.status);
                         return (
-                          <tr key={order.orderNumber} className="hover:bg-slate-50/80">
+                          <tr key={order.orderNumber} className="hover:bg-[#F7FAFA] transition-colors">
                             <td className="py-3.5 px-4 font-bold text-slate-950 whitespace-nowrap">
                               #{order.orderNumber}
                             </td>

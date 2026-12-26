@@ -9,6 +9,8 @@ import {
   makeRegisterHandler,
 } from '@/lib/api/authRoutes';
 import { withSession, attachGuestScopeCookie, type AccountDeps, type SessionContext } from '@/lib/api/guards';
+import { buildCustomizationCatalog } from '@/lib/api/customizationResolver';
+import { buildSeedCustomizationOptions } from '@/lib/db/seedCustomization';
 import { hashPassword } from '@/lib/api/password';
 import {
   getClientIp,
@@ -1127,6 +1129,9 @@ describe('Security Hardening Stage 2: pricing & order lookup rate limits', () =>
         },
         async hasUserPriorOrder() {
           return false;
+        },
+        async loadCustomizationCatalog() {
+          return buildCustomizationCatalog(buildSeedCustomizationOptions());
         },
       },
     };

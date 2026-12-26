@@ -12,56 +12,70 @@ import {
   Sun,
 } from 'lucide-react';
 import {
-  getCompatibleCoatings,
-  getCompatibleIndexes,
-  getRecommendedHighIndex,
-  LENS_TYPE_OPTIONS,
-} from '@/lib/lensConfig';
-import {
-  CoatingId,
-  LensIndexId,
-  LensTypeId,
-  LensUsageId,
-  PrescriptionData,
-} from '@/types/eyewear';
+  formatOptionAddPrice,
+  getCoatingConfig,
+  getLensIndexConfig,
+  getLensTypeConfig,
+  getRecommendedHighIndexCode,
+  safeHexColor,
+  type ProductCustomizationOption,
+} from '@/lib/productCustomizationShared';
+import { PrescriptionData } from '@/types/eyewear';
 
 interface StepLensEnhancementsProps {
-  usageId: LensUsageId;
+  lensTypeOptions: ProductCustomizationOption[];
+  compatibleIndexes: ProductCustomizationOption[];
+  compatibleCoatings: ProductCustomizationOption[];
+  polarizationOption: ProductCustomizationOption | null;
   prescription: PrescriptionData;
-  selectedLensTypeId: LensTypeId;
+  selectedLensTypeCode: string;
   selectedTintColor: string;
   isPolarized: boolean;
-  selectedIndexId: LensIndexId;
-  selectedCoatingId: CoatingId;
-  onSelectLensType: (typeId: LensTypeId) => void;
+  selectedIndexCode: string;
+  selectedCoatingCode: string;
+  onSelectLensType: (typeCode: string) => void;
   onSelectTintColor: (colorLabel: string) => void;
   onTogglePolarized: (polarized: boolean) => void;
-  onSelectIndex: (indexId: LensIndexId) => void;
-  onSelectCoating: (coatingId: CoatingId) => void;
+  onSelectIndex: (indexCode: string) => void;
+  onSelectCoating: (coatingCode: string) => void;
   onContinue: () => void;
+  recommendedLensTypeCodes?: string[];
+  recommendedIndexCodes?: string[];
+  recommendedCoatingCodes?: string[];
 }
 
 export function StepLensEnhancements({
-  usageId,
+  lensTypeOptions,
+  compatibleIndexes,
+  compatibleCoatings,
+  polarizationOption,
   prescription,
-  selectedLensTypeId,
+  selectedLensTypeCode,
   selectedTintColor,
   isPolarized,
-  selectedIndexId,
-  selectedCoatingId,
+  selectedIndexCode,
+  selectedCoatingCode,
   onSelectLensType,
   onSelectTintColor,
   onTogglePolarized,
   onSelectIndex,
   onSelectCoating,
   onContinue,
+  recommendedLensTypeCodes = [],
+  recommendedIndexCodes = [],
+  recommendedCoatingCodes = [],
 }: StepLensEnhancementsProps) {
+  const recommendedLensTypeSet = new Set(recommendedLensTypeCodes);
+  const recommendedIndexSet = new Set(recommendedIndexCodes);
+  const recommendedCoatingSet = new Set(recommendedCoatingCodes);
   const [subStep, setSubStep] = useState<'type' | 'index' | 'coating'>('type');
 
-  const activeLensType = LENS_TYPE_OPTIONS.find((t) => t.id === selectedLensTypeId)!;
-  const compatibleIndexes = getCompatibleIndexes(selectedLensTypeId, usageId);
-  const compatibleCoatings = getCompatibleCoatings(selectedLensTypeId);
-  const recommendedIndex = getRecommendedHighIndex(prescription);
+  const activeLensType =
+    lensTypeOptions.find((t) => t.code === selectedLensTypeCode) ??
+    lensTypeOptions[0] ??
+    null;
+  const activeLensTypeCfg = activeLensType ? getLensTypeConfig(activeLensType) : null;
+  const recommendedIndex = getRecommendedHighIndexCode(prescription, compatibleIndexes);
 
   return (
     <div className="space-y-6">
@@ -101,11 +115,14 @@ export function StepLensEnhancements({
           </div>
 
           <div className="space-y-3">
-            {LENS_TYPE_OPTIONS.map((opt) => {
-              const active = selectedLensTypeId === opt.id;
+            {lensTypeOptions.map((opt) => {
+              const cfg = getLensTypeConfig(opt);
+              const active = selectedLensTypeCode === opt.code;
+              const showPolarization = Boolean(cfg.allowsPolarized && polarizationOption);
+              const hasTintChoices = Boolean(cfg.tintChoices && cfg.tintChoices.length > 0);
               return (
                 <div
-                  key={opt.id}
+                  key={opt.code}
                   className={`rounded-xl border transition-all ${
                     active
                       ? 'border-[#054A50] bg-[#E3F2F6]/30 ring-1 ring-[#054A50]'
@@ -114,7 +131,7 @@ export function StepLensEnhancements({
                 >
                   <button
                     type="button"
-                    onClick={() => onSelectLensType(opt.id)}
+                    onClick={() => onSelectLensType(opt.code)}
                     className="w-full p-4 text-left flex items-start justify-between gap-3 cursor-pointer"
                   >
                     <div className="space-y-1">
@@ -124,26 +141,31 @@ export function StepLensEnhancements({
                             {opt.badge}
                           </span>
                         )}
+                        {recommendedLensTypeSet.has(opt.code) && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase tracking-wider">
+                            Recommended
+                          </span>
+                        )}
                         <span className="font-bold text-sm text-gray-950">
-                          {opt.title}
+                          {opt.name}
                         </span>
                       </div>
 
-                      {opt.highlightNote && (
+                      {cfg.highlightNote && (
                         <p className="text-[11px] font-semibold text-[#054A50] flex items-center gap-1">
                           <Sparkles className="w-3 h-3" />
-                          <span>{opt.highlightNote}</span>
+                          <span>{cfg.highlightNote}</span>
                         </p>
                       )}
 
                       <p className="text-xs text-gray-600 leading-relaxed">
-                        {opt.subtitle}
+                        {opt.description}
                       </p>
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
                       <span className="text-xs font-bold text-gray-950 tabular-nums">
-                        {opt.priceAdd === 0 ? 'Included' : `+$${opt.priceAdd.toFixed(2)}`}
+                        {formatOptionAddPrice(opt.priceAdd)}
                       </span>
                       {active ? (
                         <ChevronUp className="w-4 h-4 text-[#054A50]" />
@@ -153,16 +175,16 @@ export function StepLensEnhancements({
                     </div>
                   </button>
 
-                  {active && (opt.tintChoices || opt.allowsPolarized) && (
+                  {active && (hasTintChoices || showPolarization) && (
                     <div className="px-4 pb-4 pt-3 border-t border-gray-200/80 space-y-3">
-                      {opt.tintChoices && (
+                      {hasTintChoices && cfg.tintChoices && (
                         <div>
                           <span className="block text-[11px] font-bold uppercase tracking-wider text-gray-700 mb-2">
                             Select Tint Shade:{' '}
                             <strong className="text-gray-950">{selectedTintColor}</strong>
                           </span>
                           <div className="flex flex-wrap gap-2">
-                            {opt.tintChoices.map((shade) => {
+                            {cfg.tintChoices.map((shade) => {
                               const picked = selectedTintColor === shade.label;
                               return (
                                 <button
@@ -177,7 +199,7 @@ export function StepLensEnhancements({
                                 >
                                   <span
                                     className="w-3.5 h-3.5 rounded-full border border-black/15"
-                                    style={{ backgroundColor: shade.hex }}
+                                    style={{ backgroundColor: safeHexColor(shade.hex) }}
                                   />
                                   <span>{shade.label}</span>
                                 </button>
@@ -187,22 +209,22 @@ export function StepLensEnhancements({
                         </div>
                       )}
 
-                      {opt.allowsPolarized && (
+                      {showPolarization && polarizationOption && (
                         <label className="flex items-center justify-between gap-3 rounded-xl border border-[#054A50]/30 bg-white p-3 cursor-pointer">
                           <div className="flex items-start gap-2.5">
                             <Sun className="w-4 h-4 text-[#054A50] shrink-0 mt-0.5" />
                             <div>
                               <p className="text-xs font-bold text-gray-950">
-                                Upgrade to Polarized Lenses
+                                {polarizationOption.name}
                               </p>
                               <p className="text-[11px] text-gray-600">
-                                Eliminates blinding road, water &amp; snow glare with crisp outdoor contrast.
+                                {polarizationOption.description}
                               </p>
                             </div>
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <span className="text-xs font-bold text-[#054A50] tabular-nums">
-                              +${(opt.polarizedUpcharge || 8).toFixed(2)}
+                              {formatOptionAddPrice(polarizationOption.priceAdd)}
                             </span>
                             <input
                               type="checkbox"
@@ -238,48 +260,66 @@ export function StepLensEnhancements({
               Select a lens index
             </h2>
             <p className="text-xs text-gray-600 mt-1">
-              Compatible options for <strong className="text-gray-900">{activeLensType.title}</strong>. Higher index means thinner, lighter lenses.
+              Compatible options for{' '}
+              <strong className="text-gray-900">{activeLensType?.name ?? 'selected lens'}</strong>. Higher index means thinner, lighter lenses.
             </p>
           </div>
 
-          <div className="space-y-3">
-            {compatibleIndexes.map((idx) => {
-              const active = selectedIndexId === idx.id;
-              const isOpticianPick = recommendedIndex === idx.id;
-              return (
-                <button
-                  key={idx.id}
-                  type="button"
-                  onClick={() => onSelectIndex(idx.id)}
-                  className={`w-full rounded-xl border p-4 text-left transition-all cursor-pointer flex items-start justify-between gap-3 ${
-                    active
-                      ? 'border-[#054A50] bg-[#E3F2F6]/35 ring-1 ring-[#054A50]'
-                      : 'border-gray-200 bg-white hover:border-gray-400'
-                  }`}
-                >
-                  <div className="space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Layers className="w-4 h-4 text-[#054A50]" />
-                      <span className="font-bold text-sm text-gray-950">{idx.title}</span>
-                      {isOpticianPick && (
-                        <span className="px-2 py-0.5 rounded bg-[#E3F2F6] text-[#054A50] text-[10px] font-bold uppercase tracking-wider">
-                          Optician Pick
-                        </span>
-                      )}
+          {compatibleIndexes.length === 0 ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+              No lens index options are compatible with your current selection. Please choose another lens type or usage.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {compatibleIndexes.map((idx) => {
+                const cfg = getLensIndexConfig(idx);
+                const active = selectedIndexCode === idx.code;
+                const isOpticianPick = recommendedIndex === idx.code;
+                return (
+                  <button
+                    key={idx.code}
+                    type="button"
+                    onClick={() => onSelectIndex(idx.code)}
+                    className={`w-full rounded-xl border p-4 text-left transition-all cursor-pointer flex items-start justify-between gap-3 ${
+                      active
+                        ? 'border-[#054A50] bg-[#E3F2F6]/35 ring-1 ring-[#054A50]'
+                        : 'border-gray-200 bg-white hover:border-gray-400'
+                    }`}
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Layers className="w-4 h-4 text-[#054A50]" />
+                        <span className="font-bold text-sm text-gray-950">{idx.name}</span>
+                        {idx.badge && (
+                          <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold uppercase tracking-wider">
+                            {idx.badge}
+                          </span>
+                        )}
+                        {recommendedIndexSet.has(idx.code) && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase tracking-wider">
+                            Recommended
+                          </span>
+                        )}
+                        {isOpticianPick && (
+                          <span className="px-2 py-0.5 rounded bg-[#E3F2F6] text-[#054A50] text-[10px] font-bold uppercase tracking-wider">
+                            Optician Pick
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-gray-600">{idx.description}</p>
+                      <p className="text-[11px] font-medium text-gray-500">
+                        • {cfg.thicknessNote} ({cfg.recommendedSphRange})
+                      </p>
                     </div>
-                    <p className="text-xs text-gray-600">{idx.subtitle}</p>
-                    <p className="text-[11px] font-medium text-gray-500">
-                      • {idx.thicknessNote} ({idx.recommendedSphRange})
-                    </p>
-                  </div>
 
-                  <span className="text-xs font-bold text-gray-950 tabular-nums shrink-0">
-                    {idx.priceAdd === 0 ? 'Included' : `+$${idx.priceAdd.toFixed(2)}`}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <span className="text-xs font-bold text-gray-950 tabular-nums shrink-0">
+                      {formatOptionAddPrice(idx.priceAdd)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="flex items-center gap-3">
             <button
@@ -291,8 +331,9 @@ export function StepLensEnhancements({
             </button>
             <button
               type="button"
+              disabled={compatibleIndexes.length === 0}
               onClick={() => setSubStep('coating')}
-              className="flex-1 h-12 rounded-full bg-gray-950 text-white text-sm font-bold hover:bg-gray-800 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+              className="flex-1 h-12 rounded-full bg-gray-950 text-white text-sm font-bold hover:bg-gray-800 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-sm disabled:bg-gray-200 disabled:text-gray-500 disabled:cursor-not-allowed"
             >
               <span>Continue to Coatings</span>
               <ChevronRight className="w-4 h-4" />
@@ -308,54 +349,68 @@ export function StepLensEnhancements({
               Add a protective coating to your lenses
             </h2>
             <p className="text-xs text-gray-600 mt-1">
-              {selectedLensTypeId === 'id-guard'
-                ? 'The Lumen ID Guard™ lens automatically comes with enhanced anti-reflective protection.'
+              {activeLensTypeCfg?.forcesIdGuardCoating
+                ? `The ${activeLensType?.name ?? 'selected'} lens comes with enhanced anti-reflective protection.`
                 : 'Upgrade durability, smudge resistance, and nighttime anti-glare clarity.'}
             </p>
           </div>
 
-          <div className="space-y-3">
-            {compatibleCoatings.map((coat) => {
-              const active = selectedCoatingId === coat.id;
-              return (
-                <button
-                  key={coat.id}
-                  type="button"
-                  onClick={() => onSelectCoating(coat.id)}
-                  className={`w-full rounded-xl border p-4 text-left transition-all cursor-pointer flex items-start justify-between gap-3 ${
-                    active
-                      ? 'border-[#054A50] bg-[#E3F2F6]/35 ring-1 ring-[#054A50]'
-                      : 'border-gray-200 bg-white hover:border-gray-400'
-                  }`}
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Shield className="w-4 h-4 text-[#054A50]" />
-                      <span className="font-bold text-sm text-gray-950">{coat.title}</span>
-                      {coat.badge && (
-                        <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold uppercase tracking-wider">
-                          {coat.badge}
-                        </span>
+          {compatibleCoatings.length === 0 ? (
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900">
+              No protective coatings are compatible with your current selection. Please adjust your lens type or index.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {compatibleCoatings.map((coat) => {
+                const cfg = getCoatingConfig(coat);
+                const active = selectedCoatingCode === coat.code;
+                return (
+                  <button
+                    key={coat.code}
+                    type="button"
+                    onClick={() => onSelectCoating(coat.code)}
+                    className={`w-full rounded-xl border p-4 text-left transition-all cursor-pointer flex items-start justify-between gap-3 ${
+                      active
+                        ? 'border-[#054A50] bg-[#E3F2F6]/35 ring-1 ring-[#054A50]'
+                        : 'border-gray-200 bg-white hover:border-gray-400'
+                    }`}
+                  >
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Shield className="w-4 h-4 text-[#054A50]" />
+                        <span className="font-bold text-sm text-gray-950">{coat.name}</span>
+                        {coat.badge && (
+                          <span className="px-2 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[10px] font-bold uppercase tracking-wider">
+                            {coat.badge}
+                          </span>
+                        )}
+                        {recommendedCoatingSet.has(coat.code) && (
+                          <span className="px-2 py-0.5 rounded bg-emerald-50 border border-emerald-200 text-emerald-800 text-[10px] font-bold uppercase tracking-wider">
+                            Recommended
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-gray-600">{coat.description}</p>
+                      {cfg.bullets.length > 0 && (
+                        <ul className="space-y-0.5 text-[11px] text-gray-600">
+                          {cfg.bullets.map((b) => (
+                            <li key={b} className="flex items-center gap-1.5">
+                              <Check className="w-3 h-3 text-[#054A50] shrink-0" />
+                              <span>{b}</span>
+                            </li>
+                          ))}
+                        </ul>
                       )}
                     </div>
-                    <p className="text-xs text-gray-600">{coat.subtitle}</p>
-                    <ul className="space-y-0.5 text-[11px] text-gray-600">
-                      {coat.bullets.map((b) => (
-                        <li key={b} className="flex items-center gap-1.5">
-                          <Check className="w-3 h-3 text-[#054A50] shrink-0" />
-                          <span>{b}</span>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
 
-                  <span className="text-xs font-bold text-gray-950 tabular-nums shrink-0">
-                    {coat.priceAdd === 0 ? 'Included' : `+$${coat.priceAdd.toFixed(2)}`}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <span className="text-xs font-bold text-gray-950 tabular-nums shrink-0">
+                      {formatOptionAddPrice(coat.priceAdd)}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           <div className="flex items-center gap-3">
             <button
@@ -367,8 +422,9 @@ export function StepLensEnhancements({
             </button>
             <button
               type="button"
+              disabled={compatibleCoatings.length === 0}
               onClick={onContinue}
-              className="flex-1 h-12 rounded-full bg-gray-950 text-white text-sm font-bold hover:bg-gray-800 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
+              className="flex-1 h-12 rounded-full bg-gray-950 text-white text-sm font-bold hover:bg-gray-800 transition-colors flex items-center justify-center gap-1.5 cursor-pointer shadow-sm disabled:bg-gray-200 disabled:text-gray-500 disabled:cursor-not-allowed"
             >
               <span>Continue to Add-Ons &amp; Review</span>
               <ChevronRight className="w-4 h-4" />

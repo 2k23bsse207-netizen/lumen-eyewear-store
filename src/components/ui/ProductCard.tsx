@@ -15,6 +15,7 @@ interface ProductCardProps {
   onOpenQuickView: (product: EyewearProduct, swatch: FrameSwatch, startTryOn?: boolean) => void;
   onAddToCart: (product: EyewearProduct, swatch: FrameSwatch) => void;
   onNavigateToProduct?: (slug: string, swatchId?: string) => void;
+  className?: string;
 }
 
 export const ProductCard = memo(function ProductCard({
@@ -24,6 +25,7 @@ export const ProductCard = memo(function ProductCard({
   onOpenQuickView,
   onAddToCart,
   onNavigateToProduct,
+  className,
 }: ProductCardProps) {
   const [explicitSwatchId, setExplicitSwatchId] = useState<string | null>(null);
 
@@ -57,15 +59,19 @@ export const ProductCard = memo(function ProductCard({
   };
 
   return (
-    <article className="bg-white rounded-xl border border-gray-200/80 p-4 flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md min-w-[250px] sm:min-w-[265px] flex-1">
+    <article
+      className={`bg-white rounded-2xl border border-gray-200/75 p-4 flex flex-col justify-between transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md ${
+        className ?? 'w-full'
+      }`}
+    >
       <div>
         <div className="flex items-center justify-between gap-2 mb-2 min-h-[24px]">
           {isOutOfStock ? (
-            <span className="text-[10px] font-bold tracking-wider uppercase text-rose-700 bg-rose-50 px-2 py-0.5 rounded">
+            <span className="text-[10px] font-bold tracking-wider uppercase text-rose-700">
               OUT OF STOCK
             </span>
           ) : product.badge ? (
-            <span className="text-[10px] font-bold tracking-wider uppercase text-[#054A50] bg-[#E3F2F6] px-2 py-0.5 rounded">
+            <span className="text-[10px] font-bold tracking-wider uppercase text-[#054A50]">
               {product.badge}
             </span>
           ) : (
@@ -92,10 +98,10 @@ export const ProductCard = memo(function ProductCard({
         <Link
           href={productHref}
           onClick={handleLinkClick}
-          className="w-full py-4 px-2 flex items-center justify-center cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#054A50] rounded-lg"
+          className="w-full py-5 px-4 bg-[#F5F8FA] rounded-xl flex items-center justify-center cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#054A50]"
           aria-label={`View ${product.name} details`}
         >
-          <div className="w-full max-w-[215px] h-[96px] flex items-center justify-center transition-transform duration-200 group-hover:scale-105 overflow-hidden">
+          <div className="w-full max-w-[215px] h-[108px] flex items-center justify-center transition-transform duration-200 group-hover:scale-105 overflow-hidden">
             <EyewearThumbnail
               product={product}
               swatch={selectedSwatch}
@@ -111,14 +117,14 @@ export const ProductCard = memo(function ProductCard({
           </div>
         </Link>
 
-        <div className="flex justify-center mt-1 mb-3.5">
+        <div className="flex justify-center mt-2.5 mb-3">
           <button
             type="button"
             onClick={(e) => {
               e.stopPropagation();
               onOpenQuickView(product, selectedSwatch, true);
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-gray-300 bg-white text-[11px] font-semibold text-gray-800 hover:border-[#054A50] hover:text-[#054A50] transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-gray-200 bg-white text-[11px] font-semibold text-gray-700 hover:border-[#054A50] hover:text-[#054A50] transition-colors cursor-pointer whitespace-nowrap"
           >
             <Box className="w-3.5 h-3.5 text-[#054A50]" />
             <span>3D Try-On</span>
@@ -162,10 +168,10 @@ export const ProductCard = memo(function ProductCard({
           {product.deliveryNote}
         </p>
 
-        <div className="flex items-center justify-between gap-2 mt-3">
+        <div className="flex items-center justify-between gap-2 mt-3.5">
           <div className="flex items-center gap-1.5" role="radiogroup" aria-label="Frame color">
             {product.swatches.map((sw) => {
-              const active = hasUserSelectedSwatch && sw.id === selectedSwatch?.id;
+              const active = sw.id === selectedSwatch?.id;
               return (
                 <button
                   key={sw.id}
@@ -202,7 +208,7 @@ export const ProductCard = memo(function ProductCard({
                 onAddToCart(product, selectedSwatch);
               }
             }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-gray-100 hover:bg-[#054A50] hover:text-white text-gray-800 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:bg-gray-100 disabled:text-gray-400 disabled:hover:bg-gray-100 disabled:hover:text-gray-400 disabled:cursor-not-allowed"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-gray-100 hover:bg-[#054A50] hover:text-white text-gray-900 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap disabled:bg-gray-100 disabled:text-gray-400 disabled:hover:bg-gray-100 disabled:hover:text-gray-400 disabled:cursor-not-allowed"
           >
             <ShoppingBag className="w-3 h-3" />
             <span>{isOutOfStock ? 'Out of stock' : 'Add'}</span>

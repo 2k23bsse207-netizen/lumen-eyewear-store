@@ -1151,7 +1151,7 @@ export const COLLECTIONS: CollectionDefinition[] = [
   {
     slug: 'sunglasses',
     title: 'Polarized & Prescription Sunglasses',
-    subtitle: 'ZUNNIES™ SUN & OUTDOOR PROTECTION',
+    subtitle: 'LUMEN SUN & OUTDOOR PROTECTION',
     description:
       'Polarized lenses cut glare off water, pavement, and windshields—with full UV400 defense in prescription or non-RX.',
     promoBadge: 'UV400 POLARIZED',
@@ -1168,9 +1168,9 @@ export const COLLECTIONS: CollectionDefinition[] = [
   {
     slug: 'lenses',
     title: 'Specialty Lenses & Screen Defense',
-    subtitle: 'BLOKZ®, TRANSITIONS® & ANTI-GLARE',
+    subtitle: 'BLUE LIGHT, TRANSITIONS® & ANTI-GLARE',
     description:
-      'Frames pre-engineered for Blokz® blue-light filtering, night-driving anti-reflective clarity, and light-adaptive Transitions®.',
+      'Frames pre-engineered for Lumen blue-light filtering, night-driving anti-reflective clarity, and light-adaptive Transitions®.',
     promoBadge: 'OPTICAL TECH',
     bannerBg: '#1E293B',
     bannerTextColor: 'light',
@@ -1203,7 +1203,7 @@ export const COLLECTIONS: CollectionDefinition[] = [
   },
   {
     slug: 'bluelight',
-    title: 'Blokz® Blue Light Defense',
+    title: 'Blue Light Defense',
     subtitle: 'FILTER DIGITAL SCREEN GLARE',
     description:
       'All-day comfort for laptops, tablets, and studio monitors—without amber color distortion.',
@@ -1215,10 +1215,10 @@ export const COLLECTIONS: CollectionDefinition[] = [
   {
     slug: 'blue-defense',
     title: 'Blue Light Defense Collection',
-    subtitle: 'BLOKZ® DIGITAL EYE PROTECTION',
+    subtitle: 'DIGITAL EYE PROTECTION',
     description:
       'Filter high-energy blue light during long work and gaming sessions with lightweight everyday silhouettes.',
-    promoBadge: 'BLOKZ® TECH',
+    promoBadge: 'BLUE LIGHT TECH',
     bannerBg: '#253D47',
     bannerTextColor: 'light',
     requiredTags: ['bluelight', 'lenses'],
@@ -1308,7 +1308,7 @@ export const COLLECTIONS: CollectionDefinition[] = [
     slug: 'under-20',
     title: 'Glasses Under $20',
     subtitle: 'EVERYDAY ESSENTIALS UNDER $20',
-    description: 'Lightweight optical frames and Blokz®-ready squares priced under $20 with single-vision lenses included.',
+    description: 'Lightweight optical frames and blue-light-ready squares priced under $20 with single-vision lenses included.',
     promoBadge: 'UNDER $20',
     bannerBg: '#054A50',
     bannerTextColor: 'light',

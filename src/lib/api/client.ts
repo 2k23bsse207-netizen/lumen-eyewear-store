@@ -38,6 +38,16 @@ import type {
   AdminStockMovementsQueryParams,
   StockMovementDto,
 } from '@/lib/adminInventoryShared';
+import type {
+  AdminCustomizationCreateInput,
+  AdminCustomizationListPayload,
+  AdminCustomizationOptionRecord,
+  AdminCustomizationQueryParams,
+  AdminCustomizationReorderInput,
+  AdminCustomizationReorderPayload,
+  AdminCustomizationUpdateInput,
+} from '@/lib/adminCustomizationShared';
+import type { ProductCustomizationCatalog } from '@/lib/productCustomizationShared';
 import type { Paginated } from '@/lib/api/pagination';
 import type {
   AdminProductDeletePayload,
@@ -677,3 +687,81 @@ export function apiAdminListStockMovements(
     `/api/admin/inventory/movements${qs ? `?${qs}` : ''}`
   );
 }
+
+// ---------------------------------------------------------------------------
+// Admin Customization Catalog Management
+// ---------------------------------------------------------------------------
+
+export function apiAdminListCustomizationOptions(
+  params: AdminCustomizationQueryParams = {}
+): Promise<AdminCustomizationListPayload> {
+  const search = new URLSearchParams();
+  if (params.group) search.set('group', params.group);
+  if (params.status && params.status !== 'all') search.set('status', params.status);
+  if (params.q && params.q.trim()) search.set('q', params.q.trim());
+  const qs = search.toString();
+  return apiGet<AdminCustomizationListPayload>(
+    `/api/admin/customization${qs ? `?${qs}` : ''}`
+  );
+}
+
+export function apiAdminGetCustomizationOption(
+  id: string
+): Promise<{ option: AdminCustomizationOptionRecord }> {
+  return apiGet<{ option: AdminCustomizationOptionRecord }>(
+    `/api/admin/customization/${encodeURIComponent(id)}`
+  );
+}
+
+export function apiAdminCreateCustomizationOption(
+  input: AdminCustomizationCreateInput
+): Promise<{ option: AdminCustomizationOptionRecord; cacheVersion: number }> {
+  return apiPost<{ option: AdminCustomizationOptionRecord; cacheVersion: number }>(
+    '/api/admin/customization',
+    input
+  );
+}
+
+export function apiAdminUpdateCustomizationOption(
+  id: string,
+  input: AdminCustomizationUpdateInput
+): Promise<{ option: AdminCustomizationOptionRecord; cacheVersion: number }> {
+  return apiPatch<{ option: AdminCustomizationOptionRecord; cacheVersion: number }>(
+    `/api/admin/customization/${encodeURIComponent(id)}`,
+    input
+  );
+}
+
+export function apiAdminSetCustomizationOptionStatus(
+  id: string,
+  isActive: boolean
+): Promise<{ option: AdminCustomizationOptionRecord; cacheVersion: number }> {
+  return apiPatch<{ option: AdminCustomizationOptionRecord; cacheVersion: number }>(
+    `/api/admin/customization/${encodeURIComponent(id)}/status`,
+    { isActive }
+  );
+}
+
+export function apiAdminReorderCustomizationOptions(
+  input: AdminCustomizationReorderInput
+): Promise<AdminCustomizationReorderPayload> {
+  return apiPost<AdminCustomizationReorderPayload>(
+    '/api/admin/customization/reorder',
+    input
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Storefront Product Customization Catalog
+// ---------------------------------------------------------------------------
+
+export function apiGetProductCustomization(
+  slug: string
+): Promise<ProductCustomizationCatalog> {
+  return apiFetch<ProductCustomizationCatalog>(
+    `/api/products/${encodeURIComponent(slug)}/customization`,
+    { method: 'GET', cache: 'no-store' }
+  );
+}
+
+

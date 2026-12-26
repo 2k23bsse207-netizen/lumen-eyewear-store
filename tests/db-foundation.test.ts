@@ -124,7 +124,7 @@ describe('Backend foundation: /api/health/db route', () => {
       connection: { readyState: 0, db: undefined },
     } as unknown as typeof cache.conn;
     cache.conn = disconnected;
-    cache.promise = Promise.resolve(disconnected) as typeof cache.promise;
+    cache.promise = Promise.resolve();
 
     try {
       const response = await getDbHealth();

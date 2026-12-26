@@ -128,6 +128,7 @@ export function applyAddToCartState(
     product: EyewearProduct;
     swatch: FrameSwatch;
     lensOption?: string;
+    quickViewOptionId?: string;
     quantity?: number;
     unitPrice?: number;
     customization?: LensCustomizationSummary;
@@ -138,6 +139,7 @@ export function applyAddToCartState(
     product,
     swatch,
     lensOption = 'Standard Clear (Included)',
+    quickViewOptionId,
     quantity = 1,
     unitPrice,
     customization,
@@ -186,14 +188,20 @@ export function applyAddToCartState(
     (ci) =>
       ci.product.id === product.id &&
       ci.swatch.id === swatch.id &&
-      (ci.customization?.configKey || ci.lensOption) === targetKey
+      (ci.customization?.configKey || ci.lensOption) === targetKey &&
+      (ci.quickViewOptionId ?? undefined) === (quickViewOptionId ?? undefined)
   );
 
   if (existing) {
     return {
       items: prev.map((ci) =>
         ci === existing
-          ? { ...ci, quantity: ci.quantity + quantity, unitPrice: resolvedPrice }
+          ? {
+              ...ci,
+              quantity: ci.quantity + quantity,
+              unitPrice: resolvedPrice,
+              ...(quickViewOptionId ? { quickViewOptionId } : {}),
+            }
           : ci
       ),
       added: true,
@@ -208,6 +216,7 @@ export function applyAddToCartState(
         swatch,
         quantity,
         lensOption,
+        ...(quickViewOptionId ? { quickViewOptionId } : {}),
         unitPrice: resolvedPrice,
         customization,
       },
@@ -394,6 +403,9 @@ export function applyPlaceOrderState(params: {
       customization: item.customization
         ? {
             ...item.customization,
+            ...(item.customization.engraving
+              ? { engraving: { ...item.customization.engraving } }
+              : {}),
             enhancementsSummary: [...item.customization.enhancementsSummary],
             breakdown: item.customization.breakdown.map((b) => ({ ...b })),
             prescriptionData: item.customization.prescriptionData

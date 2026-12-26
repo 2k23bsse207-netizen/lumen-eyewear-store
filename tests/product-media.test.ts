@@ -333,7 +333,7 @@ describe('productMedia: gallery resolution', () => {
     assert.deepEqual(resolveProductFallbackGalleryImages(null), []);
   });
 
-  it('uses the selected swatch gallery when it has photos', () => {
+  it('uses the selected swatch gallery first followed by main product images', () => {
     const out = resolveGalleryImagesForSwatch(
       { name: 'Aria', imageUrl: '/images/main.jpg' },
       {
@@ -343,7 +343,10 @@ describe('productMedia: gallery resolution', () => {
         coverImageId: 'b-front',
       }
     );
-    assert.deepEqual(out.map((a) => a.id), ['b-front', 'b-side']);
+    assert.deepEqual(
+      out.map((a) => a.id),
+      ['b-front', 'b-side', 'product-cover']
+    );
   });
 
   it('uses a lone swatch coverImageUrl as a single front slide', () => {
@@ -444,7 +447,7 @@ describe('Storefront image priority regression (2 main images + 1 variant image)
     );
   });
 
-  it('resolves main product gallery on initial PDP load and variant gallery on selection', () => {
+  it('resolves main product gallery on initial load and combines variant-first + main images on selection', () => {
     const initial = resolveStorefrontGallery(product, variantWithImage, {
       useVariantGallery: false,
     });
@@ -453,6 +456,10 @@ describe('Storefront image priority regression (2 main images + 1 variant image)
       initial.images.map((a) => a.url),
       ['/uploads/main-cover.png', '/uploads/main-side.png']
     );
+    assert.deepEqual(
+      initial.entries.map((e) => e.source),
+      ['product', 'product']
+    );
 
     const selectedWithMedia = resolveStorefrontGallery(product, variantWithImage, {
       useVariantGallery: true,
@@ -460,7 +467,15 @@ describe('Storefront image priority regression (2 main images + 1 variant image)
     assert.equal(selectedWithMedia.source, 'variant');
     assert.deepEqual(
       selectedWithMedia.images.map((a) => a.url),
-      ['/uploads/variant-green.jpg']
+      ['/uploads/variant-green.jpg', '/uploads/main-cover.png', '/uploads/main-side.png']
+    );
+    assert.deepEqual(
+      selectedWithMedia.entries.map((e) => ({ url: e.asset.url, source: e.source })),
+      [
+        { url: '/uploads/variant-green.jpg', source: 'variant' },
+        { url: '/uploads/main-cover.png', source: 'product' },
+        { url: '/uploads/main-side.png', source: 'product' },
+      ]
     );
     assert.deepEqual(
       selectedWithMedia.fallbackImages.map((a) => a.url),
@@ -475,6 +490,68 @@ describe('Storefront image priority regression (2 main images + 1 variant image)
       selectedWithoutMedia.images.map((a) => a.url),
       ['/uploads/main-cover.png', '/uploads/main-side.png']
     );
+    assert.deepEqual(
+      selectedWithoutMedia.entries.map((e) => e.source),
+      ['product', 'product']
+    );
+  });
+
+  it('deduplicates shared URLs (keeping variant entry first) and preserves cover order in both galleries', () => {
+    const sharedUrl = '/uploads/shared-front.png';
+    const richProduct: EyewearProduct = {
+      ...product,
+      coverImageId: 'main-cover-id',
+      imageUrl: '/uploads/main-hero.png',
+      galleryImages: [
+        { id: 'main-other', url: sharedUrl, angle: 'front', sortOrder: 0 },
+        { id: 'main-cover-id', url: '/uploads/main-hero.png', angle: 'angled', sortOrder: 1 },
+        { id: 'main-case', url: '/uploads/main-case.png', angle: 'case', sortOrder: 2 },
+      ],
+    };
+    const richVariant: FrameSwatch = {
+      id: 'sw-tortoise',
+      name: 'Tortoise',
+      hex: '#7C4A21',
+      coverImageId: 'sw-cover-id',
+      images: [
+        { id: 'sw-shared', url: sharedUrl, angle: 'side', sortOrder: 0 },
+        { id: 'sw-cover-id', url: '/uploads/sw-hero.png', angle: 'front', sortOrder: 1 },
+        { id: 'sw-dup-in-swatch', url: '/uploads/sw-hero.png', angle: 'detail', sortOrder: 2 },
+      ],
+    };
+
+    const resolved = resolveStorefrontGallery(richProduct, richVariant, {
+      useVariantGallery: true,
+    });
+
+    assert.equal(resolved.source, 'variant');
+    assert.deepEqual(
+      resolved.entries.map((e) => ({ id: e.asset.id, url: e.asset.url, source: e.source })),
+      [
+        { id: 'sw-cover-id', url: '/uploads/sw-hero.png', source: 'variant' },
+        { id: 'sw-shared', url: sharedUrl, source: 'variant' },
+        { id: 'main-cover-id', url: '/uploads/main-hero.png', source: 'product' },
+        { id: 'main-case', url: '/uploads/main-case.png', source: 'product' },
+      ]
+    );
+  });
+
+  it('handles variant-only products with no main gallery images', () => {
+    const variantOnlyProduct: EyewearProduct = {
+      ...product,
+      coverImageId: undefined,
+      imageUrl: undefined,
+      galleryImages: [],
+    };
+    const resolved = resolveStorefrontGallery(variantOnlyProduct, variantWithImage, {
+      useVariantGallery: true,
+    });
+    assert.equal(resolved.source, 'variant');
+    assert.deepEqual(
+      resolved.entries.map((e) => ({ url: e.asset.url, source: e.source })),
+      [{ url: '/uploads/variant-green.jpg', source: 'variant' }]
+    );
+    assert.deepEqual(resolved.fallbackImages, []);
   });
 
   it('renders ProductCard with the main product cover image and a clean /products/[slug] link', () => {
@@ -493,7 +570,7 @@ describe('Storefront image priority regression (2 main images + 1 variant image)
     assert.equal(html.includes('?color=sw-green'), false);
   });
 
-  it('renders ProductGallery with both main images on initial load and switches on variant selection', () => {
+  it('renders ProductGallery with main images on initial load and keeps them after variant images on selection', () => {
     const initialHtml = renderToStaticMarkup(
       React.createElement(ProductGallery, {
         product,
@@ -507,6 +584,8 @@ describe('Storefront image priority regression (2 main images + 1 variant image)
     assert.ok(initialHtml.includes('/uploads/main-cover.png'));
     assert.ok(initialHtml.includes('/uploads/main-side.png'));
     assert.equal(initialHtml.includes('/uploads/variant-green.jpg'), false);
+    assert.equal(initialHtml.includes('>Green</span>'), false);
+    assert.ok(initialHtml.includes('3D Try-On'));
 
     const selectedVariantHtml = renderToStaticMarkup(
       React.createElement(ProductGallery, {
@@ -518,8 +597,19 @@ describe('Storefront image priority regression (2 main images + 1 variant image)
         onToggleFavorite: () => {},
       })
     );
-    assert.ok(selectedVariantHtml.includes('/uploads/variant-green.jpg'));
-    assert.equal(selectedVariantHtml.includes('/uploads/main-cover.png'), false);
+    const variantIdx = selectedVariantHtml.indexOf('/uploads/variant-green.jpg');
+    const mainCoverIdx = selectedVariantHtml.indexOf('/uploads/main-cover.png');
+    const mainSideIdx = selectedVariantHtml.indexOf('/uploads/main-side.png');
+    assert.ok(variantIdx !== -1);
+    assert.ok(mainCoverIdx !== -1);
+    assert.ok(mainSideIdx !== -1);
+    assert.ok(variantIdx < mainCoverIdx);
+    assert.ok(mainCoverIdx < mainSideIdx);
+    assert.ok(selectedVariantHtml.includes('>Green</span>'));
+    assert.ok(selectedVariantHtml.includes('alt="Ray Ban — Green (Front View)"'));
+    assert.ok(selectedVariantHtml.includes('alt="Ray Ban (Front View)"'));
+    assert.ok(selectedVariantHtml.includes('alt="Ray Ban (Side Profile)"'));
+    assert.ok(selectedVariantHtml.includes('3D Try-On'));
 
     const fallbackVariantHtml = renderToStaticMarkup(
       React.createElement(ProductGallery, {
@@ -534,6 +624,76 @@ describe('Storefront image priority regression (2 main images + 1 variant image)
     assert.ok(fallbackVariantHtml.includes('/uploads/main-cover.png'));
     assert.ok(fallbackVariantHtml.includes('/uploads/main-side.png'));
     assert.equal(fallbackVariantHtml.includes('/uploads/variant-green.jpg'), false);
+    assert.equal(fallbackVariantHtml.includes('>Black</span>'), false);
+    assert.ok(fallbackVariantHtml.includes('3D Try-On'));
+  });
+
+  it('uses a scrollable thumbnail strip when combined slides exceed 5 and avoids colliding shared asset IDs', () => {
+    const collidingProduct: EyewearProduct = {
+      ...product,
+      coverImageId: 'shared-id-1',
+      imageUrl: '/uploads/m1.png',
+      galleryImages: [
+        { id: 'shared-id-1', url: '/uploads/m1.png', angle: 'front', sortOrder: 0 },
+        { id: 'shared-id-2', url: '/uploads/m2.png', angle: 'angled', sortOrder: 1 },
+        { id: 'shared-id-3', url: '/uploads/m3.png', angle: 'side', sortOrder: 2 },
+      ],
+    };
+    const manyVariantSwatch: FrameSwatch = {
+      id: 'sw-blue',
+      name: 'Ocean Blue',
+      hex: '#1D4ED8',
+      coverImageId: 'shared-id-1',
+      images: [
+        { id: 'shared-id-1', url: '/uploads/v1.png', angle: 'front', sortOrder: 0 },
+        { id: 'shared-id-2', url: '/uploads/v2.png', angle: 'angled', sortOrder: 1 },
+        { id: 'shared-id-3', url: '/uploads/v3.png', angle: 'side', sortOrder: 2 },
+      ],
+    };
+
+    const html = renderToStaticMarkup(
+      React.createElement(ProductGallery, {
+        product: collidingProduct,
+        selectedSwatch: manyVariantSwatch,
+        hasSelectedVariant: true,
+        selectedLensTint: 'clear',
+        isFavorite: false,
+        onToggleFavorite: () => {},
+      })
+    );
+
+    const tabCount = (html.match(/role="tab"/g) || []).length;
+    assert.equal(tabCount, 7); // 3 variant + 3 main + 1 3D Try-On
+    assert.ok(html.includes('overflow-x-auto'));
+    assert.equal(html.includes('sm:grid-cols-5'), false);
+    assert.ok(html.includes('alt="Ray Ban — Ocean Blue (Front View)"'));
+    assert.ok(html.includes('alt="Ray Ban (Front View)"'));
+    assert.ok(html.includes('3D Try-On'));
+  });
+
+  it('renders all 5 SVG studio views when a product and swatch have no images', () => {
+    const emptyProduct: EyewearProduct = {
+      ...product,
+      coverImageId: undefined,
+      imageUrl: undefined,
+      galleryImages: [],
+      swatches: [variantWithoutImage],
+    };
+    const html = renderToStaticMarkup(
+      React.createElement(ProductGallery, {
+        product: emptyProduct,
+        selectedSwatch: variantWithoutImage,
+        hasSelectedVariant: true,
+        selectedLensTint: 'clear',
+        isFavorite: false,
+        onToggleFavorite: () => {},
+      })
+    );
+    const tabCount = (html.match(/role="tab"/g) || []).length;
+    assert.equal(tabCount, 5);
+    assert.ok(html.includes('3D Try-On'));
+    assert.ok(html.includes('Front View'));
+    assert.ok(html.includes('With Case'));
   });
 
   it('renders EyewearThumbnail using variant image for cart/checkout when available, else main cover', () => {

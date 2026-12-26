@@ -12,6 +12,8 @@ import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 import {
   formatEyewearAngleLabel,
   resolveStorefrontGallery,
+  type StorefrontGalleryImage,
+  type StorefrontGalleryImageSource,
 } from '@/lib/productMedia';
 
 export type GalleryViewId = 'front' | 'angled' | 'side' | 'tryon' | 'case';
@@ -40,6 +42,7 @@ type GallerySlide =
       id: string;
       label: string;
       asset: ProductImageAsset;
+      source: StorefrontGalleryImageSource;
     }
   | {
       kind: 'svg';
@@ -67,22 +70,21 @@ export function ProductGallery({
     [product, selectedSwatch, hasSelectedVariant]
   );
 
-  const usablePhotoAssets = useMemo(() => {
-    const primary = galleryResolution.images.filter(
-      (asset) => !failedUrls[asset.url]
+  const usablePhotoEntries: StorefrontGalleryImage[] = useMemo(() => {
+    const primary = galleryResolution.entries.filter(
+      (entry) => !failedUrls[entry.asset.url]
     );
     if (primary.length > 0) return primary;
-    return galleryResolution.fallbackImages.filter(
-      (asset) => !failedUrls[asset.url]
-    );
+
+    const fallbackSource: StorefrontGalleryImageSource =
+      galleryResolution.source === 'product' ? 'variant' : 'product';
+    return galleryResolution.fallbackImages
+      .filter((asset) => !failedUrls[asset.url])
+      .map((asset) => ({ asset, source: fallbackSource }));
   }, [galleryResolution, failedUrls]);
 
-  const showingVariantGallery =
-    galleryResolution.source === 'variant' &&
-    galleryResolution.images.some((asset) => !failedUrls[asset.url]);
-
   const slides: GallerySlide[] = useMemo(() => {
-    if (usablePhotoAssets.length === 0) {
+    if (usablePhotoEntries.length === 0) {
       return SVG_THUMBNAILS.map((t) => ({
         kind: 'svg',
         id: t.id,
@@ -91,11 +93,12 @@ export function ProductGallery({
       }));
     }
 
-    const photoSlides: GallerySlide[] = usablePhotoAssets.map((asset, index) => ({
+    const photoSlides: GallerySlide[] = usablePhotoEntries.map((entry, index) => ({
       kind: 'photo',
-      id: `photo-${asset.id}`,
-      label: formatEyewearAngleLabel(asset.angle, index),
-      asset,
+      id: `photo-${entry.source}-${entry.asset.id}`,
+      label: formatEyewearAngleLabel(entry.asset.angle, index),
+      asset: entry.asset,
+      source: entry.source,
     }));
 
     photoSlides.push({
@@ -106,11 +109,15 @@ export function ProductGallery({
     });
 
     return photoSlides;
-  }, [usablePhotoAssets]);
+  }, [usablePhotoEntries]);
+
+  useEffect(() => {
+    setFailedUrls({});
+  }, [product.id]);
 
   const galleryResetKey = hasSelectedVariant ? selectedSwatch.id : 'main';
   useEffect(() => {
-    setActiveSlideId((prev) => (prev === 'tryon' ? 'tryon' : null));
+    setActiveSlideId(null);
   }, [product.id, galleryResetKey]);
 
   const activeSlide =
@@ -258,7 +265,7 @@ export function ProductGallery({
           src={slide.asset.url}
           alt={
             slide.asset.alt ||
-            (showingVariantGallery
+            (slide.source === 'variant'
               ? `${product.name} — ${selectedSwatch.name} (${slide.label})`
               : `${product.name} (${slide.label})`)
           }
@@ -286,7 +293,7 @@ export function ProductGallery({
                 {product.badge}
               </span>
             )}
-            {showingVariantGallery && (
+            {activeSlide.kind === 'photo' && activeSlide.source === 'variant' && (
               <span className="text-gray-500 font-medium">{selectedSwatch.name}</span>
             )}
           </div>
@@ -339,7 +346,11 @@ export function ProductGallery({
       </div>
 
       <div
-        className="grid grid-cols-5 gap-2.5 sm:gap-3"
+        className={
+          slides.length > 5
+            ? 'flex gap-2.5 sm:gap-3 overflow-x-auto pb-1 snap-x snap-mandatory'
+            : 'flex sm:grid sm:grid-cols-5 gap-2.5 sm:gap-3 overflow-x-auto sm:overflow-visible pb-1 sm:pb-0 snap-x snap-mandatory sm:snap-none'
+        }
         role="tablist"
         aria-label="Product views"
       >
@@ -352,7 +363,11 @@ export function ProductGallery({
               role="tab"
               aria-selected={isActive}
               onClick={() => setActiveSlideId(slide.id)}
-              className={`rounded-xl border p-2 sm:p-2.5 flex flex-col items-center justify-between gap-1.5 transition-all cursor-pointer bg-white ${
+              className={`rounded-xl border p-2 sm:p-2.5 flex flex-col items-center justify-between gap-1.5 transition-all cursor-pointer bg-white snap-start ${
+                slides.length > 5
+                  ? 'shrink-0 w-[84px] sm:w-[104px] md:w-[112px]'
+                  : 'shrink-0 w-[76px] sm:w-auto sm:snap-none'
+              } ${
                 isActive
                   ? 'border-[#054A50] ring-2 ring-[#054A50]/20'
                   : 'border-gray-200 hover:border-gray-400'

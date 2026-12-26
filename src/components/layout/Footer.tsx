@@ -2,7 +2,7 @@
 
 import { memo } from 'react';
 import Link from 'next/link';
-import { Award, Mail, MessageSquare, Phone, ShieldCheck } from 'lucide-react';
+import { Mail, MessageSquare, Phone } from 'lucide-react';
 import { FOOTER_COLUMNS } from '@/data/catalog';
 import { appConfig } from '@/config/env';
 
@@ -12,8 +12,11 @@ interface FooterProps {
 
 function getCollectionHrefForFooterLabel(label: string): string | null {
   const lower = label.toLowerCase();
+  if (lower.includes('friends & family')) return '/collections/friends-and-family-sale';
   if (lower.includes('sale') || lower.includes('deal')) return '/collections/on-sale';
   if (lower.includes('sunglass')) return '/collections/sunglasses';
+  if (lower.includes("women's glass")) return '/collections/womens-fall-winter';
+  if (lower.includes("men's glass")) return '/collections/mens-fall-winter';
   if (lower.includes('eyeglass')) return '/collections/eyeglasses';
   if (lower.includes('blue light')) return '/collections/bluelight';
   if (lower.includes('sport')) return '/collections/sports';
@@ -26,9 +29,25 @@ function getCollectionHrefForFooterLabel(label: string): string | null {
   if (lower.includes('holiday best')) return '/collections/holiday-best-sellers';
   if (lower.includes('bling')) return '/collections/bling-collection';
   if (lower.includes('eco-friendly')) return '/collections/eco-friendly';
-  if (lower.includes('fall/winter')) return '/collections/womens-fall-winter';
-  if (lower === 'admin portal') return '/admin';
+  if (lower.includes('fall/winter')) return '/collections/trending-now';
   return null;
+}
+
+function MiniUsFlag() {
+  return (
+    <svg
+      className="w-4 h-3 rounded-[2px] border border-gray-200 shrink-0"
+      viewBox="0 0 24 16"
+      aria-hidden="true"
+    >
+      <rect width="24" height="16" fill="#FFFFFF" />
+      <rect width="24" height="2.3" y="0" fill="#B22234" />
+      <rect width="24" height="2.3" y="4.6" fill="#B22234" />
+      <rect width="24" height="2.3" y="9.2" fill="#B22234" />
+      <rect width="24" height="2.3" y="13.7" fill="#B22234" />
+      <rect width="10.5" height="8.8" fill="#3C3B6E" />
+    </svg>
+  );
 }
 
 export const Footer = memo(function Footer({ onSelectLink }: FooterProps) {
@@ -37,7 +56,7 @@ export const Footer = memo(function Footer({ onSelectLink }: FooterProps) {
       <div className="max-w-[1400px] mx-auto px-4 lg:px-8">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8 pb-8 border-b border-gray-200 text-xs">
           <div>
-            <h3 className="font-bold text-gray-950 mb-3">Frequently Asked Questions</h3>
+            <h2 className="font-bold text-gray-950 mb-3">Frequently Asked Questions</h2>
             <div className="grid grid-cols-3 gap-3 text-[#054A50]">
               <div className="space-y-2">
                 <button type="button" onClick={() => onSelectLink('Virtual Try-On')} className="block hover:underline cursor-pointer text-left">
@@ -67,36 +86,23 @@ export const Footer = memo(function Footer({ onSelectLink }: FooterProps) {
           </div>
 
           <div>
-            <h3 className="font-bold text-gray-950 mb-3">Customer Service</h3>
-            <div className="flex flex-wrap items-start gap-5">
-              <div className="space-y-2 text-[#054A50]">
-                <button type="button" onClick={() => onSelectLink('Track My Order')} className="block hover:underline cursor-pointer text-left">
-                  Track My Order
-                </button>
-                <button type="button" onClick={() => onSelectLink('Return Information')} className="block hover:underline cursor-pointer text-left">
-                  Return Information
-                </button>
-                <button type="button" onClick={() => onSelectLink('Fit & Measurements')} className="block hover:underline cursor-pointer text-left">
-                  Fit &amp; Measurements
-                </button>
-              </div>
-              <div className="rounded-lg bg-gradient-to-br from-[#0A2540] to-[#1D3E63] text-white px-4 py-2.5 flex items-center gap-2.5 shadow-sm">
-                <Award className="w-6 h-6 text-[#F7D426] shrink-0" />
-                <div>
-                  <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-300">
-                    America&apos;s Best
-                  </span>
-                  <span className="block text-xs font-bold leading-tight">
-                    Customer Service 2026
-                  </span>
-                </div>
-              </div>
+            <h2 className="font-bold text-gray-950 mb-3">Customer Service</h2>
+            <div className="space-y-2 text-[#054A50]">
+              <button type="button" onClick={() => onSelectLink('Track My Order')} className="block hover:underline cursor-pointer text-left">
+                Track My Order
+              </button>
+              <button type="button" onClick={() => onSelectLink('Return Information')} className="block hover:underline cursor-pointer text-left">
+                Return Information
+              </button>
+              <button type="button" onClick={() => onSelectLink('Fit & Measurements')} className="block hover:underline cursor-pointer text-left">
+                Fit &amp; Measurements
+              </button>
             </div>
           </div>
 
           <div>
             <div className="flex items-center justify-between gap-2 mb-3">
-              <h3 className="font-bold text-gray-950">Customer Service Hours</h3>
+              <h2 className="font-bold text-gray-950">Customer Service Hours</h2>
               <button
                 type="button"
                 onClick={() => onSelectLink('Need More Help')}
@@ -106,25 +112,24 @@ export const Footer = memo(function Footer({ onSelectLink }: FooterProps) {
               </button>
             </div>
             <div className="space-y-1.5 text-gray-600">
-              <p className="text-gray-800 font-medium">Available 24/7 via Chat &amp; Phone</p>
+              <p className="text-gray-800 font-medium">
+                Optical specialists available 5:00 AM – 9:00 PM PT daily.
+              </p>
               <p className="flex items-center gap-1.5 text-[#054A50]">
-                <MessageSquare className="w-3.5 h-3.5" />
+                <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
                 <button type="button" onClick={() => onSelectLink('Live Chat')} className="hover:underline cursor-pointer">
                   Live Chat Support
                 </button>
               </p>
               <p className="flex items-center gap-1.5 text-[#054A50]">
-                <Mail className="w-3.5 h-3.5" />
+                <Mail className="w-3.5 h-3.5" aria-hidden="true" />
                 <button type="button" onClick={() => onSelectLink('Email Us')} className="hover:underline cursor-pointer">
                   {appConfig.supportEmail}
                 </button>
               </p>
               <p className="flex items-center gap-1.5 text-gray-900 font-medium tabular-nums">
-                <Phone className="w-3.5 h-3.5 text-[#054A50]" />
+                <Phone className="w-3.5 h-3.5 text-[#054A50]" aria-hidden="true" />
                 <span>{appConfig.supportPhone}</span>
-              </p>
-              <p className="text-[11px] text-gray-500 pt-1">
-                Multilingual optical specialists available 5:00 AM – 9:00 PM PT daily.
               </p>
             </div>
           </div>
@@ -133,9 +138,9 @@ export const Footer = memo(function Footer({ onSelectLink }: FooterProps) {
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-8 py-10 text-xs">
           {FOOTER_COLUMNS.map((col) => (
             <div key={col.title}>
-              <h4 className="font-display font-bold text-[11px] tracking-wider uppercase text-gray-950 mb-3">
+              <h3 className="font-display font-bold text-[11px] tracking-wider uppercase text-gray-950 mb-3">
                 {col.title}
-              </h4>
+              </h3>
               <ul className="space-y-2 text-[#054A50]">
                 {col.links.map((link) => {
                   const href = getCollectionHrefForFooterLabel(link);
@@ -165,13 +170,10 @@ export const Footer = memo(function Footer({ onSelectLink }: FooterProps) {
         <div className="pt-6 border-t border-gray-200 flex flex-col items-center gap-3 text-[11px] text-gray-500 text-center">
           <div className="flex flex-wrap items-center justify-center gap-3">
             <span className="inline-flex items-center gap-1.5 font-medium text-gray-700">
-              <span
-                className="w-4 h-3 rounded-[2px] border border-gray-200 inline-block bg-gradient-to-b from-blue-900 via-white to-red-600"
-                aria-hidden="true"
-              />
+              <MiniUsFlag />
               United States
             </span>
-            <span>·</span>
+            <span aria-hidden="true">·</span>
             <span>© 2026 Lumen Eyewear, Inc. All rights reserved.</span>
           </div>
 
@@ -186,23 +188,6 @@ export const Footer = memo(function Footer({ onSelectLink }: FooterProps) {
                 {item}
               </button>
             ))}
-            <Link
-              href="/admin"
-              className="inline-flex items-center gap-1 font-semibold hover:underline cursor-pointer"
-            >
-              <ShieldCheck className="w-3 h-3" />
-              <span>Admin Portal</span>
-            </Link>
-          </div>
-
-          <div className="flex items-center justify-center gap-4 pt-1 text-gray-400">
-            <span className="inline-flex items-center gap-1 text-[10px] font-semibold border border-gray-200 rounded px-2 py-0.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#054A50]" />
-              BBB Accredited A+
-            </span>
-            <span className="inline-flex items-center gap-1 text-[10px] font-semibold border border-gray-200 rounded px-2 py-0.5">
-              TrustedSite Certified
-            </span>
           </div>
         </div>
       </div>

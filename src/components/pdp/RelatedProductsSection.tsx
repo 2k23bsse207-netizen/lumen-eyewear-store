@@ -21,6 +21,8 @@ export function RelatedProductsSection({
   onAddToCart,
   shopAllHref,
 }: RelatedProductsSectionProps) {
+  if (products.length === 0) return null;
+
   return (
     <section className="bg-[#E3F2F6] py-12">
       <div className="max-w-[1400px] mx-auto px-4 lg:px-8">

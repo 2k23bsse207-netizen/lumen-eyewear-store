@@ -154,11 +154,17 @@ export function buildSeedReviewPayloads(): SeedReviewEntry[] {
 }
 
 export function buildSeedPromotionPayloads(): IPromotion[] {
-  // Only FF20 has an actual discount configuration implemented in src/lib/checkout.ts.
-  // FIRST20 in NewsletterSection.tsx is UI-only copy without checkout logic and is intentionally not fabricated.
+  // Only FF20 has an actual discount configuration implemented.
   return [
     {
       code: 'FF20',
+      promotionType: 'coupon',
+      visibility: 'public',
+      title: 'Friends & Family 20% Off',
+      description: 'Take 20% off your frames and lens upgrades.',
+      badgeText: '20% OFF',
+      announcementText: 'Friends & Family Event — 20% off sitewide with code FF20',
+      ctaLabel: 'Shop Now',
       discountType: 'percentage',
       discountValue: 20,
       minSubtotal: 0,
@@ -168,6 +174,12 @@ export function buildSeedPromotionPayloads(): IPromotion[] {
       isActive: true,
       maxRedemptions: null,
       usageCount: 0,
+      scope: 'store',
+      targetProductIds: [],
+      targetVariants: [],
+      priority: 0,
+      showInAnnouncementBar: true,
+      stackable: false,
     },
   ];
 }

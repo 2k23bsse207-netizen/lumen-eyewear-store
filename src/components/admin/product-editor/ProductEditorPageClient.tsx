@@ -22,6 +22,8 @@ import type {
   FrameSpecifications,
   FrameSwatch,
   LensTintType,
+  ProductCustomizationSettings,
+  ProductRelatedProductsConfig,
 } from '@/types/eyewear';
 import type {
   AdminProductSwatchInput,
@@ -48,6 +50,9 @@ import {
 import { EditorSectionCard } from '@/components/admin/product-editor/EditorSectionCard';
 import { FeaturesListEditor } from '@/components/admin/product-editor/FeaturesListEditor';
 import { VariantCard } from '@/components/admin/product-editor/VariantCard';
+import { ProductCustomizationPanel } from '@/components/admin/product-editor/ProductCustomizationPanel';
+import { RelatedProductsPanel } from '@/components/admin/product-editor/RelatedProductsPanel';
+import { AdminConfirmDialog } from '@/components/admin/ui/AdminUI';
 import {
   apiAdminDeleteProductMedia,
   apiAdminReorderProductMedia,
@@ -105,7 +110,9 @@ type SectionId =
   | 'section-pricing'
   | 'section-variants'
   | 'section-specs'
-  | 'section-categories';
+  | 'section-categories'
+  | 'section-customization'
+  | 'section-related';
 
 const SECTION_NAV: { id: SectionId; num: string; label: string }[] = [
   { id: 'section-info', num: '01', label: 'Information' },
@@ -115,6 +122,8 @@ const SECTION_NAV: { id: SectionId; num: string; label: string }[] = [
   { id: 'section-variants', num: '05', label: 'Colour Variants' },
   { id: 'section-specs', num: '06', label: 'Specifications' },
   { id: 'section-categories', num: '07', label: 'Categories' },
+  { id: 'section-customization', num: '08', label: 'Customization' },
+  { id: 'section-related', num: '09', label: 'Related' },
 ];
 
 function errorKeyToSection(key: string): {
@@ -231,6 +240,10 @@ export function ProductEditorPageClient({
 
   const [categoryTags, setCategoryTags] = useState<string[]>([]);
   const [customTagInput, setCustomTagInput] = useState('');
+  const [customizationSettings, setCustomizationSettings] =
+    useState<ProductCustomizationSettings>({});
+  const [relatedProductsConfig, setRelatedProductsConfig] =
+    useState<ProductRelatedProductsConfig>({ fillRemaining: true });
 
   // Progressive disclosure toggles (quiet defaults)
   const [showMerchandising, setShowMerchandising] = useState(false);
@@ -247,6 +260,7 @@ export function ProductEditorPageClient({
   const [queued, setQueued] = useState<QueuedImage[]>([]);
   const [metaDrafts, setMetaDrafts] = useState<Record<string, MediaMetaDraft>>({});
   const [pendingPooledSwitch, setPendingPooledSwitch] = useState(false);
+  const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
   const [mediaError, setMediaError] = useState<{
     scope: 'product' | string;
     message: string;
@@ -312,6 +326,20 @@ export function ProductEditorPageClient({
     );
 
     setCategoryTags([...(p.categoryTags ?? [])]);
+    setCustomizationSettings(p.customizationSettings ? { ...p.customizationSettings } : {});
+    setRelatedProductsConfig(
+      p.relatedProductsConfig
+        ? {
+            ...(p.relatedProductsConfig.pinnedProductIds
+              ? { pinnedProductIds: [...p.relatedProductsConfig.pinnedProductIds] }
+              : {}),
+            ...(p.relatedProductsConfig.excludedProductIds
+              ? { excludedProductIds: [...p.relatedProductsConfig.excludedProductIds] }
+              : {}),
+            fillRemaining: p.relatedProductsConfig.fillRemaining !== false,
+          }
+        : { fillRemaining: true }
+    );
     setSwatches(
       (p.swatches ?? []).map((sw) => ({
         ...sw,
@@ -354,6 +382,8 @@ export function ProductEditorPageClient({
       nosePads,
       springHinges,
       categoryTags,
+      customizationSettings,
+      relatedProductsConfig,
       swatches: swatches.map((sw) => ({
         id: sw.id,
         name: sw.name,
@@ -390,8 +420,9 @@ export function ProductEditorPageClient({
   }, [dirty]);
 
   const requestLeave = (event: MouseEvent<HTMLAnchorElement>) => {
-    if (dirty && !window.confirm('You have unsaved changes. Discard them?')) {
+    if (dirty) {
       event.preventDefault();
+      setConfirmLeaveOpen(true);
     }
   };
 
@@ -870,6 +901,35 @@ export function ProductEditorPageClient({
         .filter(Boolean),
       specifications: specifications as Partial<FrameSpecifications>,
       swatches: cleanedSwatches,
+      ...(() => {
+        const hasCustomization =
+          Boolean(customizationSettings.disabledOptions && Object.keys(customizationSettings.disabledOptions).length > 0) ||
+          Boolean(customizationSettings.allowedOptions && Object.keys(customizationSettings.allowedOptions).length > 0) ||
+          Boolean(customizationSettings.defaults && Object.keys(customizationSettings.defaults).length > 0) ||
+          Boolean(
+            customizationSettings.recommendedUpgrades &&
+              Object.keys(customizationSettings.recommendedUpgrades).length > 0
+          );
+        if (hasCustomization) return { customizationSettings };
+        return isNew ? {} : { customizationSettings: null };
+      })(),
+      ...(() => {
+        const hasPins = (relatedProductsConfig.pinnedProductIds?.length ?? 0) > 0;
+        const hasExclusions = (relatedProductsConfig.excludedProductIds?.length ?? 0) > 0;
+        const hasFillOverride = relatedProductsConfig.fillRemaining === false;
+        if (hasPins || hasExclusions || hasFillOverride) {
+          return {
+            relatedProductsConfig: {
+              ...(hasPins ? { pinnedProductIds: relatedProductsConfig.pinnedProductIds } : {}),
+              ...(hasExclusions
+                ? { excludedProductIds: relatedProductsConfig.excludedProductIds }
+                : {}),
+              fillRemaining: relatedProductsConfig.fillRemaining !== false,
+            },
+          };
+        }
+        return isNew ? {} : { relatedProductsConfig: null };
+      })(),
     };
   };
 
@@ -2447,6 +2507,18 @@ export function ProductEditorPageClient({
                 )}
               </div>
             </EditorSectionCard>
+
+            <ProductCustomizationPanel
+              value={customizationSettings}
+              onChange={setCustomizationSettings}
+            />
+
+            <RelatedProductsPanel
+              currentProductId={editingId ?? savedProduct?.id ?? null}
+              currentProductSlug={savedProduct?.slug ?? (slug.trim() || null)}
+              value={relatedProductsConfig}
+              onChange={setRelatedProductsConfig}
+            />
           </div>
         </div>
 
@@ -2501,6 +2573,19 @@ export function ProductEditorPageClient({
           </div>
         </div>
       </div>
+
+      <AdminConfirmDialog
+        open={confirmLeaveOpen}
+        onClose={() => setConfirmLeaveOpen(false)}
+        onConfirm={() => {
+          setConfirmLeaveOpen(false);
+          router.push('/admin/products');
+        }}
+        title="Discard unsaved changes?"
+        description="You have unsaved edits to this product. Leaving now will discard any changes that have not been saved."
+        confirmLabel="Discard changes"
+        cancelLabel="Keep editing"
+      />
     </AdminGuardLayout>
   );
 }

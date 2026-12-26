@@ -21,6 +21,7 @@ const NO_STORE_API_SOURCES = [
 
 const nextConfig: NextConfig = {
   outputFileTracingRoot: path.resolve(import.meta.dirname),
+  serverExternalPackages: ['mongoose'],
   images: {
     formats: ['image/avif', 'image/webp'],
   },

@@ -2,13 +2,17 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { resolveSwatchFramePrice, resolveVariantSku } from '@/lib/productVariants';
 import { resolveSwatchCoverImage } from '@/lib/productMedia';
 import { calculateQuickViewUnitPrice } from '@/lib/quickViewPricing';
 import { ProductCard } from '@/components/ui/ProductCard';
-import { ProductPurchasePanel, PDP_LENS_OPTIONS } from '@/components/pdp/ProductPurchasePanel';
+import { ProductPurchasePanel } from '@/components/pdp/ProductPurchasePanel';
 import { QuickViewModal } from '@/components/ui/QuickViewModal';
 import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
+import { productCustomizationKeys } from '@/hooks/useProductCustomization';
+import { buildCustomizationCatalog, buildProductCustomizationPayload } from '@/lib/api/customizationResolver';
+import { buildSeedCustomizationOptions } from '@/lib/db/seedCustomization';
 import { HOLIDAY_BEST_SELLERS } from '@/lib/data';
 import type { EyewearProduct, FrameSwatch } from '@/types/eyewear';
 
@@ -43,6 +47,11 @@ function makeVariantProduct(): {
     swatches: [defaultSwatch, premiumSwatch],
   };
   return { product, defaultSwatch, premiumSwatch };
+}
+
+function makeSeededPayload(product: EyewearProduct) {
+  const catalog = buildCustomizationCatalog(buildSeedCustomizationOptions(), { version: 1 });
+  return buildProductCustomizationPayload(catalog, product);
 }
 
 describe('Stage E — Storefront Integration', () => {
@@ -106,30 +115,41 @@ describe('Stage E — Storefront Integration', () => {
     assert.match(html, /\$100\.00/);
   });
 
-  it('renders QuickViewModal with swatch-specific SKU, price, and cover image', () => {
+  it('renders QuickViewModal with swatch-specific SKU, price, and cover image from DB query cache', () => {
     const { product, premiumSwatch } = makeVariantProduct();
+    const qc = new QueryClient();
+    const payload = makeSeededPayload(product);
+    qc.setQueryData(productCustomizationKeys.bySlug(product.slug), payload);
+
     const html = renderToStaticMarkup(
-      React.createElement(QuickViewModal, {
-        product,
-        initialSwatch: premiumSwatch,
-        initialTryOn: false,
-        onClose: () => {},
-        onAddToCart: () => {},
-      })
+      React.createElement(
+        QueryClientProvider,
+        { client: qc },
+        React.createElement(QuickViewModal, {
+          product,
+          initialSwatch: premiumSwatch,
+          initialTryOn: false,
+          onClose: () => {},
+          onAddToCart: () => {},
+        })
+      )
     );
     assert.match(html, /LMN-GOLD-99/);
     assert.match(html, /\$115\.00/);
     assert.match(html, /gold-cover\.webp/);
   });
 
-  it('renders ProductPurchasePanel with variant SKU, price delta badge, and adjusted total', () => {
+  it('renders ProductPurchasePanel with variant SKU, price delta badge, and adjusted total from DB options', () => {
     const { product, premiumSwatch } = makeVariantProduct();
+    const payload = makeSeededPayload(product);
+    const lensOptions = payload.groups.quickSelect;
     const html = renderToStaticMarkup(
       React.createElement(ProductPurchasePanel, {
         product,
         selectedSwatch: premiumSwatch,
         onSelectSwatch: () => {},
-        selectedLens: PDP_LENS_OPTIONS[0]!,
+        lensOptions,
+        selectedLens: lensOptions[0]!,
         onSelectLens: () => {},
         isFavorite: false,
         onToggleFavorite: () => {},

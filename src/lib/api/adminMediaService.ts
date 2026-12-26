@@ -139,6 +139,33 @@ export function collectProductStorageKeys(product: {
 }
 
 /**
+ * Converts a Mongoose subdocument or plain object into a clean plain
+ * `StoredProductImageAsset`, preventing `{ ...subdoc }` from losing prototype
+ * getters (`id`, `url`, `storageKey`, `alt`, `angle`, `width`, `height`).
+ */
+export function toPlainImageAsset(
+  asset:
+    | StoredProductImageAsset
+    | { toObject?: () => StoredProductImageAsset }
+): StoredProductImageAsset {
+  const raw =
+    typeof (asset as { toObject?: unknown }).toObject === 'function'
+      ? (asset as { toObject: () => StoredProductImageAsset }).toObject()
+      : (asset as StoredProductImageAsset);
+
+  return {
+    id: raw.id,
+    url: raw.url,
+    sortOrder: raw.sortOrder,
+    ...(raw.storageKey !== undefined ? { storageKey: raw.storageKey } : {}),
+    ...(raw.alt !== undefined ? { alt: raw.alt } : {}),
+    ...(raw.angle !== undefined ? { angle: raw.angle } : {}),
+    ...(raw.width !== undefined ? { width: raw.width } : {}),
+    ...(raw.height !== undefined ? { height: raw.height } : {}),
+  };
+}
+
+/**
  * Pure helper to reorder assets and apply alt/angle metadata updates cleanly,
  * ensuring `sortOrder` stays contiguous `0..n-1` and `storageKey` is preserved.
  */
@@ -146,8 +173,9 @@ export function applyMediaReorderAndMetadata(
   existing: ReadonlyArray<StoredProductImageAsset>,
   input: Pick<MediaReorderParsed, 'assetIds' | 'updates'>
 ): StoredProductImageAsset[] {
+  const plainExisting = existing.map((asset) => toPlainImageAsset(asset));
   const byId = new Map<string, StoredProductImageAsset>();
-  for (const asset of existing) {
+  for (const asset of plainExisting) {
     byId.set(asset.id, { ...asset });
   }
 
@@ -167,13 +195,13 @@ export function applyMediaReorderAndMetadata(
       ordered.push(matched);
     }
     // Preserve any omitted assets at the end so nothing is accidentally dropped.
-    for (const asset of existing) {
+    for (const asset of plainExisting) {
       if (!seen.has(asset.id)) {
         ordered.push({ ...asset });
       }
     }
   } else {
-    ordered = existing.map((a) => ({ ...a }));
+    ordered = plainExisting.map((a) => ({ ...a }));
   }
 
   if (input.updates && input.updates.length > 0) {

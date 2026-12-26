@@ -8,6 +8,7 @@ interface SectionHeaderProps {
   onCtaClick?: () => void;
   theme?: 'light' | 'dark';
   centered?: boolean;
+  headingId?: string;
 }
 
 export function SectionHeader({
@@ -18,6 +19,7 @@ export function SectionHeader({
   onCtaClick,
   theme = 'light',
   centered = false,
+  headingId,
 }: SectionHeaderProps) {
   const isDark = theme === 'dark';
 
@@ -25,6 +27,7 @@ export function SectionHeader({
     return (
       <div className="text-center mb-6 sm:mb-8">
         <h2
+          id={headingId}
           className={`font-display font-extrabold text-2xl sm:text-[28px] tracking-tight uppercase text-balance ${
             isDark ? 'text-white' : 'text-gray-950'
           }`}
@@ -54,6 +57,7 @@ export function SectionHeader({
     <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
       <div>
         <h2
+          id={headingId}
           className={`font-display font-extrabold text-2xl sm:text-[28px] tracking-tight uppercase ${
             isDark ? 'text-white' : 'text-gray-950'
           }`}

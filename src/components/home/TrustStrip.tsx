@@ -1,6 +1,13 @@
 'use client';
 
-import { Award, CheckCircle2, CreditCard, Glasses, Star, Truck } from 'lucide-react';
+import {
+  CheckCircle2,
+  CreditCard,
+  Glasses,
+  RotateCcw,
+  Sparkles,
+  Truck,
+} from 'lucide-react';
 
 interface TrustStripProps {
   onOpenTryOn: () => void;
@@ -9,17 +16,20 @@ interface TrustStripProps {
 
 export function TrustStrip({ onOpenTryOn, onShowGuarantee }: TrustStripProps) {
   return (
-    <section className="max-w-[1400px] mx-auto px-4 lg:px-8 mt-4">
+    <section
+      aria-label="Store benefits"
+      className="max-w-[1400px] mx-auto px-4 lg:px-8 mt-4"
+    >
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
         <button
           type="button"
           onClick={() =>
             onShowGuarantee(
               'Free Shipping on Orders $65+',
-              'Enjoy complimentary standard shipping across the continental US on all orders totaling $65 or more. Express delivery upgrades are available at checkout.'
+              'Enjoy complimentary standard shipping across the continental US on all orders totaling $65 or more. Express shipping ($19) is available at checkout.'
             )
           }
-          className="bg-[#054A50] text-white rounded-lg px-4 py-3 text-left flex flex-col justify-center hover:bg-[#03373C] transition-colors cursor-pointer"
+          className="bg-[#054A50] text-white rounded-xl px-4 py-3 text-left flex flex-col justify-center hover:bg-[#03373C] transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#054A50]"
         >
           <span className="font-display font-bold text-sm sm:text-base leading-tight">
             Free Shipping
@@ -31,18 +41,18 @@ export function TrustStrip({ onOpenTryOn, onShowGuarantee }: TrustStripProps) {
           type="button"
           onClick={() =>
             onShowGuarantee(
-              'Verified Customer Reviews',
-              'Rated 4.5 out of 5 stars across 150,000+ verified eyewear customers on Trustpilot.'
+              'Custom Prescription & Sun Lenses',
+              'Personalize any frame with single-vision, progressive, blue-light, or polarized sun lenses, plus optional coatings, tints, and temple engraving.'
             )
           }
-          className="bg-[#F6F8F9] hover:bg-[#EDF2F4] rounded-lg px-3.5 py-3 flex flex-col items-center justify-center text-center transition-colors cursor-pointer"
+          className="bg-[#F6F9FA] hover:bg-[#E3F2F6] border border-[#E5EEF1] rounded-xl px-3.5 py-3 flex flex-col items-center justify-center text-center transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#054A50]"
         >
-          <div className="flex items-center gap-1 text-xs font-bold text-gray-900">
-            <Star className="w-3.5 h-3.5 fill-emerald-600 text-emerald-600" />
-            <span>Trustpilot</span>
-          </div>
-          <span className="text-[11px] text-gray-600 mt-0.5 tabular-nums">
-            4.5★ · 150K+ Reviews
+          <Sparkles className="w-4 h-4 text-[#054A50] mb-1" aria-hidden="true" />
+          <span className="text-xs font-semibold text-gray-900 leading-tight">
+            Custom Lenses
+          </span>
+          <span className="text-[11px] text-gray-600 mt-0.5">
+            RX &amp; Non-RX
           </span>
         </button>
 
@@ -50,15 +60,18 @@ export function TrustStrip({ onOpenTryOn, onShowGuarantee }: TrustStripProps) {
           type="button"
           onClick={() =>
             onShowGuarantee(
-              'Fast 14-Day Delivery',
-              'Most single-vision prescription orders ship within 48 hours and arrive within 7–14 days. Rush next-day lens fulfillment is available on select frames.'
+              'Tracked Shipping',
+              'Standard tracked shipping arrives in 5–7 business days (free on orders $65+). Choose Express Shipping ($19) at checkout for 2–3 business day delivery.'
             )
           }
-          className="bg-[#F6F8F9] hover:bg-[#EDF2F4] rounded-lg px-3.5 py-3 flex flex-col items-center justify-center text-center transition-colors cursor-pointer"
+          className="bg-[#F6F9FA] hover:bg-[#E3F2F6] border border-[#E5EEF1] rounded-xl px-3.5 py-3 flex flex-col items-center justify-center text-center transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#054A50]"
         >
-          <Truck className="w-4 h-4 text-orange-500 mb-1" />
+          <Truck className="w-4 h-4 text-[#054A50] mb-1" aria-hidden="true" />
           <span className="text-xs font-semibold text-gray-900 leading-tight">
-            14-Day Delivery
+            5–7 Day Shipping
+          </span>
+          <span className="text-[11px] text-gray-600 mt-0.5">
+            Tracked US Delivery
           </span>
         </button>
 
@@ -66,15 +79,18 @@ export function TrustStrip({ onOpenTryOn, onShowGuarantee }: TrustStripProps) {
           type="button"
           onClick={() =>
             onShowGuarantee(
-              'FSA & HSA Dollars Accepted',
-              'Use your Flexible Spending Account (FSA) or Health Savings Account (HSA) debit card at checkout for all prescription eyeglasses and prescription sunglasses.'
+              'FSA & HSA Eligible',
+              'Prescription eyeglasses and prescription sunglasses qualify for FSA and HSA vision benefit cards at checkout.'
             )
           }
-          className="bg-[#F6F8F9] hover:bg-[#EDF2F4] rounded-lg px-3.5 py-3 flex flex-col items-center justify-center text-center transition-colors cursor-pointer"
+          className="bg-[#F6F9FA] hover:bg-[#E3F2F6] border border-[#E5EEF1] rounded-xl px-3.5 py-3 flex flex-col items-center justify-center text-center transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#054A50]"
         >
-          <CreditCard className="w-4 h-4 text-emerald-700 mb-1" />
+          <CreditCard className="w-4 h-4 text-[#054A50] mb-1" aria-hidden="true" />
           <span className="text-xs font-semibold text-gray-900 leading-tight">
-            FSA / HSA Accepted
+            FSA / HSA Eligible
+          </span>
+          <span className="text-[11px] text-gray-600 mt-0.5">
+            Prescription Orders
           </span>
         </button>
 
@@ -82,27 +98,33 @@ export function TrustStrip({ onOpenTryOn, onShowGuarantee }: TrustStripProps) {
           type="button"
           onClick={() =>
             onShowGuarantee(
-              '100% Fit & Vision Guarantee',
-              'Not completely thrilled with your frames or prescription accuracy? Return within 30 days for a full store credit or one-time 100% refund.'
+              '30-Day Fit & Vision Guarantee',
+              'Return eligible frames within 30 days for an exchange, store credit, or refund if the fit or prescription is not right for you.'
             )
           }
-          className="bg-[#F6F8F9] hover:bg-[#EDF2F4] rounded-lg px-3.5 py-3 flex flex-col items-center justify-center text-center transition-colors cursor-pointer"
+          className="bg-[#F6F9FA] hover:bg-[#E3F2F6] border border-[#E5EEF1] rounded-xl px-3.5 py-3 flex flex-col items-center justify-center text-center transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#054A50]"
         >
-          <Award className="w-4 h-4 text-blue-700 mb-1" />
+          <RotateCcw className="w-4 h-4 text-[#054A50] mb-1" aria-hidden="true" />
           <span className="text-xs font-semibold text-gray-900 leading-tight">
-            100% Fit &amp; Vision
+            30-Day Returns
+          </span>
+          <span className="text-[11px] text-gray-600 mt-0.5">
+            Fit &amp; Vision
           </span>
         </button>
 
         <button
           type="button"
           onClick={onOpenTryOn}
-          className="bg-[#F6F8F9] hover:bg-[#EDF2F4] rounded-lg px-3.5 py-3 flex flex-col items-center justify-center text-center transition-colors cursor-pointer"
+          className="bg-[#F6F9FA] hover:bg-[#E3F2F6] border border-[#E5EEF1] rounded-xl px-3.5 py-3 flex flex-col items-center justify-center text-center transition-colors cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-[#054A50]"
         >
-          <Glasses className="w-4 h-4 text-[#054A50] mb-1" />
+          <Glasses className="w-4 h-4 text-[#054A50] mb-1" aria-hidden="true" />
           <span className="text-xs font-semibold text-gray-900 leading-tight flex items-center gap-1">
             Virtual Try-On
-            <CheckCircle2 className="w-3 h-3 text-[#054A50]" />
+            <CheckCircle2 className="w-3 h-3 text-[#054A50]" aria-hidden="true" />
+          </span>
+          <span className="text-[11px] text-gray-600 mt-0.5">
+            3D Frame Preview
           </span>
         </button>
       </div>

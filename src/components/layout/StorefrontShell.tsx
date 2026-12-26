@@ -6,6 +6,10 @@ import { Accessibility } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
 import type { EyewearProduct } from '@/types/eyewear';
 import {
+  formatPromotionBenefit,
+  type StorefrontPromotionDto,
+} from '@/types/promotion';
+import {
   useStoreActions,
   useStoreCart,
   useStoreCartOpen,
@@ -23,7 +27,11 @@ import { CartDrawer } from '@/components/ui/CartDrawer';
 import { QuickViewModal } from '@/components/ui/QuickViewModal';
 import { InfoModal } from '@/components/ui/InfoModal';
 
-const TopAnnouncementBarSlot = memo(function TopAnnouncementBarSlot() {
+const TopAnnouncementBarSlot = memo(function TopAnnouncementBarSlot({
+  promotion,
+}: {
+  promotion?: StorefrontPromotionDto | null;
+}) {
   const showTopBanner = useStoreTopBanner();
   const { setShowTopBanner, setInfoModal } = useStoreActions();
 
@@ -32,25 +40,69 @@ const TopAnnouncementBarSlot = memo(function TopAnnouncementBarSlot() {
   }, [setShowTopBanner]);
 
   const handleLearnMore = useCallback(() => {
+    const shippingCopy =
+      'Enjoy free standard shipping on continental US orders of $65 or more, with Express Delivery ($19) available at checkout.';
+
+    if (!promotion) {
+      setInfoModal({
+        title: 'Shipping & Delivery Details',
+        body: shippingCopy,
+      });
+      return;
+    }
+
+    const benefit = formatPromotionBenefit(
+      promotion.discountType,
+      promotion.discountValue
+    );
+    const scopeCopy =
+      promotion.scope === 'store' ? 'eligible items sitewide' : 'select frames and variants';
+    const promoDetail =
+      promotion.promotionType === 'coupon' && promotion.code
+        ? `Enter code ${promotion.code} at checkout for ${benefit.toLowerCase()} on ${scopeCopy}.`
+        : `${benefit} on ${scopeCopy} is applied automatically at checkout — no code required.`;
+    const minCopy =
+      promotion.minSubtotal > 0
+        ? ` Minimum order subtotal: $${promotion.minSubtotal.toFixed(2)}.`
+        : '';
+
     setInfoModal({
-      title: 'Holiday Express Delivery',
-      body: 'Order by Dec. 12 at 11:59 PM PT and select Express Shipping ($19) at checkout for guaranteed delivery before Dec. 24.',
+      title: promotion.title ? `Shipping & ${promotion.title}` : 'Shipping & Current Offer',
+      body: `${shippingCopy} ${promoDetail}${minCopy} One promotion applies per order.`,
     });
-  }, [setInfoModal]);
+  }, [promotion, setInfoModal]);
 
   return (
     <TopAnnouncementBar
       visible={showTopBanner}
+      promotion={promotion}
       onDismiss={handleDismiss}
       onLearnMore={handleLearnMore}
     />
   );
 });
 
-const HeaderSlot = memo(function HeaderSlot() {
+const HeaderSlot = memo(function HeaderSlot({
+  isServerAdmin,
+}: {
+  isServerAdmin: boolean;
+}) {
   const router = useRouter();
   const pathname = usePathname();
-  const { currentUser, signOutCustomer } = useAuth();
+  const { hasHydrated, currentUser, signOutCustomer, refreshSession } = useAuth();
+  const syncedAdminRef = useRef(false);
+
+  useEffect(() => {
+    if (!isServerAdmin) {
+      syncedAdminRef.current = false;
+      return;
+    }
+    if (hasHydrated && !currentUser && !syncedAdminRef.current) {
+      syncedAdminRef.current = true;
+      void refreshSession();
+    }
+  }, [isServerAdmin, hasHydrated, currentUser, refreshSession]);
+
   const { cartCount } = useStoreCart();
   const { favoritesCount } = useStoreFavorites();
   const { searchQuery, activeFilter, activeShape, maxPrice, favoritesOnly } =
@@ -143,6 +195,7 @@ const HeaderSlot = memo(function HeaderSlot() {
     if (pathname?.startsWith('/account')) {
       router.push('/');
     }
+    router.refresh();
   }, [pathname, router, showToast, signOutCustomer]);
 
   return (
@@ -156,6 +209,7 @@ const HeaderSlot = memo(function HeaderSlot() {
       cartCount={cartCount}
       favoritesCount={favoritesCount}
       currentUser={currentUser}
+      isServerAdmin={isServerAdmin}
       onOpenCart={handleOpenCart}
       onOpenGuestFavorites={handleOpenGuestFavorites}
       onSignOut={handleSignOut}
@@ -247,8 +301,9 @@ const QuickViewConnected = memo(function QuickViewConnected({
       product: NonNullable<typeof liveProduct>,
       swatch: typeof initialSwatch,
       lensOption: string,
-      unitPrice: number
-    ) => addToCart(product, swatch, lensOption, 1, unitPrice),
+      unitPrice: number,
+      quickViewOptionId?: string
+    ) => addToCart(product, swatch, lensOption, 1, unitPrice, undefined, quickViewOptionId),
     [addToCart]
   );
 
@@ -289,14 +344,22 @@ const InfoModalSlot = memo(function InfoModalSlot() {
   return <InfoModal info={infoModal} onClose={handleClose} />;
 });
 
-export function StorefrontShell({ children }: { children: ReactNode }) {
+export function StorefrontShell({
+  children,
+  isServerAdmin = false,
+  announcementPromotion = null,
+}: {
+  children: ReactNode;
+  isServerAdmin?: boolean;
+  announcementPromotion?: StorefrontPromotionDto | null;
+}) {
   const { setInfoModal } = useStoreActions();
 
   const handleSelectFooterLink = useCallback(
     (label: string) => {
       setInfoModal({
         title: label,
-        body: `Explore ${label} resources, sizing guides, and optical support from our 24/7 customer care team.`,
+        body: `Explore ${label} resources, sizing guides, and optical support from our customer care team (5:00 AM – 9:00 PM PT daily).`,
       });
     },
     [setInfoModal]
@@ -311,8 +374,8 @@ export function StorefrontShell({ children }: { children: ReactNode }) {
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-gray-900">
-      <TopAnnouncementBarSlot />
-      <HeaderSlot />
+      <TopAnnouncementBarSlot promotion={announcementPromotion} />
+      <HeaderSlot isServerAdmin={isServerAdmin} />
 
       <main className="flex-1">{children}</main>
 

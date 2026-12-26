@@ -34,25 +34,25 @@ export function EditorSectionCard({
   return (
     <section
       id={id}
-      className={`scroll-mt-24 rounded-2xl border bg-white shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors ${
-        hasError ? 'border-rose-300' : 'border-slate-200/90'
+      className={`scroll-mt-24 rounded-2xl border bg-white shadow-[0_1px_2px_rgba(5,25,28,0.03),0_4px_14px_rgba(5,25,28,0.02)] transition-colors ${
+        hasError ? 'border-rose-300' : 'border-[#E5EAEA]'
       }`}
     >
-      <div className="px-5 py-4 sm:px-7 sm:py-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+      <div className="px-5 py-4 sm:px-7 sm:py-5 border-b border-[#EEF2F2] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <span
             aria-hidden="true"
-            className={`inline-flex items-center justify-center w-7 h-7 rounded-lg text-[11px] font-display font-extrabold tabular-nums shrink-0 ${
+            className={`inline-flex items-center justify-center w-7 h-7 rounded-lg text-[11px] font-display font-bold tabular-nums shrink-0 ${
               hasError
                 ? 'bg-rose-50 text-rose-700'
-                : 'bg-[#E3F2F6] text-[#054A50]'
+                : 'bg-[#EDF5F6] text-[#054A50]'
             }`}
           >
             {number}
           </span>
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="font-display font-bold text-base sm:text-[17px] text-slate-950 tracking-tight leading-snug">
+              <h2 className="font-display font-semibold text-base sm:text-[17px] text-[#0B1F22] tracking-[-0.01em] leading-snug">
                 {title}
               </h2>
               {hasError && (

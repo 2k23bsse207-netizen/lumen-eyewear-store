@@ -1,33 +1,35 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { ArrowLeft } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, ArrowLeft, RefreshCw } from 'lucide-react';
 import {
   DEFAULT_PRESCRIPTION,
-  ENGRAVING_COLORS,
-  EXTRA_ADD_ONS,
-  formatPrescriptionSummary,
-  getCompatibleCoatings,
-  getCompatibleIndexes,
-  getRecommendedHighIndex,
   hasStrongRxWarning,
-  LENS_COATING_OPTIONS,
-  LENS_INDEX_OPTIONS,
-  LENS_TYPE_OPTIONS,
-  normalizePrescriptionForUsage,
-  serializePrescriptionKey,
-  USAGE_OPTIONS,
   validatePrescription,
 } from '@/lib/lensConfig';
 import {
-  CoatingId,
+  filterCompatibleAddOns,
+  filterCompatibleOptions,
+  formatPrescriptionSummaryForUsage,
+  getEngravingConfig,
+  getEngravingOption,
+  getLensTypeConfig,
+  getPolarizationConfig,
+  getPolarizationOption,
+  getRecommendedHighIndexCode,
+  getUsageConfig,
+  normalizeEngravingForOptions,
+  normalizePrescriptionForUsageMeta,
+  roundCurrency,
+  serializePrescriptionKeyForUsage,
+  type ClientSelectionContext,
+  type ProductCustomizationCatalog,
+} from '@/lib/productCustomizationShared';
+import {
   EngravingConfig,
   EyewearProduct,
   FrameSwatch,
   LensCustomizationSummary,
-  LensIndexId,
-  LensTypeId,
-  LensUsageId,
   PrescriptionData,
 } from '@/types/eyewear';
 import { CustomizerSidebarSummary } from '@/components/customizer/CustomizerSidebarSummary';
@@ -40,7 +42,6 @@ import {
   resolveSwatchStock,
 } from '@/lib/cartStock';
 import { resolveSwatchFramePrice } from '@/lib/productVariants';
-import { roundCurrency } from '@/lib/quickViewPricing';
 
 export type CustomizerStepIndex = 0 | 1 | 2 | 3;
 
@@ -56,8 +57,12 @@ interface LensCustomizerFlowProps {
   selectedSwatch: FrameSwatch;
   onSelectSwatch: (swatch: FrameSwatch) => void;
   initialQuantity?: number;
-  initialUsageId?: LensUsageId;
+  initialUsageId?: string;
   remainingStock?: number;
+  customization: ProductCustomizationCatalog | null;
+  customizationLoading?: boolean;
+  customizationError?: string | null;
+  onRetryCustomization?: () => void;
   onBackToFrame: () => void;
   onCompleteCustomization: (
     customization: LensCustomizationSummary,
@@ -73,9 +78,34 @@ export function LensCustomizerFlow({
   initialQuantity = 1,
   initialUsageId = 'single-vision',
   remainingStock,
+  customization,
+  customizationLoading = false,
+  customizationError = null,
+  onRetryCustomization,
   onBackToFrame,
   onCompleteCustomization,
 }: LensCustomizerFlowProps) {
+  const usageOptions = useMemo(
+    () => customization?.groups.usage ?? [],
+    [customization]
+  );
+  const lensTypeOptions = useMemo(
+    () => customization?.groups.lensType ?? [],
+    [customization]
+  );
+  const allIndexOptions = useMemo(
+    () => customization?.groups.lensIndex ?? [],
+    [customization]
+  );
+  const allCoatingOptions = useMemo(
+    () => customization?.groups.coating ?? [],
+    [customization]
+  );
+  const allAddonOptions = useMemo(
+    () => customization?.groups.addon ?? [],
+    [customization]
+  );
+
   const [currentStep, setCurrentStep] = useState<CustomizerStepIndex>(0);
   const [maxUnlockedStep, setMaxUnlockedStep] = useState<CustomizerStepIndex>(0);
   const [quantity, setQuantity] = useState(initialQuantity);
@@ -90,71 +120,272 @@ export function LensCustomizerFlow({
   const isOutOfStock = availableStock <= 0;
   const canAddToBag = isValidPurchaseQuantity(quantity, effectiveStock);
 
-  const [usageId, setUsageId] = useState<LensUsageId>(initialUsageId);
-  const [prescription, setPrescription] = useState<PrescriptionData>(DEFAULT_PRESCRIPTION);
+  const productDefaults = customization?.defaults;
+  const recommendedUpgrades = customization?.recommendedUpgrades;
 
-  const defaultLensType: LensTypeId =
+  const defaultUsageCode = useMemo(() => {
+    const preferredCode = productDefaults?.usageCode;
+    if (preferredCode) {
+      const preferred = usageOptions.find((u) => u.code === preferredCode);
+      if (preferred) return preferred.code;
+    }
+    const match = usageOptions.find((u) => u.code === initialUsageId);
+    return match?.code ?? usageOptions[0]?.code ?? '';
+  }, [usageOptions, initialUsageId, productDefaults?.usageCode]);
+
+  const preferredLensTypeCode =
     product.lensType === 'sun-green' || product.lensType === 'sport-iridium'
       ? 'sunglasses'
       : product.lensType === 'bluelight'
       ? 'bluelight'
       : 'clear';
 
-  const [lensTypeId, setLensTypeId] = useState<LensTypeId>(defaultLensType);
-  const [tintColor, setTintColor] = useState<string>('Classic G-15 Green');
-  const [isPolarized, setIsPolarized] = useState<boolean>(
-    defaultLensType === 'sunglasses'
+  const defaultLensTypeCode = useMemo(() => {
+    const preferredCode = productDefaults?.lensTypeCode;
+    if (preferredCode) {
+      const preferred = lensTypeOptions.find((t) => t.code === preferredCode);
+      if (preferred) return preferred.code;
+    }
+    const match = lensTypeOptions.find((t) => t.code === preferredLensTypeCode);
+    return match?.code ?? lensTypeOptions[0]?.code ?? '';
+  }, [lensTypeOptions, preferredLensTypeCode, productDefaults?.lensTypeCode]);
+
+  const initialUsageRequiresRx = useMemo(() => {
+    const opt = usageOptions.find((u) => u.code === defaultUsageCode);
+    return opt ? getUsageConfig(opt).requiresRx : true;
+  }, [usageOptions, defaultUsageCode]);
+
+  const [usageCode, setUsageCode] = useState<string>(defaultUsageCode);
+  const [prescription, setPrescription] = useState<PrescriptionData>(() =>
+    initialUsageRequiresRx
+      ? DEFAULT_PRESCRIPTION
+      : { ...DEFAULT_PRESCRIPTION, method: 'non-rx' }
   );
-  const [indexId, setIndexId] = useState<LensIndexId>(
-    defaultLensType === 'sunglasses' ? '1.61-high' : '1.57-standard'
+  const [lensTypeCode, setLensTypeCode] = useState<string>(defaultLensTypeCode);
+  const [tintColor, setTintColor] = useState<string>('');
+  const [isPolarized, setIsPolarized] = useState<boolean>(() =>
+    typeof productDefaults?.isPolarized === 'boolean'
+      ? productDefaults.isPolarized
+      : (productDefaults?.lensTypeCode ?? preferredLensTypeCode) === 'sunglasses'
   );
-  const [coatingId, setCoatingId] = useState<CoatingId>('standard-uv');
+  const [indexCode, setIndexCode] = useState<string>(
+    () =>
+      productDefaults?.lensIndexCode ??
+      ((productDefaults?.lensTypeCode ?? preferredLensTypeCode) === 'sunglasses'
+        ? '1.61-high'
+        : '1.57-standard')
+  );
+  const [coatingCode, setCoatingCode] = useState<string>(
+    () => productDefaults?.coatingCode ?? 'standard-uv'
+  );
+  const defaultsHydratedForRef = useRef<string | null>(
+    customization ? product.id : null
+  );
 
   const [engraving, setEngraving] = useState<EngravingConfig>({
     insideEnabled: false,
     insideText: '',
     outsideEnabled: false,
     outsideText: '',
-    outsideColor: ENGRAVING_COLORS[4].hex,
+    outsideColor: '#7E22CE',
     outsideFont: 'Arial',
   });
-  const [extraAddOns, setExtraAddOns] = useState<Array<'clip-on-sun' | 'premium-care-kit'>>([]);
+  const [extraAddOns, setExtraAddOns] = useState<string[]>([]);
+
+  const usageObj =
+    usageOptions.find((u) => u.code === usageCode) ?? usageOptions[0] ?? null;
+  const usageCfg = usageObj ? getUsageConfig(usageObj) : null;
+
+  const lensTypeObj =
+    lensTypeOptions.find((t) => t.code === lensTypeCode) ?? lensTypeOptions[0] ?? null;
+  const lensTypeCfg = lensTypeObj ? getLensTypeConfig(lensTypeObj) : null;
+
+  const baseContext: ClientSelectionContext = useMemo(
+    () => ({
+      usageCode: usageObj?.code,
+      lensTypeCode: lensTypeObj?.code,
+      requiresRx: usageCfg?.requiresRx,
+    }),
+    [usageObj?.code, lensTypeObj?.code, usageCfg?.requiresRx]
+  );
+
+  const compatibleIndexes = useMemo(
+    () => filterCompatibleOptions(allIndexOptions, baseContext),
+    [allIndexOptions, baseContext]
+  );
+
+  const indexObj =
+    compatibleIndexes.find((i) => i.code === indexCode) ?? compatibleIndexes[0] ?? null;
+
+  const coatingContext: ClientSelectionContext = useMemo(
+    () => ({
+      ...baseContext,
+      lensIndexCode: indexObj?.code,
+    }),
+    [baseContext, indexObj?.code]
+  );
+
+  const compatibleCoatings = useMemo(
+    () => filterCompatibleOptions(allCoatingOptions, coatingContext),
+    [allCoatingOptions, coatingContext]
+  );
+
+  const coatingObj =
+    compatibleCoatings.find((c) => c.code === coatingCode) ??
+    compatibleCoatings[0] ??
+    null;
+
+  const fullContext: ClientSelectionContext = useMemo(
+    () => ({
+      ...coatingContext,
+      coatingCode: coatingObj?.code,
+      isPolarized,
+    }),
+    [coatingContext, coatingObj?.code, isPolarized]
+  );
+
+  // Single authoritative polarization option from the database catalog.
+  const polarizationOption = useMemo(
+    () =>
+      getPolarizationOption(customization, {
+        ...coatingContext,
+        coatingCode: coatingObj?.code,
+      }),
+    [customization, coatingContext, coatingObj?.code]
+  );
+
+  const insideEngravingOption = useMemo(
+    () => getEngravingOption(customization, 'inside', fullContext),
+    [customization, fullContext]
+  );
+
+  const outsideEngravingOption = useMemo(
+    () => getEngravingOption(customization, 'outside', fullContext),
+    [customization, fullContext]
+  );
+
+  const compatibleAddOns = useMemo(
+    () => filterCompatibleAddOns(allAddonOptions, fullContext),
+    [allAddonOptions, fullContext]
+  );
+
+  // Apply product-specific defaults once if catalog arrives asynchronously after mount.
+  useEffect(() => {
+    if (!customization || defaultsHydratedForRef.current === product.id) return;
+    defaultsHydratedForRef.current = product.id;
+    const defs = customization.defaults;
+    if (!defs) return;
+    if (defs.usageCode && usageOptions.some((u) => u.code === defs.usageCode)) {
+      setUsageCode(defs.usageCode);
+      const nextOpt = usageOptions.find((u) => u.code === defs.usageCode);
+      if (nextOpt && !getUsageConfig(nextOpt).requiresRx) {
+        setPrescription((prev) => ({ ...prev, method: 'non-rx' }));
+      }
+    }
+    if (defs.lensTypeCode && lensTypeOptions.some((t) => t.code === defs.lensTypeCode)) {
+      setLensTypeCode(defs.lensTypeCode);
+    }
+    if (defs.lensIndexCode && allIndexOptions.some((i) => i.code === defs.lensIndexCode)) {
+      setIndexCode(defs.lensIndexCode);
+    }
+    if (defs.coatingCode && allCoatingOptions.some((c) => c.code === defs.coatingCode)) {
+      setCoatingCode(defs.coatingCode);
+    }
+    if (typeof defs.isPolarized === 'boolean') {
+      setIsPolarized(defs.isPolarized);
+    }
+  }, [customization, product.id, usageOptions, lensTypeOptions, allIndexOptions, allCoatingOptions]);
+
+  // Keep selections synchronized whenever DB catalog or compatibility rules change.
+  useEffect(() => {
+    if (usageOptions.length > 0 && !usageOptions.some((u) => u.code === usageCode)) {
+      setUsageCode(defaultUsageCode);
+    }
+  }, [usageOptions, usageCode, defaultUsageCode]);
 
   useEffect(() => {
-    const validIndexes = getCompatibleIndexes(lensTypeId, usageId);
-    if (!validIndexes.some((i) => i.id === indexId)) {
-      setIndexId(validIndexes[0].id);
+    if (
+      lensTypeOptions.length > 0 &&
+      !lensTypeOptions.some((t) => t.code === lensTypeCode)
+    ) {
+      setLensTypeCode(defaultLensTypeCode);
     }
+  }, [lensTypeOptions, lensTypeCode, defaultLensTypeCode]);
 
-    const validCoatings = getCompatibleCoatings(lensTypeId);
-    if (!validCoatings.some((c) => c.id === coatingId)) {
-      setCoatingId(validCoatings[0].id);
+  useEffect(() => {
+    if (
+      compatibleIndexes.length > 0 &&
+      !compatibleIndexes.some((i) => i.code === indexCode)
+    ) {
+      setIndexCode(compatibleIndexes[0]!.code);
     }
+  }, [compatibleIndexes, indexCode]);
 
-    const typeObj = LENS_TYPE_OPTIONS.find((t) => t.id === lensTypeId);
-    if (typeObj?.tintChoices && !typeObj.tintChoices.some((s) => s.label === tintColor)) {
-      setTintColor(typeObj.tintChoices[0].label);
+  useEffect(() => {
+    if (
+      compatibleCoatings.length > 0 &&
+      !compatibleCoatings.some((c) => c.code === coatingCode)
+    ) {
+      setCoatingCode(compatibleCoatings[0]!.code);
     }
-    if (!typeObj?.allowsPolarized && isPolarized) {
+  }, [compatibleCoatings, coatingCode]);
+
+  useEffect(() => {
+    const choices = lensTypeCfg?.tintChoices;
+    if (choices && choices.length > 0) {
+      if (!choices.some((s) => s.label === tintColor)) {
+        setTintColor(choices[0]!.label);
+      }
+    } else if (tintColor) {
+      setTintColor('');
+    }
+  }, [lensTypeCfg, tintColor]);
+
+  useEffect(() => {
+    if ((!lensTypeCfg?.allowsPolarized || !polarizationOption) && isPolarized) {
       setIsPolarized(false);
     }
-    if (lensTypeId === 'sunglasses' && extraAddOns.includes('clip-on-sun')) {
-      setExtraAddOns((prev) => prev.filter((id) => id !== 'clip-on-sun'));
-    }
-  }, [lensTypeId, usageId, indexId, coatingId, tintColor, isPolarized, extraAddOns]);
+  }, [lensTypeCfg?.allowsPolarized, polarizationOption, isPolarized]);
 
-  const handlePrescriptionContinue = () => {
-    const recommended = getRecommendedHighIndex(prescription);
-    const validIndexes = getCompatibleIndexes(lensTypeId, usageId);
-    if (
-      recommended !== '1.57-standard' &&
-      indexId === '1.57-standard' &&
-      validIndexes.some((i) => i.id === recommended)
-    ) {
-      setIndexId(recommended);
+  useEffect(() => {
+    if (!insideEngravingOption && engraving.insideEnabled) {
+      setEngraving((prev) => ({ ...prev, insideEnabled: false, insideText: '' }));
     }
-    goToStep(2);
-  };
+    if (!outsideEngravingOption && engraving.outsideEnabled) {
+      setEngraving((prev) => ({ ...prev, outsideEnabled: false, outsideText: '' }));
+    } else if (outsideEngravingOption) {
+      const cfg = getEngravingConfig(outsideEngravingOption);
+      const nextFont =
+        cfg.allowedFonts && cfg.allowedFonts.length > 0 && !cfg.allowedFonts.includes(engraving.outsideFont)
+          ? cfg.allowedFonts[0]!
+          : engraving.outsideFont;
+      const defaultColor = cfg.defaultColorHex ?? cfg.allowedColors?.[0]?.hex;
+      const nextColor =
+        cfg.allowedColors &&
+        cfg.allowedColors.length > 0 &&
+        !cfg.allowedColors.some(
+          (c) => c.hex.toLowerCase() === engraving.outsideColor.toLowerCase()
+        )
+          ? defaultColor ?? engraving.outsideColor
+          : engraving.outsideColor;
+      if (nextFont !== engraving.outsideFont || nextColor !== engraving.outsideColor) {
+        setEngraving((prev) => ({
+          ...prev,
+          outsideFont: nextFont,
+          outsideColor: nextColor,
+        }));
+      }
+    }
+  }, [insideEngravingOption, outsideEngravingOption, engraving]);
+
+  useEffect(() => {
+    if (extraAddOns.length === 0) return;
+    const validCodes = new Set(compatibleAddOns.map((a) => a.code));
+    const filtered = extraAddOns.filter((code) => validCodes.has(code));
+    if (filtered.length !== extraAddOns.length) {
+      setExtraAddOns(filtered);
+    }
+  }, [compatibleAddOns, extraAddOns]);
 
   const goToStep = (next: CustomizerStepIndex) => {
     setCurrentStep(next);
@@ -164,74 +395,98 @@ export function LensCustomizerFlow({
     }
   };
 
-  const usageObj = USAGE_OPTIONS.find((u) => u.id === usageId)!;
-  const lensTypeObj = LENS_TYPE_OPTIONS.find((t) => t.id === lensTypeId)!;
-  const indexObj = LENS_INDEX_OPTIONS.find((i) => i.id === indexId)!;
-  const coatingObj = LENS_COATING_OPTIONS.find((c) => c.id === coatingId)!;
+  const handlePrescriptionContinue = () => {
+    const recommended = getRecommendedHighIndexCode(prescription, compatibleIndexes);
+    if (
+      recommended &&
+      recommended !== '1.57-standard' &&
+      indexCode === '1.57-standard'
+    ) {
+      setIndexCode(recommended);
+    }
+    goToStep(2);
+  };
 
-  const polarizedCost =
-    lensTypeObj.allowsPolarized && isPolarized
-      ? lensTypeObj.polarizedUpcharge || 8
-      : 0;
-  const insideEngravingCost = engraving.insideEnabled ? 1.95 : 0;
-  const outsideEngravingCost = engraving.outsideEnabled ? 3.95 : 0;
-  const extraAddOnsCost = extraAddOns.reduce((sum, id) => {
-    const found = EXTRA_ADD_ONS.find((a) => a.id === id);
-    return sum + (found ? found.priceAdd : 0);
-  }, 0);
+  const activePolarized = Boolean(
+    lensTypeCfg?.allowsPolarized && polarizationOption && isPolarized
+  );
+  const polarizedCost = activePolarized && polarizationOption ? polarizationOption.priceAdd : 0;
+  const polarizationLabel = polarizationOption
+    ? getPolarizationConfig(polarizationOption).summaryLabel || polarizationOption.name
+    : undefined;
 
+  const insideEngravingCost =
+    insideEngravingOption && engraving.insideEnabled ? insideEngravingOption.priceAdd : 0;
+  const outsideEngravingCost =
+    outsideEngravingOption && engraving.outsideEnabled ? outsideEngravingOption.priceAdd : 0;
+
+  const selectedAddOnOptions = useMemo(
+    () =>
+      extraAddOns
+        .map((code) => compatibleAddOns.find((a) => a.code === code))
+        .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+    [extraAddOns, compatibleAddOns]
+  );
+
+  const extraAddOnsCost = selectedAddOnOptions.reduce((sum, a) => sum + a.priceAdd, 0);
   const framePrice = resolveSwatchFramePrice(product.price, selectedSwatch);
 
+  const hasTintChoices = Boolean(lensTypeCfg?.tintChoices && lensTypeCfg.tintChoices.length > 0);
+  const lensTypeDisplay = lensTypeObj
+    ? `${lensTypeObj.name}${hasTintChoices && tintColor ? ` (${tintColor})` : ''}${
+        activePolarized ? ' · Polarized' : ''
+      }`
+    : '';
+
   const breakdown = useMemo(() => {
+    if (!usageObj || !lensTypeObj || !indexObj || !coatingObj) return [];
     const lines: { label: string; price: number }[] = [
       { label: `${product.name} Frame (${selectedSwatch.name})`, price: framePrice },
-      { label: `Usage: ${usageObj.shortTitle}`, price: usageObj.priceAdd },
-      {
-        label: `Lens: ${lensTypeObj.title}${
-          lensTypeObj.tintChoices ? ` (${tintColor})` : ''
-        }${isPolarized ? ' · Polarized' : ''}`,
-        price: lensTypeObj.priceAdd + polarizedCost,
-      },
-      { label: `Index: ${indexObj.title}`, price: indexObj.priceAdd },
-      { label: `Coating: ${coatingObj.title}`, price: coatingObj.priceAdd },
+      { label: `Usage: ${getUsageConfig(usageObj).shortTitle || usageObj.name}`, price: usageObj.priceAdd },
+      { label: `Lens: ${lensTypeDisplay}`, price: lensTypeObj.priceAdd + polarizedCost },
+      { label: `Index: ${indexObj.name}`, price: indexObj.priceAdd },
+      { label: `Coating: ${coatingObj.name}`, price: coatingObj.priceAdd },
     ];
 
-    if (engraving.insideEnabled) {
+    if (insideEngravingOption && engraving.insideEnabled) {
       lines.push({
-        label: `Inside Engraving${engraving.insideText ? `: "${engraving.insideText}"` : ''}`,
-        price: 1.95,
+        label: `${insideEngravingOption.name}${
+          engraving.insideText ? `: "${engraving.insideText}"` : ''
+        }`,
+        price: insideEngravingOption.priceAdd,
       });
     }
-    if (engraving.outsideEnabled) {
+    if (outsideEngravingOption && engraving.outsideEnabled) {
       lines.push({
-        label: `Outside Engraving${engraving.outsideText ? `: "${engraving.outsideText}"` : ''}`,
-        price: 3.95,
+        label: `${outsideEngravingOption.name}${
+          engraving.outsideText ? `: "${engraving.outsideText}"` : ''
+        }`,
+        price: outsideEngravingOption.priceAdd,
       });
     }
-    extraAddOns.forEach((id) => {
-      const addon = EXTRA_ADD_ONS.find((a) => a.id === id);
-      if (addon) {
-        lines.push({ label: addon.title, price: addon.priceAdd });
-      }
+    selectedAddOnOptions.forEach((addon) => {
+      lines.push({ label: addon.name, price: addon.priceAdd });
     });
 
     return lines;
   }, [
     product.name,
-    framePrice,
     selectedSwatch.name,
+    framePrice,
     usageObj,
     lensTypeObj,
-    tintColor,
-    isPolarized,
+    lensTypeDisplay,
     polarizedCost,
     indexObj,
     coatingObj,
+    insideEngravingOption,
+    outsideEngravingOption,
     engraving,
-    extraAddOns,
+    selectedAddOnOptions,
   ]);
 
   const unitPrice = useMemo(() => {
+    if (!usageObj || !lensTypeObj || !indexObj || !coatingObj) return framePrice;
     return roundCurrency(
       framePrice +
         usageObj.priceAdd +
@@ -245,94 +500,196 @@ export function LensCustomizerFlow({
     );
   }, [
     framePrice,
-    usageObj.priceAdd,
-    lensTypeObj.priceAdd,
+    usageObj,
+    lensTypeObj,
     polarizedCost,
-    indexObj.priceAdd,
-    coatingObj.priceAdd,
+    indexObj,
+    coatingObj,
     insideEngravingCost,
     outsideEngravingCost,
     extraAddOnsCost,
   ]);
 
+  const usageMeta = useMemo(
+    () => ({
+      requiresRx: usageCfg?.requiresRx ?? true,
+      requiresAdd: usageCfg?.requiresAdd ?? false,
+    }),
+    [usageCfg?.requiresRx, usageCfg?.requiresAdd]
+  );
+
   const prescriptionSummary = useMemo(
-    () => formatPrescriptionSummary(prescription, usageId),
-    [prescription, usageId]
+    () => formatPrescriptionSummaryForUsage(prescription, usageMeta),
+    [prescription, usageMeta]
   );
 
   const normalizedPrescriptionData = useMemo(
-    () => normalizePrescriptionForUsage(prescription, usageId),
-    [prescription, usageId]
+    () => normalizePrescriptionForUsageMeta(prescription, usageMeta),
+    [prescription, usageMeta]
   );
 
-  const handleToggleExtraAddOn = (id: 'clip-on-sun' | 'premium-care-kit') => {
+  // Loading state — never render hardcoded options or prices.
+  if (customizationLoading) {
+    return (
+      <section className="max-w-[1400px] mx-auto px-4 lg:px-8 py-8 sm:py-12 space-y-6">
+        <button
+          type="button"
+          onClick={onBackToFrame}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#054A50] hover:underline cursor-pointer"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back to Frame</span>
+        </button>
+        <div
+          aria-busy="true"
+          aria-label="Loading lens customizer options"
+          className="grid grid-cols-1 lg:grid-cols-12 gap-8"
+        >
+          <div className="lg:col-span-5 h-96 rounded-2xl bg-gray-100 animate-pulse" />
+          <div className="lg:col-span-7 space-y-3">
+            {[0, 1, 2, 3].map((idx) => (
+              <div key={idx} className="h-20 rounded-xl bg-gray-100 animate-pulse" />
+            ))}
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  // Error or missing core groups — fail closed with retry.
+  if (
+    customizationError ||
+    !customization ||
+    !usageObj ||
+    !lensTypeObj ||
+    !indexObj ||
+    !coatingObj
+  ) {
+    return (
+      <section className="max-w-[920px] mx-auto px-4 lg:px-8 py-12 space-y-5">
+        <button
+          type="button"
+          onClick={onBackToFrame}
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#054A50] hover:underline cursor-pointer"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          <span>Back to Frame</span>
+        </button>
+        <div
+          role="alert"
+          className="rounded-2xl border border-rose-200 bg-rose-50 p-6 sm:p-8 space-y-4 text-rose-900"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-rose-600 shrink-0 mt-0.5" />
+            <div>
+              <h2 className="font-display font-bold text-lg">
+                Lens Builder Temporarily Unavailable
+              </h2>
+              <p className="text-sm text-rose-800 mt-1">
+                {customizationError ||
+                  'Required lens configuration options are not currently available for this frame.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {onRetryCustomization && (
+              <button
+                type="button"
+                onClick={onRetryCustomization}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-full bg-[#054A50] text-white text-xs font-bold hover:bg-[#03373C] cursor-pointer"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                Try Again
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onBackToFrame}
+              className="px-5 py-2.5 rounded-full border border-gray-300 bg-white text-gray-800 text-xs font-bold hover:bg-gray-50 cursor-pointer"
+            >
+              Return to Frame
+            </button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  const handleToggleExtraAddOn = (code: string) => {
     setExtraAddOns((prev) =>
-      prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
+      prev.includes(code) ? prev.filter((item) => item !== code) : [...prev, code]
     );
   };
 
   const handleAddToBag = () => {
     if (!canAddToBag) return;
 
-    const rxCheck = validatePrescription(prescription, usageId);
+    const rxCheck = validatePrescription(prescription, usageObj.code, usageMeta);
     if (!rxCheck.valid) {
       goToStep(1);
       return;
     }
 
     const enhancementsSummary: string[] = [];
-    if (isPolarized) enhancementsSummary.push('Polarized UV400');
-    if (engraving.insideEnabled) {
+    if (activePolarized && polarizationLabel) {
+      enhancementsSummary.push(polarizationLabel);
+    }
+    if (insideEngravingOption && engraving.insideEnabled) {
       enhancementsSummary.push(
         `Inside engraving${engraving.insideText ? ` ("${engraving.insideText}")` : ''}`
       );
     }
-    if (engraving.outsideEnabled) {
+    if (outsideEngravingOption && engraving.outsideEnabled) {
       enhancementsSummary.push(
         `Outside engraving (${engraving.outsideFont}${
           engraving.outsideText ? `, "${engraving.outsideText}"` : ''
         })`
       );
     }
-    extraAddOns.forEach((id) => {
-      const addon = EXTRA_ADD_ONS.find((a) => a.id === id);
-      if (addon) enhancementsSummary.push(addon.title);
+    selectedAddOnOptions.forEach((addon) => {
+      enhancementsSummary.push(addon.name);
     });
 
-    const lensTypeDesc = `${lensTypeObj.title}${
-      lensTypeObj.tintChoices ? ` (${tintColor})` : ''
-    }${isPolarized ? ' · Polarized' : ''}`;
+    const normalizedEngraving = normalizeEngravingForOptions(
+      engraving,
+      insideEngravingOption,
+      outsideEngravingOption
+    );
 
     const configKey = [
-      usageId,
-      serializePrescriptionKey(prescription, usageId),
-      lensTypeId,
-      tintColor,
-      isPolarized ? 'pol' : 'std',
-      indexId,
-      coatingId,
-      engraving.insideEnabled ? `in:${engraving.insideText}` : '',
-      engraving.outsideEnabled ? `out:${engraving.outsideText}:${engraving.outsideFont}` : '',
-      extraAddOns.join(','),
+      usageObj.code,
+      serializePrescriptionKeyForUsage(prescription, usageMeta),
+      lensTypeObj.code,
+      hasTintChoices ? tintColor : '',
+      activePolarized ? 'pol' : 'std',
+      indexObj.code,
+      coatingObj.code,
+      normalizedEngraving?.insideEnabled ? `in:${normalizedEngraving.insideText}` : '',
+      normalizedEngraving?.outsideEnabled
+        ? `out:${normalizedEngraving.outsideText}:${normalizedEngraving.outsideFont}`
+        : '',
+      selectedAddOnOptions.map((a) => a.code).join(','),
     ].join('|');
 
     onCompleteCustomization(
       {
         configKey,
-        usageId,
-        usageLabel: usageObj.shortTitle,
+        usageId: usageObj.code,
+        usageLabel: getUsageConfig(usageObj).shortTitle || usageObj.name,
         prescriptionSummary,
         prescriptionData: normalizedPrescriptionData,
-        lensTypeId,
-        lensTypeLabel: lensTypeDesc,
-        lensIndexId: indexId,
-        lensIndexLabel: indexObj.title,
-        coatingId,
-        coatingLabel: coatingObj.title,
-        isPolarized: Boolean(lensTypeObj.allowsPolarized && isPolarized),
-        insideEngraving: engraving.insideEnabled,
-        outsideEngraving: engraving.outsideEnabled,
-        extraAddOnIds: [...extraAddOns],
+        lensTypeId: lensTypeObj.code,
+        lensTypeLabel: lensTypeDisplay,
+        ...(hasTintChoices && tintColor ? { tintColor } : {}),
+        lensIndexId: indexObj.code,
+        lensIndexLabel: indexObj.name,
+        coatingId: coatingObj.code,
+        coatingLabel: coatingObj.name,
+        isPolarized: activePolarized,
+        insideEngraving: Boolean(normalizedEngraving?.insideEnabled),
+        outsideEngraving: Boolean(normalizedEngraving?.outsideEnabled),
+        ...(normalizedEngraving ? { engraving: normalizedEngraving } : {}),
+        extraAddOnIds: selectedAddOnOptions.map((a) => a.code),
         enhancementsSummary,
         breakdown,
       },
@@ -340,6 +697,10 @@ export function LensCustomizerFlow({
       quantity
     );
   };
+
+  const singleVisionFallback = usageOptions.find(
+    (u) => getUsageConfig(u).usageGroup === 'single-vision'
+  );
 
   return (
     <section className="max-w-[1400px] mx-auto px-4 lg:px-8 py-6 sm:py-10">
@@ -349,16 +710,19 @@ export function LensCustomizerFlow({
             product={product}
             selectedSwatch={selectedSwatch}
             onSelectSwatch={onSelectSwatch}
-            previewLensTint={lensTypeObj.previewTint}
-            lensTypeId={lensTypeId}
-            isPolarized={isPolarized}
+            previewLensTint={getLensTypeConfig(lensTypeObj).previewTint}
+            lensTypeId={lensTypeObj.code}
+            isPolarized={activePolarized}
+            polarizationLabel={polarizationLabel}
+            showIdGuardNotice={Boolean(lensTypeCfg?.forcesIdGuardCoating)}
+            specialNoticeText={lensTypeCfg?.highlightNote}
             breakdown={breakdown}
             unitPrice={unitPrice}
             quantity={quantity}
             maxQuantity={maxSelectableQty}
             onChangeQuantity={setQuantity}
             showSubjectToChangeNotice={
-              usageObj.requiresRx && hasStrongRxWarning(prescription)
+              usageMeta.requiresRx && hasStrongRxWarning(prescription)
             }
             onBackToFrame={onBackToFrame}
           />
@@ -407,17 +771,25 @@ export function LensCustomizerFlow({
 
           {currentStep === 0 && (
             <StepUsageSelector
-              selectedUsageId={usageId}
-              onSelectUsage={(nextUsage) => {
-                setUsageId(nextUsage);
+              usageOptions={usageOptions}
+              selectedUsageCode={usageObj.code}
+              onSelectUsage={(nextUsageCode) => {
+                setUsageCode(nextUsageCode);
+                const nextUsageOpt = usageOptions.find((u) => u.code === nextUsageCode);
+                const nextCfg = nextUsageOpt ? getUsageConfig(nextUsageOpt) : usageMeta;
                 let nextRx = prescription;
-                if (nextUsage === 'non-prescription') {
+                if (!nextCfg.requiresRx) {
                   nextRx = { ...prescription, method: 'non-rx' };
                 } else if (prescription.method === 'non-rx') {
                   nextRx = { ...prescription, method: 'manual' };
                 }
                 setPrescription(nextRx);
-                if (!validatePrescription(nextRx, nextUsage).valid) {
+                if (
+                  !validatePrescription(nextRx, nextUsageCode, {
+                    requiresRx: nextCfg.requiresRx,
+                    requiresAdd: nextCfg.requiresAdd,
+                  }).valid
+                ) {
                   setMaxUnlockedStep((prev) => (prev > 1 ? 1 : prev));
                 }
               }}
@@ -427,11 +799,13 @@ export function LensCustomizerFlow({
 
           {currentStep === 1 && (
             <StepPrescriptionForm
-              usageId={usageId}
+              selectedUsage={usageObj}
               prescription={prescription}
               onChangePrescription={setPrescription}
+              canSwitchToSingleVision={Boolean(singleVisionFallback)}
               onSwitchToSingleVision={() => {
-                setUsageId('single-vision');
+                if (!singleVisionFallback) return;
+                setUsageCode(singleVisionFallback.code);
                 setPrescription((p) => ({ ...p, method: 'manual' }));
               }}
               onContinue={handlePrescriptionContinue}
@@ -440,19 +814,25 @@ export function LensCustomizerFlow({
 
           {currentStep === 2 && (
             <StepLensEnhancements
-              usageId={usageId}
+              lensTypeOptions={lensTypeOptions}
+              compatibleIndexes={compatibleIndexes}
+              compatibleCoatings={compatibleCoatings}
+              polarizationOption={polarizationOption}
               prescription={prescription}
-              selectedLensTypeId={lensTypeId}
+              selectedLensTypeCode={lensTypeObj.code}
               selectedTintColor={tintColor}
-              isPolarized={isPolarized}
-              selectedIndexId={indexId}
-              selectedCoatingId={coatingId}
-              onSelectLensType={setLensTypeId}
+              isPolarized={activePolarized}
+              selectedIndexCode={indexObj.code}
+              selectedCoatingCode={coatingObj.code}
+              onSelectLensType={setLensTypeCode}
               onSelectTintColor={setTintColor}
               onTogglePolarized={setIsPolarized}
-              onSelectIndex={setIndexId}
-              onSelectCoating={setCoatingId}
+              onSelectIndex={setIndexCode}
+              onSelectCoating={setCoatingCode}
               onContinue={() => goToStep(3)}
+              recommendedLensTypeCodes={recommendedUpgrades?.lensTypeCodes}
+              recommendedIndexCodes={recommendedUpgrades?.lensIndexCodes}
+              recommendedCoatingCodes={recommendedUpgrades?.coatingCodes}
             />
           )}
 
@@ -460,20 +840,26 @@ export function LensCustomizerFlow({
             <StepAddOnsAndReview
               product={product}
               selectedSwatch={selectedSwatch}
-              lensTypeId={lensTypeId}
+              insideEngravingOption={insideEngravingOption}
+              outsideEngravingOption={outsideEngravingOption}
+              addonOptions={compatibleAddOns}
               engraving={engraving}
               selectedExtraAddOns={extraAddOns}
               onChangeEngraving={setEngraving}
               onToggleExtraAddOn={handleToggleExtraAddOn}
               summaryRows={[
-                { stepIndex: 0, label: 'Lens Usage', value: usageObj.shortTitle },
+                {
+                  stepIndex: 0,
+                  label: 'Lens Usage',
+                  value: getUsageConfig(usageObj).shortTitle || usageObj.name,
+                },
                 { stepIndex: 1, label: 'Prescription', value: prescriptionSummary },
                 {
                   stepIndex: 2,
                   label: 'Lens & Index',
-                  value: `${lensTypeObj.title}${isPolarized ? ' (Polarized)' : ''} · ${indexObj.title}`,
+                  value: `${lensTypeObj.name}${activePolarized ? ' (Polarized)' : ''} · ${indexObj.name}`,
                 },
-                { stepIndex: 2, label: 'Protective Coating', value: coatingObj.title },
+                { stepIndex: 2, label: 'Protective Coating', value: coatingObj.name },
               ]}
               breakdown={breakdown}
               unitPrice={unitPrice}
@@ -482,6 +868,7 @@ export function LensCustomizerFlow({
               isOutOfStock={isOutOfStock}
               onJumpToStep={(s) => goToStep(s)}
               onAddToBag={handleAddToBag}
+              recommendedAddonCodes={recommendedUpgrades?.addonCodes}
             />
           )}
         </div>

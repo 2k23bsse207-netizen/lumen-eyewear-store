@@ -406,6 +406,38 @@ export const ENGRAVING_FONTS: EngravingConfig['outsideFont'][] = [
   'Calligraphy',
 ];
 
+export const ENGRAVING_INSIDE_PRICE = 1.95;
+export const ENGRAVING_OUTSIDE_PRICE = 3.95;
+export const ENGRAVING_MAX_CHARS = 15;
+export const DEFAULT_POLARIZED_UPCHARGE = 8.0;
+
+export function getLensPolarizedUpcharge(
+  lensType?: Pick<LensTypeOption, 'polarizedUpcharge'> | null
+): number {
+  return typeof lensType?.polarizedUpcharge === 'number' && Number.isFinite(lensType.polarizedUpcharge)
+    ? lensType.polarizedUpcharge
+    : DEFAULT_POLARIZED_UPCHARGE;
+}
+
+export function normalizeEngravingConfig(
+  engraving?: EngravingConfig | null
+): EngravingConfig | undefined {
+  if (!engraving) return undefined;
+  const insideEnabled = Boolean(engraving.insideEnabled);
+  const outsideEnabled = Boolean(engraving.outsideEnabled);
+  if (!insideEnabled && !outsideEnabled) return undefined;
+  return {
+    insideEnabled,
+    insideText: insideEnabled ? engraving.insideText.trim() : '',
+    outsideEnabled,
+    outsideText: outsideEnabled ? engraving.outsideText.trim() : '',
+    outsideColor: engraving.outsideColor?.trim() || ENGRAVING_COLORS[4].hex,
+    outsideFont: ENGRAVING_FONTS.includes(engraving.outsideFont)
+      ? engraving.outsideFont
+      : 'Arial',
+  };
+}
+
 export function getCompatibleCoatings(lensTypeId: LensTypeId): CoatingOption[] {
   if (lensTypeId === 'id-guard') {
     return LENS_COATING_OPTIONS.filter((c) => c.id === 'id-guard-ar');
@@ -545,9 +577,10 @@ function isValidAddPower(raw: string): boolean {
 
 export function validatePrescription(
   rx: PrescriptionData,
-  usageId: LensUsageId
+  usageId: string,
+  usageMeta?: { requiresRx: boolean; requiresAdd: boolean }
 ): { valid: boolean; errors: string[] } {
-  const usage = USAGE_OPTIONS.find((u) => u.id === usageId);
+  const usage = usageMeta ?? USAGE_OPTIONS.find((u) => u.id === usageId);
   if (!usage) {
     return { valid: false, errors: ['Please select a valid lens usage option.'] };
   }

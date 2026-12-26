@@ -12,6 +12,8 @@ import {
   type PromotionPricingStore,
   type PromotionRecord,
 } from '@/lib/api/promoPricing';
+import { buildCustomizationCatalog } from '@/lib/api/customizationResolver';
+import { buildSeedCustomizationOptions } from '@/lib/db/seedCustomization';
 import { SESSION_COOKIE_NAME, createSession, type SessionRecord, type SessionStore } from '@/lib/api/session';
 import { RateLimiter } from '@/lib/api/rateLimit';
 import type { ApiEnvelope } from '@/lib/api/response';
@@ -169,6 +171,9 @@ function createPromoTestDeps(options?: {
     async hasUserPriorOrder(userId) {
       options?.onHasUserPriorOrder?.(userId);
       return usersWithPriorOrders.has(userId);
+    },
+    async loadCustomizationCatalog() {
+      return buildCustomizationCatalog(buildSeedCustomizationOptions());
     },
   };
 

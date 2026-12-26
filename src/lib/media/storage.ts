@@ -14,7 +14,7 @@ export const MAX_PRODUCT_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB per image
 export const MAX_UPLOAD_FILES_PER_REQUEST = 10;
 
 export const MEDIA_PROVIDER_UNCONFIGURED_MESSAGE =
-  'Image storage provider is not configured. Configure ImageKit, Cloudinary, or another MediaStorageProvider adapter on the server to enable file uploads.';
+  'Cloudinary image storage is not configured. Set CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET on the server (or set LUMEN_MEDIA_STORAGE=local-disk for intentional local development only).';
 
 export interface MediaUploadInput {
   buffer: Buffer;
@@ -32,7 +32,7 @@ export interface MediaUploadResult {
 
 /**
  * Provider-independent image storage boundary.
- * Concrete adapters (ImageKit, Cloudinary, S3/R2, Vercel Blob) implement this
+ * Concrete adapters (Cloudinary, ImageKit, S3/R2, Vercel Blob) implement this
  * interface without changing admin API routes or MongoDB schemas.
  */
 export interface MediaStorageProvider {
@@ -45,9 +45,14 @@ export interface MediaStorageProvider {
 export class UnconfiguredMediaStorageProvider implements MediaStorageProvider {
   readonly providerName = 'unconfigured';
   readonly isConfigured = false;
+  readonly message: string;
+
+  constructor(message: string = MEDIA_PROVIDER_UNCONFIGURED_MESSAGE) {
+    this.message = message;
+  }
 
   async upload(): Promise<MediaUploadResult> {
-    throw new ApiError(MEDIA_PROVIDER_UNCONFIGURED_MESSAGE, 503);
+    throw new ApiError(this.message, 503);
   }
 
   async delete(): Promise<void> {
@@ -125,44 +130,107 @@ export function buildProductMediaFolder(productId: string, swatchId?: string): s
   return `lumen-eyewear/products/${safeProduct}/gallery`;
 }
 
-let activeProvider: MediaStorageProvider = new UnconfiguredMediaStorageProvider();
-let localDiskAutoRegistered = false;
+let explicitProvider: MediaStorageProvider | null = null;
+let autoResolvedProvider: MediaStorageProvider | null = null;
 
 /**
- * Registers a concrete `MediaStorageProvider` adapter (e.g. ImageKit or Cloudinary).
- * Returns the previous provider (useful for tests).
+ * Registers a concrete `MediaStorageProvider` adapter (useful for tests or
+ * custom deployment wiring). Returns the previous active provider.
  */
 export function setMediaStorageProvider(
   provider: MediaStorageProvider
 ): MediaStorageProvider {
-  const previous = activeProvider;
-  activeProvider = provider;
+  const previous = explicitProvider ?? autoResolvedProvider ?? new UnconfiguredMediaStorageProvider();
+  explicitProvider = provider;
   return previous;
 }
 
 /**
- * Returns the active provider, auto-registering the local-disk default on
- * first use in a real Node server run. Tests (bun, NEXT_RUNTIME unset) and
- * edge runtimes keep the honest Unconfigured → 503 default.
- *
- * The lazy `require` keeps node:fs out of this module's import graph —
- * Next's dev instrumentation/edge compiles cannot resolve `node:` imports.
+ * Clears any explicitly registered or cached auto-resolved provider so the next
+ * `getMediaStorageProvider()` call re-reads environment configuration.
  */
-export function getMediaStorageProvider(): MediaStorageProvider {
-  if (
-    !localDiskAutoRegistered &&
-    activeProvider.providerName === 'unconfigured' &&
-    process.env.NEXT_RUNTIME === 'nodejs'
-  ) {
-    localDiskAutoRegistered = true;
+export function resetMediaStorageProvider(): void {
+  explicitProvider = null;
+  autoResolvedProvider = null;
+}
+
+/**
+ * Resolves the default storage provider from server environment variables:
+ * 1. Cloudinary when CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and
+ *    CLOUDINARY_API_SECRET are all set.
+ * 2. Unconfigured (503) listing missing vars when only some Cloudinary vars are set.
+ * 3. LocalDiskMediaStorageProvider ONLY for intentional local development
+ *    (non-production + LUMEN_MEDIA_STORAGE=local-disk or LUMEN_MEDIA_DIR set).
+ * 4. Otherwise Unconfigured (503) with clear Cloudinary setup guidance — never
+ *    silently falls back to ephemeral local disk.
+ */
+export function resolveDefaultMediaStorageProvider(
+  env: Record<string, string | undefined> = process.env
+): MediaStorageProvider {
+  const cloudName = env.CLOUDINARY_CLOUD_NAME?.trim() ?? '';
+  const apiKey = env.CLOUDINARY_API_KEY?.trim() ?? '';
+  const apiSecret = env.CLOUDINARY_API_SECRET?.trim() ?? '';
+  const missing: string[] = [];
+  if (!cloudName) missing.push('CLOUDINARY_CLOUD_NAME');
+  if (!apiKey) missing.push('CLOUDINARY_API_KEY');
+  if (!apiSecret) missing.push('CLOUDINARY_API_SECRET');
+
+  if (missing.length === 0) {
+    try {
+      // Lazy require keeps Node/SDK imports out of edge/instrumentation graphs.
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { CloudinaryMediaStorageProvider } =
+        require('./cloudinary') as typeof import('./cloudinary');
+      return new CloudinaryMediaStorageProvider({
+        credentials: { cloudName, apiKey, apiSecret },
+      });
+    } catch {
+      return new UnconfiguredMediaStorageProvider(
+        'Cloudinary SDK could not be loaded on the server. Ensure the cloudinary package is installed.'
+      );
+    }
+  }
+
+  // Never silently fall back if the operator partially configured Cloudinary.
+  if (missing.length < 3) {
+    return new UnconfiguredMediaStorageProvider(
+      `Cloudinary image storage is partially configured. Missing server environment variable${
+        missing.length === 1 ? '' : 's'
+      }: ${missing.join(', ')}.`
+    );
+  }
+
+  const isProd = env.NODE_ENV === 'production';
+  const wantsLocalDisk = env.LUMEN_MEDIA_STORAGE?.trim().toLowerCase() === 'local-disk';
+  const hasLocalDir = Boolean(env.LUMEN_MEDIA_DIR?.trim());
+
+  if (!isProd && (wantsLocalDisk || hasLocalDir)) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { LocalDiskMediaStorageProvider } =
         require('./localDisk') as typeof import('./localDisk');
-      activeProvider = new LocalDiskMediaStorageProvider();
+      return new LocalDiskMediaStorageProvider();
     } catch {
-      // Keep Unconfigured; uploads will answer 503 until a provider is set.
+      return new UnconfiguredMediaStorageProvider(MEDIA_PROVIDER_UNCONFIGURED_MESSAGE);
     }
   }
-  return activeProvider;
+
+  return new UnconfiguredMediaStorageProvider(MEDIA_PROVIDER_UNCONFIGURED_MESSAGE);
+}
+
+/**
+ * Returns the active provider. Auto-resolves from server env vars on first use
+ * inside a Node.js server runtime (`NEXT_RUNTIME === 'nodejs'`), keeping tests
+ * and edge runtimes strictly unconfigured unless explicitly set.
+ */
+export function getMediaStorageProvider(): MediaStorageProvider {
+  if (explicitProvider) return explicitProvider;
+  if (autoResolvedProvider) return autoResolvedProvider;
+
+  if (process.env.NEXT_RUNTIME === 'nodejs') {
+    autoResolvedProvider = resolveDefaultMediaStorageProvider(process.env);
+    return autoResolvedProvider;
+  }
+
+  return new UnconfiguredMediaStorageProvider(MEDIA_PROVIDER_UNCONFIGURED_MESSAGE);
 }

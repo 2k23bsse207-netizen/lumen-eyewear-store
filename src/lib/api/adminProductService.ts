@@ -6,8 +6,11 @@ import type {
   FrameShape,
   FrameSpecifications,
   FrameSwatch,
+  ProductCustomizationSettings,
   ProductImageAsset,
+  ProductRelatedProductsConfig,
 } from '@/types/eyewear';
+import { CUSTOMIZATION_GROUPS, type CustomizationGroup } from '@/types/customization';
 import {
   ADMIN_LOW_STOCK_THRESHOLD,
   type AdminProductDeletePayload,
@@ -102,6 +105,8 @@ export interface NormalizedAdminProductCreate
     | 'galleryImages'
     | 'specifications'
     | 'swatches'
+    | 'customizationSettings'
+    | 'relatedProductsConfig'
   > {
   name: string;
   slug: string;
@@ -116,6 +121,8 @@ export interface NormalizedAdminProductCreate
   galleryImages: ProductImageAsset[];
   specifications: Partial<FrameSpecifications>;
   swatches: NormalizedAdminProductSwatch[];
+  customizationSettings?: ProductCustomizationSettings;
+  relatedProductsConfig?: ProductRelatedProductsConfig;
 }
 
 export type FrameSpecificationsPatch = {
@@ -125,11 +132,13 @@ export type FrameSpecificationsPatch = {
 export interface NormalizedAdminProductUpdate
   extends Omit<
     AdminProductUpdateParsed,
-    'swatches' | 'galleryImages' | 'specifications'
+    'swatches' | 'galleryImages' | 'specifications' | 'customizationSettings' | 'relatedProductsConfig'
   > {
   galleryImages?: ProductImageAsset[];
   specifications?: FrameSpecificationsPatch;
   swatches?: NormalizedAdminProductSwatch[];
+  customizationSettings?: ProductCustomizationSettings | null;
+  relatedProductsConfig?: ProductRelatedProductsConfig | null;
 }
 
 export interface AdminProductStore {
@@ -485,6 +494,87 @@ export function assertProductReadyToPublish(product: EyewearProduct): void {
   }
 }
 
+function normalizeGroupCodes(
+  raw: Partial<Record<CustomizationGroup, string[]>> | undefined
+): Partial<Record<CustomizationGroup, string[]>> | undefined {
+  if (!raw) return undefined;
+  const out: Partial<Record<CustomizationGroup, string[]>> = {};
+  let hasAny = false;
+  for (const group of CUSTOMIZATION_GROUPS) {
+    const arr = raw[group];
+    if (Array.isArray(arr) && arr.length > 0) {
+      out[group] = Array.from(new Set(arr.map((c) => c.trim().toLowerCase()).filter(Boolean)));
+      if (out[group]!.length > 0) hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
+function normalizeCustomizationSettings(
+  raw: AdminProductCreateParsed['customizationSettings']
+): ProductCustomizationSettings | undefined {
+  if (!raw) return undefined;
+  const disabledOptions = normalizeGroupCodes(raw.disabledOptions);
+  const allowedOptions = normalizeGroupCodes(raw.allowedOptions);
+  const defaults =
+    raw.defaults && Object.keys(raw.defaults).length > 0
+      ? {
+          ...(raw.defaults.quickSelectCode ? { quickSelectCode: raw.defaults.quickSelectCode } : {}),
+          ...(raw.defaults.usageCode ? { usageCode: raw.defaults.usageCode } : {}),
+          ...(raw.defaults.lensTypeCode ? { lensTypeCode: raw.defaults.lensTypeCode } : {}),
+          ...(raw.defaults.lensIndexCode ? { lensIndexCode: raw.defaults.lensIndexCode } : {}),
+          ...(raw.defaults.coatingCode ? { coatingCode: raw.defaults.coatingCode } : {}),
+          ...(typeof raw.defaults.isPolarized === 'boolean'
+            ? { isPolarized: raw.defaults.isPolarized }
+            : {}),
+        }
+      : undefined;
+  const cleanRecArr = (arr?: string[]) =>
+    Array.isArray(arr) && arr.length > 0
+      ? Array.from(new Set(arr.map((c) => c.trim().toLowerCase()).filter(Boolean)))
+      : undefined;
+  const recRaw = raw.recommendedUpgrades;
+  const recommendedUpgrades = recRaw
+    ? {
+        ...(cleanRecArr(recRaw.lensTypeCodes) ? { lensTypeCodes: cleanRecArr(recRaw.lensTypeCodes) } : {}),
+        ...(cleanRecArr(recRaw.lensIndexCodes) ? { lensIndexCodes: cleanRecArr(recRaw.lensIndexCodes) } : {}),
+        ...(cleanRecArr(recRaw.coatingCodes) ? { coatingCodes: cleanRecArr(recRaw.coatingCodes) } : {}),
+        ...(cleanRecArr(recRaw.addonCodes) ? { addonCodes: cleanRecArr(recRaw.addonCodes) } : {}),
+        ...(cleanRecArr(recRaw.quickSelectCodes) ? { quickSelectCodes: cleanRecArr(recRaw.quickSelectCodes) } : {}),
+      }
+    : undefined;
+  const hasDefaults = defaults && Object.keys(defaults).length > 0;
+  const hasRec = recommendedUpgrades && Object.keys(recommendedUpgrades).length > 0;
+  if (!disabledOptions && !allowedOptions && !hasDefaults && !hasRec) return undefined;
+  return {
+    ...(disabledOptions ? { disabledOptions } : {}),
+    ...(allowedOptions ? { allowedOptions } : {}),
+    ...(hasDefaults ? { defaults } : {}),
+    ...(hasRec ? { recommendedUpgrades } : {}),
+  };
+}
+
+function normalizeRelatedProductsConfig(
+  raw: AdminProductCreateParsed['relatedProductsConfig']
+): ProductRelatedProductsConfig | undefined {
+  if (!raw) return undefined;
+  const pinnedProductIds = Array.from(
+    new Set((raw.pinnedProductIds ?? []).map((id) => id.trim()).filter(Boolean))
+  );
+  const excludedProductIds = Array.from(
+    new Set((raw.excludedProductIds ?? []).map((id) => id.trim()).filter(Boolean))
+  );
+  const fillRemaining = raw.fillRemaining !== false;
+  if (pinnedProductIds.length === 0 && excludedProductIds.length === 0 && fillRemaining) {
+    return undefined;
+  }
+  return {
+    ...(pinnedProductIds.length > 0 ? { pinnedProductIds } : {}),
+    ...(excludedProductIds.length > 0 ? { excludedProductIds } : {}),
+    fillRemaining,
+  };
+}
+
 export function normalizeCreateInput(
   parsed: AdminProductCreateParsed
 ): NormalizedAdminProductCreate {
@@ -528,6 +618,12 @@ export function normalizeCreateInput(
     features: parsed.features,
     specifications: normalizeSpecifications(parsed.specifications),
     swatches: parsed.swatches.map(normalizeSwatchForWrite),
+    ...(normalizeCustomizationSettings(parsed.customizationSettings)
+      ? { customizationSettings: normalizeCustomizationSettings(parsed.customizationSettings) }
+      : {}),
+    ...(normalizeRelatedProductsConfig(parsed.relatedProductsConfig)
+      ? { relatedProductsConfig: normalizeRelatedProductsConfig(parsed.relatedProductsConfig) }
+      : {}),
   };
 }
 
@@ -544,6 +640,18 @@ export function normalizeUpdateInput(
   }
   if (parsed.swatches !== undefined) {
     normalized.swatches = parsed.swatches.map(normalizeSwatchForWrite);
+  }
+  if (parsed.customizationSettings === null) {
+    normalized.customizationSettings = null;
+  } else if (parsed.customizationSettings !== undefined) {
+    normalized.customizationSettings =
+      normalizeCustomizationSettings(parsed.customizationSettings) ?? null;
+  }
+  if (parsed.relatedProductsConfig === null) {
+    normalized.relatedProductsConfig = null;
+  } else if (parsed.relatedProductsConfig !== undefined) {
+    normalized.relatedProductsConfig =
+      normalizeRelatedProductsConfig(parsed.relatedProductsConfig) ?? null;
   }
   if (parsed.badge === '') {
     normalized.badge = null;
@@ -662,6 +770,24 @@ export function makeAdminUpdateProductHandler(
     const existing = await deps.productStore.findById(id);
     if (!existing) {
       throw new ApiError('Product not found.', 404);
+    }
+
+    if (normalized.relatedProductsConfig) {
+      const selfIds = new Set(
+        [existing.id, existing.slug, normalized.slug, id]
+          .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+          .map((v) => v.trim())
+      );
+      for (const pinId of normalized.relatedProductsConfig.pinnedProductIds ?? []) {
+        if (selfIds.has(pinId)) {
+          throw new ApiError('A product cannot pin itself as a related product.', 400);
+        }
+      }
+      for (const exId of normalized.relatedProductsConfig.excludedProductIds ?? []) {
+        if (selfIds.has(exId)) {
+          throw new ApiError('A product cannot exclude itself from related products.', 400);
+        }
+      }
     }
 
     const nextStatus = normalized.status ?? existing.status ?? 'active';
