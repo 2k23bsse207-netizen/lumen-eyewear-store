@@ -26,6 +26,8 @@ export type EyewearImageAngle =
   | 'case'
   | 'detail';
 
+export type ProductImageProvider = 'cloudinary' | 'local-disk' | 'external';
+
 export interface ProductImageAsset {
   id: string;
   url: string;
@@ -34,6 +36,9 @@ export interface ProductImageAsset {
   sortOrder: number;
   width?: number;
   height?: number;
+  provider?: ProductImageProvider;
+  mimeType?: string;
+  fileSize?: number;
 }
 
 export interface FrameSwatch {
@@ -46,6 +51,14 @@ export interface FrameSwatch {
   priceDelta?: number;
   /** Per-colour stock. Present on every swatch (variant tracking) or absent on all (pooled). */
   stock?: number;
+  /** Optional variant availability flag (defaults to true when omitted). */
+  isActive?: boolean;
+  /** Marks the preferred default variant (at most one swatch per product). */
+  isDefault?: boolean;
+  /** Optional variant-level low-stock threshold override. */
+  lowStockThreshold?: number;
+  /** Optional variant weight in grams when it differs from base specs. */
+  weightGrams?: number;
   images?: ProductImageAsset[];
   coverImageId?: string;
   coverImageUrl?: string;
@@ -124,7 +137,7 @@ export interface EyewearProduct {
   features: string[];
   specifications: FrameSpecifications;
   stock?: number;
-  status?: 'active' | 'inactive';
+  status?: 'draft' | 'active' | 'inactive' | 'archived';
   imageUrl?: string;
   coverImageId?: string;
   galleryImages?: ProductImageAsset[];

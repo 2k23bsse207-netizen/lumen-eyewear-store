@@ -16,6 +16,7 @@ import type {
 } from '@/lib/adminOpsShared';
 import type { AdminOrderListInput, AdminOrderStore } from '@/lib/api/adminOrderService';
 import type { AuditActor } from '@/lib/api/auditLog';
+import { publishInventoryUpdated } from '@/lib/api/realtimeEvents';
 
 type OrderDoc = IOrder & { _id: Types.ObjectId };
 
@@ -201,14 +202,31 @@ interface AppliedOrderRestock {
   qty: number;
 }
 
+interface RestoredStockEventRecord {
+  productId: string;
+  slug?: string;
+  sku: string;
+  stockTracking: 'pooled' | 'variant';
+  swatchId?: string;
+  swatchName?: string;
+  availableStock: number;
+  totalStock: number;
+  variantStocks?: Array<{ id: string; stock: number }>;
+}
+
 async function restoreStockForCancelledOrder(params: {
   orderNumber: string;
   items: IOrderItemSnapshot[];
   now: Date;
   actor?: AuditActor;
-}): Promise<void> {
+}): Promise<RestoredStockEventRecord[]> {
   const { orderNumber, items, now, actor } = params;
   const applied: AppliedOrderRestock[] = [];
+  const restoredRecords: RestoredStockEventRecord[] = [];
+  const latestStockByProductId = new Map<
+    string,
+    { totalStock: number; variantStocks?: Array<{ id: string; stock: number }> }
+  >();
   const movementEntries: Array<Record<string, unknown>> = [];
 
   try {
@@ -309,6 +327,32 @@ async function restoreStockForCancelledOrder(params: {
         actorName: actor?.name ?? null,
         createdAt: now,
       });
+
+      const variantStocks =
+        isVariantTracked && Array.isArray(updatedProduct.swatches)
+          ? updatedProduct.swatches
+              .filter((sw) => typeof sw.stock === 'number')
+              .map((sw) => ({ id: sw.id, stock: sw.stock as number }))
+          : undefined;
+      const finalTotalStock = updatedProduct.stock ?? newStock;
+      const publicId = updatedProduct.sourceId || String(entry.productId);
+      latestStockByProductId.set(publicId, {
+        totalStock: finalTotalStock,
+        ...(variantStocks ? { variantStocks } : {}),
+      });
+      restoredRecords.push({
+        productId: publicId,
+        ...(updatedProduct.slug ? { slug: updatedProduct.slug } : {}),
+        sku: movementSku,
+        stockTracking: isVariantTracked ? 'variant' : 'pooled',
+        ...(isVariantTracked && entry.swatchId ? { swatchId: entry.swatchId } : {}),
+        ...(isVariantTracked && (restoredSwatch?.name || entry.swatchName)
+          ? { swatchName: restoredSwatch?.name || entry.swatchName }
+          : {}),
+        availableStock: newStock,
+        totalStock: finalTotalStock,
+        ...(variantStocks ? { variantStocks } : {}),
+      });
     }
   } catch (error) {
     // Compensate any partial stock increments so caller can also revert order status.
@@ -340,6 +384,18 @@ async function restoreStockForCancelledOrder(params: {
       // Best-effort ledger write after atomic stock restoration succeeded
     }
   }
+
+  return restoredRecords.map((rec) => {
+    const finalSnapshot = latestStockByProductId.get(rec.productId);
+    if (!finalSnapshot) return rec;
+    return {
+      ...rec,
+      totalStock: finalSnapshot.totalStock,
+      ...(finalSnapshot.variantStocks
+        ? { variantStocks: finalSnapshot.variantStocks }
+        : {}),
+    };
+  });
 }
 
 export const mongoAdminOrderStore: AdminOrderStore = {
@@ -423,8 +479,9 @@ export const mongoAdminOrderStore: AdminOrderStore = {
     if (!updated) return null;
 
     if (nextStatus === 'Cancelled') {
+      let restoredRecords: RestoredStockEventRecord[] = [];
       try {
-        await restoreStockForCancelledOrder({
+        restoredRecords = await restoreStockForCancelledOrder({
           orderNumber: updated.orderNumber,
           items: updated.items ?? [],
           now,
@@ -444,6 +501,27 @@ export const mongoAdminOrderStore: AdminOrderStore = {
           // Best-effort revert
         }
         throw err;
+      }
+
+      for (const rec of restoredRecords) {
+        try {
+          await publishInventoryUpdated({
+            productId: rec.productId,
+            slug: rec.slug,
+            sku: rec.sku,
+            stockTracking: rec.stockTracking,
+            swatchId: rec.swatchId,
+            swatchName: rec.swatchName,
+            availableStock: rec.availableStock,
+            totalStock: rec.totalStock,
+            variantStocks: rec.variantStocks,
+            reason: 'order_cancellation',
+            updatedAt: now,
+            eventKey: `cancel:${updated.orderNumber}:${rec.productId}:${rec.swatchId ?? 'pooled'}:${now.toISOString()}`,
+          });
+        } catch {
+          // Real-time failures must never disrupt cancelled orders or restored stock.
+        }
       }
     }
 

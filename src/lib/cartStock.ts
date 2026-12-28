@@ -14,7 +14,7 @@ export function resolveProductStock(
   catalogProducts?: EyewearProduct[]
 ): number {
   const liveProduct = catalogProducts?.find((p) => p.id === product.id) ?? product;
-  if (liveProduct.status === 'inactive') return 0;
+  if (liveProduct.status && liveProduct.status !== 'active') return 0;
   if (typeof liveProduct.stock === 'number') {
     return Number.isFinite(liveProduct.stock)
       ? Math.max(0, Math.floor(liveProduct.stock))
@@ -44,7 +44,7 @@ export function resolveSwatchStock(
   catalogProducts?: EyewearProduct[]
 ): number {
   const liveProduct = catalogProducts?.find((p) => p.id === product.id) ?? product;
-  if (liveProduct.status === 'inactive') return 0;
+  if (liveProduct.status && liveProduct.status !== 'active') return 0;
   const liveSwatch = swatch
     ? liveProduct.swatches.find((s) => s.id === swatch.id) ?? swatch
     : undefined;

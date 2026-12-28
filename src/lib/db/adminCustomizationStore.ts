@@ -100,7 +100,7 @@ export const mongoAdminCustomizationStore: AdminCustomizationStore = {
       name: d.name,
       slug: d.slug,
       categoryTags: Array.isArray(d.categoryTags) ? [...d.categoryTags] : [],
-      status: d.status === 'inactive' ? 'inactive' : 'active',
+      status: d.status ?? 'active',
     }));
   },
 

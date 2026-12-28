@@ -18,6 +18,10 @@ import {
 } from '@/lib/api/auditLog';
 import { parseOrderNumberParam } from '@/lib/api/orderService';
 import { invalidatePublicCatalogCache } from '@/lib/api/catalogCache';
+import {
+  publishOrderStatusUpdated,
+  type OrderStatusEventPublisher,
+} from '@/lib/api/realtimeEvents';
 import { paginated, resolvePagination } from '@/lib/api/pagination';
 import {
   ADMIN_ORDER_MUTATION_RULE,
@@ -79,6 +83,7 @@ export interface AdminOrderDeps extends AuthDeps {
   rateLimiter: RateLimiter;
   now?: () => Date;
   invalidateCatalogCache?: () => void;
+  publishOrderStatus?: OrderStatusEventPublisher;
 }
 
 type OrderNumberRouteContext = { params: Promise<{ orderNumber: string }> };
@@ -218,6 +223,22 @@ export function makeAdminUpdateOrderStatusHandler(
       at: now,
     });
 
+    if (deps.publishOrderStatus) {
+      try {
+        await deps.publishOrderStatus({
+          orderNumber: updated.orderNumber,
+          userId: updated.userId,
+          status: updated.status,
+          previousStatus: current.status,
+          note: parsed.note,
+          updatedAt: now,
+          statusHistory: updated.statusHistory,
+        });
+      } catch {
+        // Real-time failures must never disrupt order status updates.
+      }
+    }
+
     return apiOk<AdminOrderDetailPayload>({ order: updated });
   }, deps);
 }
@@ -234,5 +255,6 @@ export function createDefaultAdminOrderDeps(
     findActor,
     rateLimiter: adminRateLimiter,
     invalidateCatalogCache: invalidatePublicCatalogCache,
+    publishOrderStatus: publishOrderStatusUpdated,
   };
 }

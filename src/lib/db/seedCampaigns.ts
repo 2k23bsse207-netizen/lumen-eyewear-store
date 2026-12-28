@@ -10,8 +10,10 @@ import {
 
 /**
  * Pure builder for default homepage campaigns matching the Stage B/C storefront.
- * Does NOT write to MongoDB automatically — invoke seedDefaultCampaignsIfMissing()
- * explicitly only when you intend to initialize an empty campaigns collection.
+ * Opt-in storefront banner initialization only: never auto-runs on server boot
+ * and does NOT write to MongoDB automatically — invoke
+ * seedDefaultCampaignsIfMissing() explicitly only when initializing an empty
+ * campaigns collection.
  */
 export function buildDefaultCampaignPayloads(): Array<
   Omit<ICampaign, 'createdAt' | 'updatedAt'>

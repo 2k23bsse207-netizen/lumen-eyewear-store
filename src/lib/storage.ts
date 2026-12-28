@@ -126,6 +126,20 @@ export function retireLegacyOrderStorageOnce(): void {
   }
 }
 
+function normalizeFavoriteIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const normalized: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'string') continue;
+    const trimmed = entry.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    normalized.push(trimmed);
+  }
+  return normalized;
+}
+
 export function readExplicitGuestFavorites(): string[] | null {
   if (typeof window === 'undefined') return null;
   try {
@@ -133,9 +147,7 @@ export function readExplicitGuestFavorites(): string[] | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return null;
-    return parsed.filter(
-      (id): id is string => typeof id === 'string' && id.trim().length > 0
-    );
+    return normalizeFavoriteIds(parsed);
   } catch {
     return null;
   }
@@ -144,9 +156,14 @@ export function readExplicitGuestFavorites(): string[] | null {
 export function writeExplicitGuestFavorites(ids: string[]): void {
   if (typeof window === 'undefined') return;
   try {
+    const normalized = normalizeFavoriteIds(ids);
+    if (normalized.length === 0) {
+      window.localStorage.removeItem(GUEST_FAVORITES_STORAGE_KEY);
+      return;
+    }
     window.localStorage.setItem(
       GUEST_FAVORITES_STORAGE_KEY,
-      JSON.stringify(Array.from(new Set(ids)))
+      JSON.stringify(normalized)
     );
   } catch {
     // Ignore storage quota errors

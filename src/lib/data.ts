@@ -628,14 +628,14 @@ export function getInitialCatalogProducts(): EyewearProduct[] {
 }
 
 export function getActiveCatalogProducts(products: EyewearProduct[]): EyewearProduct[] {
-  return products.filter((p) => p.status !== 'inactive');
+  return products.filter((p) => !p.status || p.status === 'active');
 }
 
 export function getProductBySlug(
   slug: string,
   products: EyewearProduct[] = ALL_PRODUCTS
 ): EyewearProduct | undefined {
-  return products.find((p) => p.slug === slug && p.status !== 'inactive');
+  return products.find((p) => p.slug === slug && (!p.status || p.status === 'active'));
 }
 
 export function getRelatedProducts(
@@ -643,7 +643,7 @@ export function getRelatedProducts(
   limit = 4,
   products: EyewearProduct[] = ALL_PRODUCTS
 ): EyewearProduct[] {
-  const others = products.filter((p) => p.id !== product.id && p.status !== 'inactive');
+  const others = products.filter((p) => p.id !== product.id && (!p.status || p.status === 'active'));
   const scored = others.map((candidate) => {
     let score = 0;
     if (candidate.shape === product.shape) score += 3;
@@ -1423,7 +1423,7 @@ export function getProductsForCollection(
   products: EyewearProduct[] = ALL_PRODUCTS
 ): EyewearProduct[] {
   return products.filter((product) => {
-    if (product.status === 'inactive') return false;
+    if (product.status && product.status !== 'active') return false;
     if (collection.onlyDiscounted) {
       const isDiscounted =
         (typeof product.originalPrice === 'number' && product.originalPrice > product.price) ||

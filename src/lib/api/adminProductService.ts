@@ -60,6 +60,10 @@ import {
 } from '@/lib/api/auditLog';
 import { mongoAuditLogStore, mongoFindAuditActor } from '@/lib/db/auditLogStore';
 import { invalidatePublicCatalogCache } from '@/lib/api/catalogCache';
+import {
+  publishInventoryUpdated,
+  type InventoryEventPublisher,
+} from '@/lib/api/realtimeEvents';
 import { sanitizeImageAssets } from '@/lib/productMedia';
 
 export interface AdminProductFilterInput {
@@ -84,6 +88,10 @@ export interface NormalizedAdminProductSwatch {
   sku?: string;
   priceDelta?: number;
   stock?: number;
+  isActive?: boolean;
+  isDefault?: boolean;
+  lowStockThreshold?: number;
+  weightGrams?: number;
   images?: ProductImageAsset[];
   coverImageId?: string;
   coverImageUrl?: string;
@@ -167,6 +175,7 @@ export interface AdminProductDeps extends AuthDeps {
   auditLogStore?: AuditLogStore;
   findActor?: (userId: string) => Promise<AuditActor | null>;
   invalidateCatalogCache?: () => void;
+  publishInventory?: InventoryEventPublisher;
 }
 
 type IdRouteContext = { params: Promise<{ id: string }> };
@@ -190,8 +199,12 @@ export function buildAdminProductFilter(
 
   if (input.status === 'active') {
     conditions.push({ status: 'active' });
+  } else if (input.status === 'draft') {
+    conditions.push({ status: 'draft' });
   } else if (input.status === 'inactive') {
     conditions.push({ status: 'inactive' });
+  } else if (input.status === 'archived') {
+    conditions.push({ status: 'archived' });
   } else if (input.status === 'low-stock') {
     conditions.push({ stock: { $lte: ADMIN_LOW_STOCK_THRESHOLD } });
   }
@@ -270,6 +283,14 @@ export function normalizeSwatchForWrite(
     ...(sku ? { sku } : {}),
     ...(priceDelta !== undefined ? { priceDelta } : {}),
     ...(typeof swatch.stock === 'number' ? { stock: swatch.stock } : {}),
+    ...(typeof swatch.isActive === 'boolean' ? { isActive: swatch.isActive } : {}),
+    ...(typeof swatch.isDefault === 'boolean' ? { isDefault: swatch.isDefault } : {}),
+    ...(typeof swatch.lowStockThreshold === 'number'
+      ? { lowStockThreshold: swatch.lowStockThreshold }
+      : {}),
+    ...(typeof swatch.weightGrams === 'number'
+      ? { weightGrams: swatch.weightGrams }
+      : {}),
     ...(images.length > 0 ? { images } : {}),
     ...(swatch.coverImageId ? { coverImageId: swatch.coverImageId } : {}),
     ...(coverImageUrl ? { coverImageUrl } : {}),
@@ -472,6 +493,10 @@ export function assertProductReadyToPublish(product: EyewearProduct): void {
     }
   }
 
+  if (product.swatches.filter((sw) => sw.isDefault === true).length > 1) {
+    throw new ApiError('At most one frame colour variant can be marked as default.', 400);
+  }
+
   if (swatchesWithStock > 0 && swatchesWithStock !== product.swatches.length) {
     throw new ApiError(
       'Set a stock quantity for every frame colour variant, or leave stock empty on all variants to use pooled stock.',
@@ -595,7 +620,7 @@ export function normalizeCreateInput(
   const originalPrice =
     typeof parsed.originalPrice === 'number' ? parsed.originalPrice : undefined;
   const draftToken = randomUUID().slice(0, 8).toLowerCase();
-  const isDraft = parsed.status === 'inactive';
+  const isDraft = parsed.status === 'draft' || parsed.status === 'inactive';
 
   return {
     name: parsed.name?.trim() || (isDraft ? 'Untitled Draft' : ''),
@@ -839,6 +864,34 @@ export function makeAdminUpdateProductHandler(
       after: summarizeProductForAudit(updated),
       metadata: { updatedFields: Object.keys(parsed) },
     });
+    if (
+      deps.publishInventory &&
+      (parsed.stock !== undefined || parsed.swatches !== undefined)
+    ) {
+      const variantStocks = updated.swatches
+        .filter((sw) => typeof sw.stock === 'number')
+        .map((sw) => ({ id: sw.id, stock: sw.stock as number }));
+      const isVariantTracked =
+        updated.swatches.length > 0 && variantStocks.length === updated.swatches.length;
+      const totalStock = updated.stock ?? 0;
+      const availableStock = isVariantTracked
+        ? variantStocks.reduce((sum, v) => sum + v.stock, 0)
+        : totalStock;
+      try {
+        await deps.publishInventory({
+          productId: updated.id,
+          slug: updated.slug,
+          sku: updated.sku,
+          stockTracking: isVariantTracked ? 'variant' : 'pooled',
+          availableStock,
+          totalStock,
+          ...(isVariantTracked ? { variantStocks } : {}),
+          reason: 'product_update',
+        });
+      } catch {
+        // Real-time failures must never disrupt product edits.
+      }
+    }
     return apiOk<AdminProductPayload>({ product: updated });
   }, deps);
 }
@@ -929,6 +982,21 @@ export function makeAdminRestockProductHandler(
           ? { mode: 'delta', delta: parsed.delta }
           : { mode: 'set', stock: parsed.stock },
     });
+    if (deps.publishInventory) {
+      try {
+        await deps.publishInventory({
+          productId: updated.id,
+          slug: updated.slug,
+          sku: updated.sku,
+          stockTracking: 'pooled',
+          availableStock: updated.stock ?? 0,
+          totalStock: updated.stock ?? 0,
+          reason: 'admin_adjustment',
+        });
+      } catch {
+        // Real-time failures must never disrupt product restocks.
+      }
+    }
     return apiOk<AdminProductPayload>({ product: updated });
   }, deps);
 }
@@ -945,5 +1013,6 @@ export function createDefaultAdminProductDeps(
     auditLogStore,
     findActor,
     invalidateCatalogCache: invalidatePublicCatalogCache,
+    publishInventory: publishInventoryUpdated,
   };
 }

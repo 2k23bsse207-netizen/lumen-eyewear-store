@@ -30,6 +30,15 @@ import { parseQuery } from '@/lib/api/validation';
 import type { AuditActor, AuditLogStore } from '@/lib/api/auditLog';
 import { mongoAuditLogStore, mongoFindAuditActor } from '@/lib/db/auditLogStore';
 import { invalidatePublicCatalogCache } from '@/lib/api/catalogCache';
+import {
+  buildLowStockCrossingNotification,
+  emitAdminNotification,
+  type AdminNotificationEmitter,
+} from '@/lib/api/adminNotificationPublisher';
+import {
+  publishInventoryUpdated,
+  type InventoryEventPublisher,
+} from '@/lib/api/realtimeEvents';
 
 export const adminInventoryQuerySchema = z.object({
   q: z.string().trim().min(1).max(100).optional(),
@@ -127,6 +136,8 @@ export interface AdminInventoryDeps extends AuthDeps {
   auditLogStore?: AuditLogStore;
   findActor?: (userId: string) => Promise<AuditActor | null>;
   invalidateCatalogCache?: () => void;
+  notifyAdmin?: AdminNotificationEmitter;
+  publishInventory?: InventoryEventPublisher;
 }
 
 export { DEFAULT_LOW_STOCK_THRESHOLD };
@@ -205,6 +216,51 @@ export function makeAdminAdjustInventoryHandler(
       });
     }
 
+    if (deps.notifyAdmin) {
+      const alert = buildLowStockCrossingNotification({
+        productId: result.item.id,
+        productName: result.item.name,
+        sku: result.movement.sku,
+        previousStock: result.movement.previousStock,
+        newStock: result.movement.newStock,
+        threshold: result.item.lowStockThreshold,
+        swatchId: result.movement.swatchId,
+        swatchName: result.movement.swatchName,
+        eventKey: `adjust:${result.movement.id}`,
+      });
+      if (alert) {
+        try {
+          await deps.notifyAdmin(alert);
+        } catch {
+          // Notification failures must never break inventory adjustments.
+        }
+      }
+    }
+
+    if (deps.publishInventory) {
+      try {
+        await deps.publishInventory({
+          productId: result.item.id,
+          slug: result.item.slug,
+          sku: result.movement.sku,
+          stockTracking: result.item.stockTracking,
+          swatchId: result.movement.swatchId,
+          swatchName: result.movement.swatchName,
+          availableStock: result.movement.newStock,
+          totalStock: result.item.stock,
+          variantStocks: result.item.variantStocks?.map((v) => ({
+            id: v.id,
+            stock: v.stock,
+          })),
+          reason: 'admin_adjustment',
+          updatedAt: result.movement.createdAt,
+          eventKey: `adjust:${result.movement.id}`,
+        });
+      } catch {
+        // Real-time failures must never break inventory adjustments.
+      }
+    }
+
     return apiOk(result);
   }, deps);
 }
@@ -278,5 +334,7 @@ export function createDefaultAdminInventoryDeps(
     auditLogStore,
     findActor,
     invalidateCatalogCache: invalidatePublicCatalogCache,
+    notifyAdmin: emitAdminNotification,
+    publishInventory: publishInventoryUpdated,
   };
 }

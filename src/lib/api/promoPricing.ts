@@ -1172,7 +1172,7 @@ function validateServerItemsAndStock(
 
   for (const item of items) {
     const product = productMap.get(item.productId);
-    if (!product || product.status === 'inactive') {
+    if (!product || (product.status && product.status !== 'active')) {
       stockErrors.push('One or more frames in your bag are no longer available.');
       continue;
     }

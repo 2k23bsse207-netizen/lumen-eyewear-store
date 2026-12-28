@@ -26,6 +26,7 @@ import type {
   ProductRelatedProductsConfig,
 } from '@/types/eyewear';
 import type {
+  AdminProductStatus,
   AdminProductSwatchInput,
   AdminProductWriteInput,
 } from '@/lib/adminProductShared';
@@ -215,7 +216,7 @@ export function ProductEditorPageClient({
   const [originalPrice, setOriginalPrice] = useState('');
   const [stock, setStock] = useState('');
   const [stockMode, setStockMode] = useState<StockMode>('pooled');
-  const [status, setStatus] = useState<'active' | 'inactive'>('inactive');
+  const [status, setStatus] = useState<AdminProductStatus>('draft');
 
   const [swatches, setSwatches] = useState<FrameSwatch[]>([]);
   const [openSwatches, setOpenSwatches] = useState<string[]>([]);
@@ -274,7 +275,7 @@ export function ProductEditorPageClient({
     setHydratedId(p.id);
 
     const isUntitledDraft =
-      p.status === 'inactive' &&
+      (p.status === 'draft' || p.status === 'inactive') &&
       p.name === 'Untitled Draft' &&
       isAutoDraftToken(p.slug, 'draft-');
     setName(isUntitledDraft ? '' : p.name);
@@ -300,7 +301,7 @@ export function ProductEditorPageClient({
     );
     setStock(typeof p.stock === 'number' && p.stock > 0 ? String(p.stock) : p.status === 'active' ? String(p.stock ?? 0) : '');
     setStockMode(hasVariantStock(p) ? 'variant' : 'pooled');
-    setStatus(p.status ?? 'inactive');
+    setStatus(p.status ?? 'draft');
 
     const specs = p.specifications ?? ({} as Partial<FrameSpecifications>);
     setShape(p.shape ?? '');
@@ -642,7 +643,7 @@ export function ProductEditorPageClient({
   };
 
   const validateForSave = (
-    effectiveStatus: 'active' | 'inactive'
+    effectiveStatus: AdminProductStatus
   ): {
     nextErrors: Record<string, string>;
     cleanedSwatches: AdminProductSwatchInput[];
@@ -828,7 +829,7 @@ export function ProductEditorPageClient({
 
   const buildPayload = (
     cleanedSwatches: AdminProductSwatchInput[],
-    effectiveStatus: 'active' | 'inactive'
+    effectiveStatus: AdminProductStatus
   ): AdminProductWriteInput => {
     const pPrice = parseOptionalNumber(price);
     const pOrig = parseOptionalNumber(originalPrice);
@@ -1068,7 +1069,7 @@ export function ProductEditorPageClient({
   };
 
   // --- Save pipeline (save product → auto-upload queued images) ------------
-  const handleSave = async (targetStatus?: 'active' | 'inactive') => {
+  const handleSave = async (targetStatus?: AdminProductStatus) => {
     if (isSaving) return;
     const effectiveStatus = targetStatus ?? status;
     const { nextErrors, cleanedSwatches } = validateForSave(effectiveStatus);
@@ -1214,7 +1215,11 @@ export function ProductEditorPageClient({
           ? createdThisRun
             ? `Published ${product.name}`
             : `Saved ${product.name}`
-          : `Draft saved`
+          : effectiveStatus === 'draft'
+          ? 'Draft saved'
+          : effectiveStatus === 'archived'
+          ? `${product.name} archived`
+          : `${product.name} set inactive`
       );
     }
 
@@ -1416,10 +1421,20 @@ export function ProductEditorPageClient({
                   className={`px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wider border ${
                     status === 'active'
                       ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                      : status === 'archived'
+                      ? 'bg-rose-50 text-rose-800 border-rose-200'
+                      : status === 'inactive'
+                      ? 'bg-amber-50 text-amber-800 border-amber-200'
                       : 'bg-slate-100 text-slate-600 border-slate-200'
                   }`}
                 >
-                  {status === 'active' ? 'Published' : 'Draft'}
+                  {status === 'active'
+                    ? 'Published'
+                    : status === 'archived'
+                    ? 'Archived'
+                    : status === 'inactive'
+                    ? 'Inactive'
+                    : 'Draft'}
                 </span>
               </div>
             </div>
@@ -2550,7 +2565,7 @@ export function ProductEditorPageClient({
               <button
                 type="button"
                 disabled={isSaving}
-                onClick={() => void handleSave('inactive')}
+                onClick={() => void handleSave('draft')}
                 className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50 cursor-pointer transition-colors whitespace-nowrap"
               >
                 <Save className="w-3.5 h-3.5" />

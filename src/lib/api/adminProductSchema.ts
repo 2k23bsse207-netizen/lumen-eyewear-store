@@ -3,13 +3,14 @@ import { ApiError } from '@/lib/api/response';
 import { firstIssueMessage } from '@/lib/api/validation';
 import { MAX_LIMIT, paginationSchema } from '@/lib/api/pagination';
 import { sanitizeImageUrl } from '@/lib/urlSafety';
-import { SLUG_REGEX } from '@/models/Product';
+import { PRODUCT_STATUS_ENUM, SLUG_REGEX } from '@/models/Product';
 import {
   EYEWEAR_IMAGE_ANGLE_ENUM,
   FRAME_SHAPE_ENUM,
   FRAME_SIZE_LABEL_ENUM,
   HEX_COLOR_REGEX,
   LENS_TINT_ENUM,
+  PRODUCT_IMAGE_PROVIDER_ENUM,
   SWATCH_PATTERN_ENUM,
 } from '@/models/subschemas';
 import {
@@ -36,7 +37,9 @@ export const ADMIN_MAX_FEATURES = 20;
 export const ADMIN_PRODUCT_STATUS_FILTERS: readonly AdminProductStatusFilter[] = [
   'all',
   'active',
+  'draft',
   'inactive',
+  'archived',
   'low-stock',
 ];
 
@@ -132,6 +135,27 @@ export const productImageAssetInputSchema = z
       .min(1, { message: 'Image height must be greater than zero.' })
       .max(20_000, { message: 'Image height is too large.' })
       .optional(),
+    provider: z
+      .enum(
+        PRODUCT_IMAGE_PROVIDER_ENUM as unknown as [
+          (typeof PRODUCT_IMAGE_PROVIDER_ENUM)[number],
+          ...(typeof PRODUCT_IMAGE_PROVIDER_ENUM)[number][],
+        ]
+      )
+      .optional(),
+    mimeType: z
+      .string()
+      .trim()
+      .toLowerCase()
+      .min(1, { message: 'Image mimeType cannot be empty.' })
+      .max(100, { message: 'Image mimeType is too long.' })
+      .optional(),
+    fileSize: z
+      .number()
+      .int({ message: 'Image fileSize must be a whole integer.' })
+      .min(1, { message: 'Image fileSize must be greater than zero.' })
+      .max(50 * 1024 * 1024, { message: 'Image fileSize is too large.' })
+      .optional(),
   })
   .strict();
 
@@ -195,6 +219,7 @@ export const frameSwatchInputSchema = z
       .string()
       .trim()
       .max(80, { message: 'Swatch SKU must be 80 characters or fewer.' })
+      .transform((value) => (value.length > 0 ? value : undefined))
       .optional(),
     priceDelta: z
       .number()
@@ -209,6 +234,20 @@ export const frameSwatchInputSchema = z
       .int({ message: 'Swatch stock must be a whole number.' })
       .min(0, { message: 'Swatch stock cannot be negative.' })
       .max(1_000_000, { message: 'Swatch stock cannot exceed 1000000.' })
+      .optional(),
+    isActive: z.boolean().optional(),
+    isDefault: z.boolean().optional(),
+    lowStockThreshold: z
+      .number()
+      .int({ message: 'Variant low-stock threshold must be a whole number.' })
+      .min(0, { message: 'Variant low-stock threshold cannot be negative.' })
+      .max(10_000, { message: 'Variant low-stock threshold cannot exceed 10000.' })
+      .optional(),
+    weightGrams: z
+      .number()
+      .finite({ message: 'Variant weight must be a finite number.' })
+      .min(1, { message: 'Variant weight must be at least 1 gram.' })
+      .max(150, { message: 'Variant weight cannot exceed 150 grams.' })
       .optional(),
     images: z
       .array(productImageAssetInputSchema)
@@ -359,6 +398,7 @@ const swatchesArraySchema = z
     const seen = new Set<string>();
     const seenSkus = new Set<string>();
     let withStock = 0;
+    let defaultCount = 0;
     for (let i = 0; i < swatches.length; i += 1) {
       const id = swatches[i]!.id;
       if (seen.has(id)) {
@@ -380,6 +420,17 @@ const swatchesArraySchema = z
           });
         }
         seenSkus.add(normalizedSku);
+      }
+
+      if (swatches[i]!.isDefault === true) {
+        defaultCount += 1;
+        if (defaultCount > 1) {
+          ctx.addIssue({
+            code: 'custom',
+            message: 'At most one frame color swatch can be marked as default.',
+            path: [i, 'isDefault'],
+          });
+        }
       }
 
       if (typeof swatches[i]!.stock === 'number') withStock += 1;
@@ -443,7 +494,12 @@ const baseEditableFields = {
   price: priceSchema,
   originalPrice: nullableOriginalPriceSchema,
   stock: stockSchema,
-  status: z.enum(['active', 'inactive']),
+  status: z.enum(
+    PRODUCT_STATUS_ENUM as unknown as [
+      (typeof PRODUCT_STATUS_ENUM)[number],
+      ...(typeof PRODUCT_STATUS_ENUM)[number][],
+    ]
+  ),
   categoryTags: categoryTagsArraySchema,
   shape: z.enum(
     FRAME_SHAPE_ENUM as [
@@ -682,7 +738,7 @@ export const adminProductCreateSchema = z
   })
   .strict()
   .superRefine((data, ctx) => {
-    const isPublished = data.status !== 'inactive';
+    const isPublished = data.status === 'active';
 
     if (isPublished) {
       if (!data.name) {
@@ -918,7 +974,12 @@ export type AdminProductUpdateParsed = z.infer<typeof adminProductUpdateSchema>;
 
 export const adminProductStatusSchema = z
   .object({
-    status: z.enum(['active', 'inactive']),
+    status: z.enum(
+      PRODUCT_STATUS_ENUM as unknown as [
+        (typeof PRODUCT_STATUS_ENUM)[number],
+        ...(typeof PRODUCT_STATUS_ENUM)[number][],
+      ]
+    ),
   })
   .strict();
 

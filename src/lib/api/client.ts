@@ -72,6 +72,12 @@ import type {
   AdminOrderStatusUpdateInput,
 } from '@/lib/adminOpsShared';
 import type {
+  AdminNotificationReadPayload,
+  AdminNotificationsListPayload,
+  AdminNotificationsQueryParams,
+  AdminNotificationsReadAllPayload,
+} from '@/lib/adminNotificationsShared';
+import type {
   CheckoutDraft,
   CustomerAccountSettings,
   AdminUser,
@@ -764,4 +770,32 @@ export function apiGetProductCustomization(
   );
 }
 
+// ---------------------------------------------------------------------------
+// Admin Real-Time Notifications
+// ---------------------------------------------------------------------------
 
+export function apiAdminListNotifications(
+  params: AdminNotificationsQueryParams = {}
+): Promise<AdminNotificationsListPayload> {
+  const search = new URLSearchParams();
+  if (typeof params.page === 'number') search.set('page', String(params.page));
+  if (typeof params.limit === 'number') search.set('limit', String(params.limit));
+  const qs = search.toString();
+  return apiGet<AdminNotificationsListPayload>(
+    `/api/admin/notifications${qs ? `?${qs}` : ''}`
+  );
+}
+
+export function apiAdminMarkNotificationRead(
+  id: string
+): Promise<AdminNotificationReadPayload> {
+  return apiPatch<AdminNotificationReadPayload>(
+    `/api/admin/notifications/${encodeURIComponent(id)}/read`
+  );
+}
+
+export function apiAdminMarkAllNotificationsRead(): Promise<AdminNotificationsReadAllPayload> {
+  return apiPost<AdminNotificationsReadAllPayload>(
+    '/api/admin/notifications/read-all'
+  );
+}

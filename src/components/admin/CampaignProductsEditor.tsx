@@ -169,8 +169,8 @@ export function CampaignProductsEditor({
         : undefined;
 
     return allProducts.filter((p) => {
-      if (statusFilter === 'active' && p.status === 'inactive') return false;
-      if (statusFilter === 'inactive' && p.status !== 'inactive') return false;
+      if (statusFilter === 'active' && p.status && p.status !== 'active') return false;
+      if (statusFilter === 'inactive' && (!p.status || p.status === 'active')) return false;
 
       if (categoryFilter !== 'all') {
         const hasCat =
@@ -241,7 +241,7 @@ export function CampaignProductsEditor({
   }, [value.productCollectionSlug, allProducts]);
 
   const addProduct = (product: EyewearProduct) => {
-    if (product.status === 'inactive') return;
+    if (product.status && product.status !== 'active') return;
     if (selectedProductIdsSet.has(product.id) || selectedProductIdsSet.has(product.slug)) {
       return;
     }
@@ -431,7 +431,10 @@ export function CampaignProductsEditor({
                 ) : (
                   <ul className="space-y-2">
                     {selectedEntries.map(({ key, product }, idx) => {
-                      const isInactive = product?.status === 'inactive';
+                      const isInactive = Boolean(product?.status && product.status !== 'active');
+                      const nonActiveLabel = product?.status
+                        ? `${product.status.charAt(0).toUpperCase()}${product.status.slice(1)}`
+                        : 'Inactive';
                       const isMissing = !product;
                       const isDragging = dragIndex === idx;
                       const isOver = dragOverIndex === idx && dragIndex !== idx;
@@ -492,7 +495,7 @@ export function CampaignProductsEditor({
                               <p className="text-[13px] font-semibold text-[#0B1F22] truncate">
                                 {product ? product.name : key}
                               </p>
-                              {isInactive && <AdminBadge tone="amber">Inactive · Hidden</AdminBadge>}
+                              {isInactive && <AdminBadge tone="amber">{nonActiveLabel} · Hidden</AdminBadge>}
                               {isMissing && <AdminBadge tone="rose">Missing · Hidden</AdminBadge>}
                               {!isInactive && !isMissing && idx >= value.maxProducts && (
                                 <AdminBadge tone="slate">Over max limit</AdminBadge>
@@ -592,7 +595,7 @@ export function CampaignProductsEditor({
                   >
                     <option value="active">Active</option>
                     <option value="all">All statuses</option>
-                    <option value="inactive">Inactive</option>
+                    <option value="inactive">Non-active</option>
                   </select>
                 </div>
 
@@ -606,7 +609,10 @@ export function CampaignProductsEditor({
                       const alreadySelected =
                         selectedProductIdsSet.has(prod.id) ||
                         selectedProductIdsSet.has(prod.slug);
-                      const isInactive = prod.status === 'inactive';
+                      const isInactive = Boolean(prod.status && prod.status !== 'active');
+                      const nonActiveLabel = prod.status
+                        ? `${prod.status.charAt(0).toUpperCase()}${prod.status.slice(1)}`
+                        : 'Inactive';
                       return (
                         <div
                           key={prod.id}
@@ -619,7 +625,7 @@ export function CampaignProductsEditor({
                                 <p className="text-xs font-semibold text-[#0B1F22] truncate">
                                   {prod.name}
                                 </p>
-                                {isInactive && <AdminBadge tone="amber">Inactive</AdminBadge>}
+                                {isInactive && <AdminBadge tone="amber">{nonActiveLabel}</AdminBadge>}
                               </div>
                               <p className="text-[11px] text-slate-500 truncate tabular-nums">
                                 ${prod.price.toFixed(2)} · {prod.sku}

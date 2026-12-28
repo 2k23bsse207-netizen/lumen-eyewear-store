@@ -5,20 +5,28 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:server": "tsc -p tsconfig.server.json",
     "start": "next start",
+    "start:realtime": "node dist-server/server.js",
+    "dev:realtime": "bun server.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test",
     "db:seed": "bun src/lib/db/seed.ts",
     "db:seed:customization": "bun src/lib/db/seedCustomization.ts"
   },
   "dependencies": {
+    "@socket.io/mongo-adapter": "^0.4.0",
     "@tanstack/react-query": "^5.108.8",
     "cloudinary": "^2.12.1",
     "lucide-react": "^0.546.0",
     "mongoose": "^9.13.5",
     "next": "^15.3.0",
+    "pusher": "^5.3.4",
+    "pusher-js": "^8.6.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
     "zod": "^4.6.7"
   },
   "devDependencies": {

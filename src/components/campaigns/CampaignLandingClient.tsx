@@ -86,7 +86,7 @@ export function CampaignLandingClient({ campaign }: CampaignLandingClientProps) 
     const seen = new Set<string>();
     const active: EyewearProduct[] = [];
     for (const product of source) {
-      if (!product || product.status === 'inactive') continue;
+      if (!product || (product.status && product.status !== 'active')) continue;
       if (seen.has(product.id)) continue;
       seen.add(product.id);
       active.push(product);

@@ -464,7 +464,9 @@ export function AdminInventoryClient() {
                               <p className="text-xs text-slate-500 truncate">
                                 {item.brandLine} · {item.swatchCount} frame{' '}
                                 {item.swatchCount === 1 ? 'color' : 'colors'}
-                                {item.status === 'inactive' ? ' · Draft' : ''}
+                                {item.status && item.status !== 'active'
+                                  ? ` · ${item.status.charAt(0).toUpperCase()}${item.status.slice(1)}`
+                                  : ''}
                               </p>
                             </div>
                           </div>

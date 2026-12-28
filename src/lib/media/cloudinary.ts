@@ -87,6 +87,20 @@ export function buildCloudinaryMissingMessage(missing: ReadonlyArray<string>): s
   }: ${vars.join(', ')}.`;
 }
 
+export function validateCloudinaryEnv(
+  env: Record<string, string | undefined> = process.env
+): { ok: true; credentials: CloudinaryCredentials } | { ok: false; missing: string[]; message: string } {
+  const cfg = getCloudinaryConfig(env);
+  if (cfg.configured) {
+    return { ok: true, credentials: cfg.credentials };
+  }
+  return {
+    ok: false,
+    missing: cfg.missing,
+    message: buildCloudinaryMissingMessage(cfg.missing),
+  };
+}
+
 function buildPublicIdStem(rawFilename: string): string {
   const sanitized = sanitizeUploadFilename(rawFilename);
   const withoutExt = sanitized.replace(/\.[a-z0-9]{1,8}$/i, '').replace(/^-+|-+$/g, '');
@@ -113,7 +127,10 @@ function toSafeUploadErrorMessage(error: unknown, apiSecret?: string): string {
       ? error.message.trim()
       : '';
   if (!raw) return 'Cloudinary upload failed. Please try again.';
-  const scrubbed = apiSecret ? raw.replaceAll(apiSecret, '[redacted]') : raw;
+  let scrubbed = apiSecret ? raw.replaceAll(apiSecret, '[redacted]') : raw;
+  scrubbed = scrubbed
+    .replace(/api_secret=[^&\s]+/gi, 'api_secret=[redacted]')
+    .replace(/Bearer\s+[^\s]+/gi, 'Bearer [redacted]');
   return `Cloudinary upload failed: ${scrubbed.slice(0, 200)}`;
 }
 

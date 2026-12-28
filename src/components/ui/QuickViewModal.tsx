@@ -103,7 +103,10 @@ export function QuickViewModal({
       : 'Unable to load lens options right now.'
     : null;
 
-  const activeSwatch = selectedSwatch || product.swatches[0];
+  const activeSwatch =
+    (selectedSwatch
+      ? product.swatches.find((sw) => sw.id === selectedSwatch.id)
+      : undefined) || product.swatches[0];
   const activeLens =
     quickViewOptions.find((opt) => opt.code === selectedLensCode) ??
     quickViewOptions[0] ??

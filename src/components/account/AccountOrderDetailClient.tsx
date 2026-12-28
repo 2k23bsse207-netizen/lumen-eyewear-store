@@ -15,17 +15,29 @@ import { getItemPreviewTint } from '@/lib/checkout';
 import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
 import { isOrderPaymentPending } from '@/lib/orderShared';
 import { useOrderDetailQuery } from '@/hooks/useOrders';
+import { useCustomerOrdersRealtime } from '@/hooks/useRealtimeOrders';
 import { useAuth } from '@/context/AuthContext';
+import { useShowToast } from '@/context/ToastContext';
 import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
 import { resolveVariantSku } from '@/lib/productVariants';
 
 export function AccountOrderDetailClient({ orderId }: { orderId: string }) {
   const { hasHydrated, currentUser } = useAuth();
+  const showToast = useShowToast();
   const detailQuery = useOrderDetailQuery(
     currentUser?.id ?? null,
     orderId,
     hasHydrated
   );
+  const loadedOrderNumber = detailQuery.data?.order?.orderNumber ?? null;
+  useCustomerOrdersRealtime({
+    userId: currentUser?.id ?? null,
+    orderNumber: loadedOrderNumber,
+    enabled: hasHydrated && Boolean(loadedOrderNumber),
+    onStatusUpdated: (event) => {
+      showToast(`Order #${event.orderNumber} updated to ${event.statusLabel}.`);
+    },
+  });
 
   if (!hasHydrated || detailQuery.isPending) {
     return (

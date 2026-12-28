@@ -96,6 +96,20 @@ export const ADMIN_READ_RULE: RateLimitRule = {
   lockMs: 60 * 1000,
 };
 
+/** Realtime channel authorization requests (private/presence sockets). */
+export const REALTIME_AUTH_RULE: RateLimitRule = {
+  maxAttempts: 120,
+  windowMs: 60 * 1000,
+  lockMs: 60 * 1000,
+};
+
+/** Admin notification read/mark-all-read mutations. */
+export const ADMIN_NOTIFICATION_MUTATION_RULE: RateLimitRule = {
+  maxAttempts: 120,
+  windowMs: 60 * 1000,
+  lockMs: 60 * 1000,
+};
+
 interface Bucket {
   failures: number[];
   lockedUntil: number | null;
@@ -254,3 +268,4 @@ export const cartRateLimiter = new RateLimiter();
 export const orderRateLimiter = new RateLimiter();
 export const promoRateLimiter = new RateLimiter();
 export const adminRateLimiter = new RateLimiter();
+export const realtimeRateLimiter = new RateLimiter();

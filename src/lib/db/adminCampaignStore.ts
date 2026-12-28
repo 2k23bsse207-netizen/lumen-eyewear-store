@@ -512,7 +512,7 @@ export const mongoAdminCampaignStore: AdminCampaignStore = {
     for (const key of cleaned) {
       const status = statusByKey.get(key);
       if (!status) missingIds.push(key);
-      else if (status === 'inactive') {
+      else if (status !== 'active') {
         inactiveIds.push(key);
         matchedIds.push(key);
       } else {

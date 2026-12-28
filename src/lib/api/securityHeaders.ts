@@ -23,6 +23,11 @@ export const AI_STUDIO_PREVIEW_ORIGINS = [
   'https://makersuite.google.com',
 ] as const;
 
+export const PUSHER_CONNECT_SRC_ORIGINS = [
+  'https://*.pusher.com',
+  'wss://*.pusher.com',
+] as const;
+
 const AI_STUDIO_DEV_APP_HOST_RE = /^ais-dev-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/;
 
 function isAiStudioDevAppUrl(rawUrl: string | undefined): boolean {
@@ -78,7 +83,7 @@ export function buildContentSecurityPolicy(
     "font-src 'self' data:",
     "style-src 'self' 'unsafe-inline'",
     scriptSrc,
-    "connect-src 'self'",
+    `connect-src 'self' ${PUSHER_CONNECT_SRC_ORIGINS.join(' ')}`,
   ].join('; ');
 }
 

@@ -343,7 +343,7 @@ export const Header = memo(function Header({
               >
                 <Heart className="w-4 h-4" />
                 {favoritesCount > 0 && (
-                  <span className="absolute -top-1.5 -right-2 bg-rose-600 text-white text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center tabular-nums">
+                  <span className="absolute -top-1.5 -right-2 bg-rose-600 text-white text-[10px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center tabular-nums">
                     {favoritesCount}
                   </span>
                 )}
@@ -357,7 +357,7 @@ export const Header = memo(function Header({
               >
                 <Heart className="w-4 h-4" />
                 {favoritesCount > 0 && (
-                  <span className="absolute -top-1.5 -right-2 bg-rose-600 text-white text-[10px] font-bold w-4 h-4 rounded-full flex items-center justify-center tabular-nums">
+                  <span className="absolute -top-1.5 -right-2 bg-rose-600 text-white text-[10px] font-bold min-w-4 h-4 px-1 rounded-full flex items-center justify-center tabular-nums">
                     {favoritesCount}
                   </span>
                 )}

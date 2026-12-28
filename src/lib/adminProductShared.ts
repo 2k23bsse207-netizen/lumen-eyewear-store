@@ -10,8 +10,14 @@ import type {
 } from '@/types/eyewear';
 import type { Paginated } from '@/lib/api/pagination';
 
-export type AdminProductStatus = 'active' | 'inactive';
-export type AdminProductStatusFilter = 'all' | 'active' | 'inactive' | 'low-stock';
+export type AdminProductStatus = 'draft' | 'active' | 'inactive' | 'archived';
+export type AdminProductStatusFilter =
+  | 'all'
+  | 'active'
+  | 'draft'
+  | 'inactive'
+  | 'archived'
+  | 'low-stock';
 export type AdminProductSort =
   | 'name-asc'
   | 'price-asc'
@@ -34,7 +40,9 @@ export interface AdminProductQueryParams {
 export interface AdminProductSummaryCounts {
   total: number;
   active: number;
+  draft?: number;
   inactive: number;
+  archived?: number;
   lowStock: number;
 }
 
@@ -60,6 +68,10 @@ export interface AdminProductSwatchInput {
   sku?: string;
   priceDelta?: number | null;
   stock?: number;
+  isActive?: boolean;
+  isDefault?: boolean;
+  lowStockThreshold?: number;
+  weightGrams?: number;
   images?: ProductImageAsset[];
   coverImageId?: string;
   coverImageUrl?: string;

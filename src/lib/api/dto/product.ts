@@ -38,6 +38,14 @@ export function toSwatchDto(swatch: FrameSwatch | StoredFrameSwatch): FrameSwatc
       ? { priceDelta: swatch.priceDelta }
       : {}),
     ...(typeof swatch.stock === 'number' ? { stock: swatch.stock } : {}),
+    ...(typeof swatch.isActive === 'boolean' ? { isActive: swatch.isActive } : {}),
+    ...(typeof swatch.isDefault === 'boolean' ? { isDefault: swatch.isDefault } : {}),
+    ...(typeof swatch.lowStockThreshold === 'number'
+      ? { lowStockThreshold: swatch.lowStockThreshold }
+      : {}),
+    ...(typeof swatch.weightGrams === 'number'
+      ? { weightGrams: swatch.weightGrams }
+      : {}),
     ...(swatch.coverImageId ? { coverImageId: swatch.coverImageId } : {}),
     ...(coverImageUrl ? { coverImageUrl } : {}),
     ...(images.length > 0 ? { images } : {}),

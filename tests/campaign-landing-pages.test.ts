@@ -378,7 +378,7 @@ describe('Campaign-Specific Product Landing Pages', () => {
     const client = readRepoFile('src/components/campaigns/CampaignLandingClient.tsx');
     assert.ok(client.includes('ResponsiveCampaignImage'));
     assert.ok(client.includes('ProductCard'));
-    assert.ok(client.includes("product.status === 'inactive'"));
+    assert.ok(client.includes("product.status !== 'active'"));
     assert.ok(client.includes('No frames are currently available in this campaign'));
   });
 

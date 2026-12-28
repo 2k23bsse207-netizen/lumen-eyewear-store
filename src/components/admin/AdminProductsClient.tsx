@@ -14,6 +14,7 @@ import {
 import type { EyewearProduct } from '@/types/eyewear';
 import type {
   AdminProductSort,
+  AdminProductStatus,
   AdminProductStatusFilter,
 } from '@/lib/adminProductShared';
 import { useStore } from '@/context/StoreContext';
@@ -88,7 +89,8 @@ export function AdminProductsClient() {
   };
 
   const handleToggleStatus = async (product: EyewearProduct) => {
-    const nextStatus = product.status === 'inactive' ? 'active' : 'inactive';
+    const nextStatus: AdminProductStatus =
+      product.status === 'active' ? 'inactive' : 'active';
     setPendingStatusId(product.id);
     try {
       await statusMutation.mutateAsync({ id: product.id, status: nextStatus });
@@ -146,7 +148,7 @@ export function AdminProductsClient() {
           <AdminStatCard
             label="Inactive"
             value={summary.inactive}
-            hint="Drafts & hidden frames"
+            hint="Hidden from storefront"
           />
           <AdminStatCard
             label="Low stock"
@@ -212,7 +214,9 @@ export function AdminProductsClient() {
             >
               <option value="all">All statuses</option>
               <option value="active">Active only</option>
+              <option value="draft">Drafts only</option>
               <option value="inactive">Inactive only</option>
+              <option value="archived">Archived only</option>
               <option value="low-stock">Low stock (≤ 10)</option>
             </select>
 
@@ -287,7 +291,8 @@ export function AdminProductsClient() {
                   </thead>
                   <tbody className="divide-y divide-[#F0F4F4]">
                     {products.map((product) => {
-                      const isActive = product.status !== 'inactive';
+                      const productStatus: AdminProductStatus = product.status ?? 'active';
+                      const isActive = productStatus === 'active';
                       const stockQty = product.stock ?? 0;
                       const isLowStock = stockQty <= 10;
                       const coverUrl = resolveProductCoverImage(product);
@@ -407,10 +412,16 @@ export function AdminProductsClient() {
                               className={`h-7 px-2.5 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer disabled:opacity-50 ${
                                 isActive
                                   ? 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
-                                  : 'bg-[#F3F6F6] text-slate-600 border-[#DCE3E3] hover:bg-slate-200/70'
+                                  : productStatus === 'draft'
+                                  ? 'bg-slate-100 text-slate-700 border-slate-300 hover:bg-slate-200/70'
+                                  : productStatus === 'archived'
+                                  ? 'bg-rose-50 text-rose-700 border-rose-200 hover:bg-rose-100'
+                                  : 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100'
                               }`}
                             >
-                              {statusBusy ? 'Saving...' : isActive ? 'Active' : 'Inactive'}
+                              {statusBusy
+                                ? 'Saving...'
+                                : `${productStatus.charAt(0).toUpperCase()}${productStatus.slice(1)}`}
                             </button>
                           </td>
 
@@ -487,7 +498,8 @@ export function AdminProductsClient() {
                 This permanently removes{' '}
                 <strong className="text-[#0B1F22]">{confirmDeleteProduct.name}</strong>{' '}
                 (SKU {confirmDeleteProduct.sku}) from both Admin and the Lumen storefront
-                catalog. Historical order snapshots remain unaffected.
+                catalog. Products referenced by orders, reviews, stock history, carts, or
+                wishlists cannot be deleted — archive them instead.
               </>
             ) : null
           }

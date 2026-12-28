@@ -2,6 +2,10 @@ import { Types } from 'mongoose';
 import { SessionModel } from '@/models/Session';
 import { connectToDatabase } from '@/lib/db/mongoose';
 import type { SessionRecord, SessionStore } from '@/lib/api/session';
+import {
+  disconnectSocketsForSession,
+  disconnectSocketsForUser,
+} from '@/lib/realtime/socketBridge';
 
 /**
  * MongoDB-backed SessionStore (D3). Used by routes via `defaultSessionDeps`.
@@ -37,6 +41,7 @@ export const mongoSessionStore: SessionStore = {
   async revoke(sessionId: string, at: Date): Promise<void> {
     await connectToDatabase();
     await SessionModel.updateOne({ sessionId }, { $set: { revokedAt: at } });
+    disconnectSocketsForSession(sessionId);
   },
 
   async revokeAllForUser(userId: string, at: Date): Promise<void> {
@@ -47,5 +52,6 @@ export const mongoSessionStore: SessionStore = {
       { userId: new Types.ObjectId(userId), revokedAt: null },
       { $set: { revokedAt: at } }
     );
+    disconnectSocketsForUser(userId);
   },
 };

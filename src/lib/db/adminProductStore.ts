@@ -1,11 +1,17 @@
 import { Types } from 'mongoose';
 import { connectToDatabase } from '@/lib/db/mongoose';
 import { ProductModel, type ProductStatus } from '@/models/Product';
+import { OrderModel } from '@/models/Order';
+import { ReviewModel } from '@/models/Review';
+import { StockMovementModel } from '@/models/StockMovement';
+import { CartModel } from '@/models/Cart';
+import { UserModel } from '@/models/User';
+import { CampaignModel } from '@/models/Campaign';
 import type { StoredProductImageAsset } from '@/models/subschemas';
 import { toProductDto, type ProductRecord } from '@/lib/api/dto/product';
 import { roundCurrency } from '@/lib/quickViewPricing';
 import { ApiError } from '@/lib/api/response';
-import { getMediaStorageProvider } from '@/lib/media/storage';
+import { getMediaStorageProvider, type MediaStorageProvider } from '@/lib/media/storage';
 import { collectProductStorageKeys } from '@/lib/api/adminMediaService';
 import {
   ADMIN_LOW_STOCK_THRESHOLD,
@@ -46,6 +52,191 @@ export function preserveImageAssetStorageKeys(
     const existingKey = keyById.get(asset.id);
     return existingKey ? { ...asset, storageKey: existingKey } : { ...asset };
   });
+}
+
+/**
+ * Pure helper returning deduplicated storage keys that existed before an edit
+ * and are no longer referenced anywhere on the saved product document.
+ */
+export function findRemovedStorageKeys(
+  previousKeys: ReadonlyArray<string>,
+  nextKeys: ReadonlyArray<string>
+): string[] {
+  const nextSet = new Set(nextKeys.map((k) => k.trim()).filter(Boolean));
+  const removed = new Set<string>();
+  for (const key of previousKeys) {
+    const trimmed = key.trim();
+    if (trimmed && !nextSet.has(trimmed)) {
+      removed.add(trimmed);
+    }
+  }
+  return Array.from(removed);
+}
+
+export interface ProductReferenceCounts {
+  orders: number;
+  reviews: number;
+  stockMovements: number;
+  carts: number;
+  wishlists: number;
+}
+
+export function hasProductReferences(counts: ProductReferenceCounts): boolean {
+  return (
+    counts.orders > 0 ||
+    counts.reviews > 0 ||
+    counts.stockMovements > 0 ||
+    counts.carts > 0 ||
+    counts.wishlists > 0
+  );
+}
+
+export function formatProductReferenceError(counts: ProductReferenceCounts): string {
+  const reasons: string[] = [];
+  if (counts.orders > 0) reasons.push(`${counts.orders} order${counts.orders === 1 ? '' : 's'}`);
+  if (counts.reviews > 0) reasons.push(`${counts.reviews} review${counts.reviews === 1 ? '' : 's'}`);
+  if (counts.stockMovements > 0) {
+    reasons.push(
+      `${counts.stockMovements} stock movement${counts.stockMovements === 1 ? '' : 's'}`
+    );
+  }
+  if (counts.carts > 0) reasons.push(`${counts.carts} cart${counts.carts === 1 ? '' : 's'}`);
+  if (counts.wishlists > 0) {
+    reasons.push(
+      `${counts.wishlists} customer wishlist${counts.wishlists === 1 ? '' : 's'}`
+    );
+  }
+  return `Cannot permanently delete this product because it is referenced by ${reasons.join(
+    ', '
+  )}. Archive it instead to preserve historical records.`;
+}
+
+async function checkProductReferences(productObjectId: Types.ObjectId): Promise<ProductReferenceCounts> {
+  const [orders, reviews, stockMovements, carts, wishlists] = await Promise.all([
+    OrderModel.countDocuments({ 'items.productId': productObjectId }),
+    ReviewModel.countDocuments({ productId: productObjectId }),
+    StockMovementModel.countDocuments({ productId: productObjectId }),
+    CartModel.countDocuments({ 'items.productId': productObjectId }),
+    UserModel.countDocuments({ wishlistProductIds: productObjectId }),
+  ]);
+  return { orders, reviews, stockMovements, carts, wishlists };
+}
+
+async function findKeysReferencedElsewhere(
+  candidateKeys: ReadonlyArray<string>,
+  excludedProductId?: Types.ObjectId
+): Promise<Set<string>> {
+  const referenced = new Set<string>();
+  if (candidateKeys.length === 0) return referenced;
+
+  const productFilter: Record<string, unknown> = {
+    $or: [
+      { 'galleryImages.storageKey': { $in: candidateKeys } },
+      { 'swatches.images.storageKey': { $in: candidateKeys } },
+    ],
+  };
+  if (excludedProductId) {
+    productFilter._id = { $ne: excludedProductId };
+  }
+
+  const [otherProducts, campaigns] = await Promise.all([
+    ProductModel.find(productFilter)
+      .select('galleryImages.storageKey swatches.images.storageKey')
+      .lean(),
+    CampaignModel.find({
+      $or: [
+        { 'media.desktop.storageKey': { $in: candidateKeys } },
+        { 'media.tablet.storageKey': { $in: candidateKeys } },
+        { 'media.mobile.storageKey': { $in: candidateKeys } },
+      ],
+    })
+      .select('media.desktop.storageKey media.tablet.storageKey media.mobile.storageKey')
+      .lean(),
+  ]);
+
+  const candidateSet = new Set(candidateKeys);
+  for (const prod of otherProducts) {
+    for (const key of collectProductStorageKeys(prod)) {
+      if (candidateSet.has(key)) referenced.add(key);
+    }
+  }
+  for (const camp of campaigns) {
+    const media = camp.media as
+      | {
+          desktop?: { storageKey?: string };
+          tablet?: { storageKey?: string };
+          mobile?: { storageKey?: string };
+        }
+      | undefined;
+    for (const k of [
+      media?.desktop?.storageKey,
+      media?.tablet?.storageKey,
+      media?.mobile?.storageKey,
+    ]) {
+      if (typeof k === 'string' && candidateSet.has(k.trim())) {
+        referenced.add(k.trim());
+      }
+    }
+  }
+  return referenced;
+}
+
+/**
+ * Deletes only storage keys no longer referenced anywhere in MongoDB.
+ * Failures are logged safely (without secrets or credentials) and never throw.
+ */
+export async function cleanupOrphanedStorageKeys(
+  candidateKeys: ReadonlyArray<string>,
+  options: {
+    excludedProductId?: Types.ObjectId;
+    storageProvider?: Pick<MediaStorageProvider, 'delete'>;
+    findReferenced?: (keys: ReadonlyArray<string>) => Promise<Set<string>>;
+    logWarning?: (message: string) => void;
+  } = {}
+): Promise<{ deleted: string[]; skipped: string[]; failed: string[] }> {
+  const uniqueKeys = Array.from(new Set(candidateKeys.map((k) => k.trim()).filter(Boolean)));
+  if (uniqueKeys.length === 0) return { deleted: [], skipped: [], failed: [] };
+
+  const deleted: string[] = [];
+  const skipped: string[] = [];
+  const failed: string[] = [];
+  const logWarning = options.logWarning ?? ((msg: string) => console.warn(msg));
+
+  let stillReferenced = new Set<string>();
+  try {
+    stillReferenced = options.findReferenced
+      ? await options.findReferenced(uniqueKeys)
+      : await findKeysReferencedElsewhere(uniqueKeys, options.excludedProductId);
+  } catch (err) {
+    // If reference verification fails, skip deletion rather than risk breaking live references.
+    const detail = err instanceof Error ? err.message.slice(0, 120) : 'unknown error';
+    logWarning(`[media-cleanup] Skipped storage cleanup because reference check failed: ${detail}`);
+    return { deleted, skipped: uniqueKeys, failed };
+  }
+
+  const provider = options.storageProvider ?? getMediaStorageProvider();
+  for (const key of uniqueKeys) {
+    if (stillReferenced.has(key)) {
+      skipped.push(key);
+      continue;
+    }
+    try {
+      await provider.delete(key);
+      deleted.push(key);
+    } catch (err) {
+      failed.push(key);
+      const rawMessage = err instanceof Error ? err.message : 'unknown error';
+      // Never log secrets or long raw provider dumps.
+      const safeDetail = rawMessage
+        .replace(/api_secret=[^&\s]+/gi, 'api_secret=[redacted]')
+        .replace(/authorization:\s*[^\s]+/gi, 'authorization:[redacted]')
+        .replace(/Bearer\s+[^\s]+/gi, 'Bearer [redacted]')
+        .slice(0, 160);
+      logWarning(`[media-cleanup] Failed to delete orphaned asset "${key}": ${safeDetail}`);
+    }
+  }
+
+  return { deleted, skipped, failed };
 }
 
 function buildProductLookupFilter(rawId: string): Record<string, unknown> {
@@ -94,6 +285,9 @@ function mapMongoWriteError(error: unknown): never {
     if (keys.includes('slug')) {
       throw new ApiError('A product with this URL slug already exists.', 409);
     }
+    if (keys.includes('swatches.sku')) {
+      throw new ApiError('A frame colour variant with this SKU already exists.', 409);
+    }
     if (keys.includes('sku')) {
       throw new ApiError('A product with this SKU already exists.', 409);
     }
@@ -114,13 +308,15 @@ function mapMongoWriteError(error: unknown): never {
 }
 
 async function computeSummaryCounts(): Promise<AdminProductSummaryCounts> {
-  const [total, active, inactive, lowStock] = await Promise.all([
+  const [total, active, draft, inactive, archived, lowStock] = await Promise.all([
     ProductModel.countDocuments({}),
     ProductModel.countDocuments({ status: 'active' }),
+    ProductModel.countDocuments({ status: 'draft' }),
     ProductModel.countDocuments({ status: 'inactive' }),
+    ProductModel.countDocuments({ status: 'archived' }),
     ProductModel.countDocuments({ stock: { $lte: ADMIN_LOW_STOCK_THRESHOLD } }),
   ]);
-  return { total, active, inactive, lowStock };
+  return { total, active, draft, inactive, archived, lowStock };
 }
 
 export const mongoAdminProductStore: AdminProductStore = {
@@ -197,6 +393,9 @@ export const mongoAdminProductStore: AdminProductStore = {
     await connectToDatabase();
     const existing = await ProductModel.findOne(buildProductLookupFilter(id));
     if (!existing) return null;
+
+    // Capture old storage keys before mutating so removed assets can be cleaned up after save.
+    const previousStorageKeys = collectProductStorageKeys(existing);
 
     // Cross-field price check against the persisted document for partial updates.
     const nextPrice = input.price ?? existing.price;
@@ -365,29 +564,43 @@ export const mongoAdminProductStore: AdminProductStore = {
     // Never touch sourceId, rating, or reviewCount on admin product edits.
     try {
       await existing.save();
-      return toProductDto(existing.toObject() as ProductRecord);
     } catch (error) {
       mapMongoWriteError(error);
     }
+
+    const nextStorageKeys = collectProductStorageKeys(existing);
+    const removedStorageKeys = findRemovedStorageKeys(previousStorageKeys, nextStorageKeys);
+    if (removedStorageKeys.length > 0) {
+      await cleanupOrphanedStorageKeys(removedStorageKeys, {
+        excludedProductId: existing._id as Types.ObjectId,
+      });
+    }
+
+    return toProductDto(existing.toObject() as ProductRecord);
   },
 
   async deleteProduct(id: string): Promise<AdminProductDeletePayload | null> {
     await connectToDatabase();
-    const deleted = await ProductModel.findOneAndDelete(buildProductLookupFilter(id))
+    const target = await ProductModel.findOne(buildProductLookupFilter(id))
+      .select('_id sourceId galleryImages.storageKey swatches.images.storageKey')
+      .lean();
+    if (!target) return null;
+
+    const refs = await checkProductReferences(target._id as Types.ObjectId);
+    if (hasProductReferences(refs)) {
+      throw new ApiError(formatProductReferenceError(refs), 409);
+    }
+
+    const deleted = await ProductModel.findByIdAndDelete(target._id)
       .select('_id sourceId galleryImages.storageKey swatches.images.storageKey')
       .lean();
     if (!deleted) return null;
 
     const storageKeys = collectProductStorageKeys(deleted);
     if (storageKeys.length > 0) {
-      const provider = getMediaStorageProvider();
-      for (const key of storageKeys) {
-        try {
-          await provider.delete(key);
-        } catch {
-          // Best-effort remote storage cleanup after DB delete succeeded.
-        }
-      }
+      await cleanupOrphanedStorageKeys(storageKeys, {
+        excludedProductId: deleted._id as Types.ObjectId,
+      });
     }
 
     return {

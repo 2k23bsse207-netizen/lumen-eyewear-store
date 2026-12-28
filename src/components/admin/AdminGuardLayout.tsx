@@ -3,7 +3,16 @@
 import { ReactNode, useEffect } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAdmin } from '@/context/AdminContext';
+import { useShowToast } from '@/context/ToastContext';
 import { useAdminAnalyticsQuery } from '@/hooks/useAdminOps';
+import {
+  useAdminNotificationsQuery,
+  useAdminNotificationsRealtime,
+  useMarkAdminNotificationReadMutation,
+  useMarkAllAdminNotificationsReadMutation,
+} from '@/hooks/useAdminNotifications';
+import { useAdminInventoryRealtime } from '@/hooks/useRealtimeInventory';
+import { useAdminOrdersRealtime } from '@/hooks/useRealtimeOrders';
 import {
   AdminLayout,
   AdminNavTab,
@@ -28,6 +37,7 @@ function resolveAdminTab(pathname: string | null): AdminNavTab {
 export function AdminGuardLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
   const pathname = usePathname();
+  const showToast = useShowToast();
   const {
     hasHydrated: adminHydrated,
     currentAdmin,
@@ -38,7 +48,20 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
     signOutAdmin,
   } = useAdmin();
 
-  const analyticsQuery = useAdminAnalyticsQuery('7d', adminHydrated && isAdminAuthenticated);
+  const adminEnabled = adminHydrated && isAdminAuthenticated;
+  const analyticsQuery = useAdminAnalyticsQuery('7d', adminEnabled);
+  const notificationsQuery = useAdminNotificationsQuery(20, adminEnabled);
+  const markReadMutation = useMarkAdminNotificationReadMutation(20);
+  const markAllReadMutation = useMarkAllAdminNotificationsReadMutation(20);
+
+  useAdminNotificationsRealtime(adminEnabled, {
+    limit: 20,
+    onIncoming: (notification) => {
+      showToast(notification.title);
+    },
+  });
+  useAdminInventoryRealtime(adminEnabled);
+  useAdminOrdersRealtime(adminEnabled);
 
   useEffect(() => {
     if (!adminHydrated) return;
@@ -71,26 +94,21 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
 
   const activeTab = resolveAdminTab(pathname);
   const analytics = analyticsQuery.data;
-  const lowStockAlerts = analytics?.lowStockAlerts ?? [];
   const pendingOrdersCount = analytics?.kpis.pendingFulfillmentCount ?? 0;
-  const pendingOrders = (analytics?.recentOrders ?? []).filter(
-    (o) => o.status === 'Confirmed' || o.status === 'Processing Optical Lab'
-  );
 
-  const notifications: AdminNotificationItem[] = [
-    ...lowStockAlerts.slice(0, 3).map((p) => ({
-      id: `low-${p.id}`,
-      title: `Low stock: ${p.name}`,
-      detail: `${p.stock} units remaining · SKU ${p.sku}`,
-      targetTab: 'inventory' as const,
-    })),
-    ...pendingOrders.slice(0, 3).map((o) => ({
-      id: `ord-${o.orderNumber}`,
-      title: `Order #${o.orderNumber} needs fulfillment`,
-      detail: `${o.customerName} · $${o.total.toFixed(2)}`,
-      targetTab: 'orders' as const,
-    })),
-  ];
+  const notifications: AdminNotificationItem[] = (
+    notificationsQuery.data?.items ?? []
+  ).map((n) => ({
+    id: n.id,
+    title: n.title,
+    detail: n.description,
+    targetTab: n.targetTab,
+    href: n.href,
+    type: n.type,
+    severity: n.severity,
+    isRead: n.isRead,
+    createdAt: n.createdAt,
+  }));
 
   const pageTitle =
     activeTab === 'analytics'
@@ -123,6 +141,25 @@ export function AdminGuardLayout({ children }: { children: ReactNode }) {
       lowStockCount={analytics?.kpis.lowStockProducts ?? 0}
       pendingOrdersCount={pendingOrdersCount}
       notifications={notifications}
+      unreadNotificationsCount={notificationsQuery.data?.unreadCount ?? 0}
+      notificationsLoading={notificationsQuery.isLoading}
+      notificationsError={notificationsQuery.isError}
+      isMarkingAllRead={markAllReadMutation.isPending}
+      onMarkNotificationRead={(id) => {
+        markReadMutation.mutate(id, {
+          onError: () => showToast('Could not mark notification as read.'),
+          onSuccess: () => showToast('Notification marked as read.'),
+        });
+      }}
+      onMarkAllNotificationsRead={() => {
+        markAllReadMutation.mutate(undefined, {
+          onError: () => showToast('Could not mark notifications as read.'),
+          onSuccess: () => showToast('All notifications marked as read.'),
+        });
+      }}
+      onRetryNotifications={() => {
+        void notificationsQuery.refetch();
+      }}
       onClearInspectOrder={() => setInspectOrderNumber(null)}
       onSignOut={() => {
         void signOutAdmin().then((signedOut) => {

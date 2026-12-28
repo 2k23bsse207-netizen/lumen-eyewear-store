@@ -24,6 +24,10 @@ import { mongoCartStore } from '@/lib/db/cartStore';
 import { mongoWishlistStore } from '@/lib/db/wishlistStore';
 import { authRateLimiter, type RateLimiter } from '@/lib/api/rateLimit';
 import { UserModel, type UserRole, type UserAccountStatus } from '@/models/User';
+import {
+  emitAdminNotification,
+  type AdminNotificationEmitter,
+} from '@/lib/api/adminNotificationPublisher';
 import type { NextResponse } from 'next/server';
 
 export interface SessionContext {
@@ -46,6 +50,7 @@ export interface AccountDeps extends SessionDeps {
   rateLimiter: RateLimiter;
   mergeGuestCart?: (guestSessionId: string, userId: string) => Promise<void>;
   mergeGuestFavorites?: (userId: string, productIds: string[]) => Promise<string[]>;
+  notifyAdmin?: AdminNotificationEmitter;
 }
 
 export async function resolveSessionContext(
@@ -201,4 +206,5 @@ export const defaultAccountDeps: AccountDeps = {
     mongoCartStore.mergeGuestToUserCart(guestSessionId, userId),
   mergeGuestFavorites: (userId, productIds) =>
     mongoWishlistStore.mergeFavorites(userId, productIds),
+  notifyAdmin: emitAdminNotification,
 };

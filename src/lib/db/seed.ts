@@ -5,11 +5,17 @@ import { Types } from 'mongoose';
 import { getInitialCatalogProducts, PRODUCT_REVIEWS } from '@/lib/data';
 import { connectToDatabase, mongoose } from '@/lib/db/mongoose';
 import {
+  AdminNotificationModel,
+  AuditLogModel,
+  CampaignModel,
   CartModel,
+  CustomizationOptionModel,
   OrderModel,
   ProductModel,
   PromotionModel,
   ReviewModel,
+  SessionModel,
+  StockMovementModel,
   UserModel,
   type IProduct,
   type IPromotion,
@@ -36,12 +42,58 @@ export interface SeedEntityCounts {
   totalInDb: number;
 }
 
+export interface SeedDatabaseOptions {
+  /** Must be true (or `ALLOW_DEMO_SEED=true` / `--demo`) to run demo catalog seeding. */
+  allowDemoSeed?: boolean;
+  /** Optional environment override for deterministic unit testing. */
+  env?: Record<string, string | undefined>;
+}
+
 export interface SeedDatabaseResult {
   products: SeedEntityCounts;
   reviews: SeedEntityCounts;
   promotions: SeedEntityCounts;
   indexesEnsured: Record<string, string[]>;
   notes: string[];
+}
+
+export const REGISTERED_MODELS = [
+  { name: 'User', model: UserModel },
+  { name: 'Product', model: ProductModel },
+  { name: 'Cart', model: CartModel },
+  { name: 'Order', model: OrderModel },
+  { name: 'Review', model: ReviewModel },
+  { name: 'Promotion', model: PromotionModel },
+  { name: 'Session', model: SessionModel },
+  { name: 'CustomizationOption', model: CustomizationOptionModel },
+  { name: 'Campaign', model: CampaignModel },
+  { name: 'StockMovement', model: StockMovementModel },
+  { name: 'AdminNotification', model: AdminNotificationModel },
+  { name: 'AuditLog', model: AuditLogModel },
+] as const;
+
+/**
+ * Blocks demo catalog seeding in production unconditionally, and requires
+ * explicit opt-in (`--demo`, `ALLOW_DEMO_SEED=true`, or `{ allowDemoSeed: true }`)
+ * in non-production environments. System configuration seeding (e.g.
+ * `seedCustomization.ts`) stays separate from this guard.
+ */
+export function assertDemoSeedAllowed(options: SeedDatabaseOptions = {}): void {
+  const env = options.env ?? process.env;
+  const nodeEnv = env.NODE_ENV?.trim().toLowerCase();
+
+  if (nodeEnv === 'production') {
+    throw new Error(
+      'Demo database seeding is blocked when NODE_ENV=production. System configuration seeding remains separate in seedCustomization.ts.'
+    );
+  }
+
+  const envOptIn = env.ALLOW_DEMO_SEED?.trim().toLowerCase() === 'true';
+  if (options.allowDemoSeed !== true && !envOptIn) {
+    throw new Error(
+      'Demo database seeding requires explicit opt-in. Pass --demo, set ALLOW_DEMO_SEED=true, or invoke seedDatabase({ allowDemoSeed: true }).'
+    );
+  }
 }
 
 export function parseReviewCount(raw: string | number): number {
@@ -80,8 +132,34 @@ export function parseReviewDate(rawDate: string): Date {
   return parsed;
 }
 
+function sanitizeSeedImageAssets(
+  assets: EyewearProduct['galleryImages']
+): NonNullable<IProduct['galleryImages']> {
+  if (!Array.isArray(assets)) return [];
+  return assets
+    .filter((asset) => asset && typeof asset.url === 'string' && asset.url.trim().length > 0)
+    .map((asset, idx) => ({
+      id: asset.id.trim(),
+      url: asset.url.trim(),
+      ...(typeof asset.alt === 'string' && asset.alt.trim() ? { alt: asset.alt.trim() } : {}),
+      sortOrder:
+        typeof asset.sortOrder === 'number' && Number.isFinite(asset.sortOrder)
+          ? asset.sortOrder
+          : idx,
+      ...(asset.angle ? { angle: asset.angle } : {}),
+      ...(asset.width !== undefined ? { width: asset.width } : {}),
+      ...(asset.height !== undefined ? { height: asset.height } : {}),
+      ...(asset.provider ? { provider: asset.provider } : {}),
+      ...(asset.mimeType ? { mimeType: asset.mimeType } : {}),
+      ...(asset.fileSize !== undefined ? { fileSize: asset.fileSize } : {}),
+    }));
+}
+
 export function mapProductToDocument(product: EyewearProduct): IProduct {
+  const sourceId = product.id.trim();
+  const galleryImages = sanitizeSeedImageAssets(product.galleryImages);
   const payload: IProduct = {
+    ...(sourceId ? { sourceId } : {}),
     slug: product.slug.trim().toLowerCase(),
     sku: product.sku.trim(),
     name: product.name.trim(),
@@ -100,15 +178,37 @@ export function mapProductToDocument(product: EyewearProduct): IProduct {
     deliveryNote: product.deliveryNote.trim(),
     ...(product.imageUrl ? { imageUrl: product.imageUrl.trim() } : {}),
     images: [],
+    galleryImages,
+    ...(product.coverImageId ? { coverImageId: product.coverImageId.trim() } : {}),
     features: product.features.map((f) => f.trim()),
     specifications: { ...product.specifications },
-    swatches: product.swatches.map((s) => ({
-      id: s.id,
-      name: s.name,
-      hex: s.hex,
-      ...(s.secondaryHex ? { secondaryHex: s.secondaryHex } : {}),
-      ...(s.pattern ? { pattern: s.pattern } : {}),
-    })),
+    swatches: product.swatches.map((s) => {
+      const trimmedSku = s.sku?.trim();
+      const swatchImages = sanitizeSeedImageAssets(s.images);
+      return {
+        id: s.id,
+        name: s.name,
+        hex: s.hex,
+        ...(s.secondaryHex ? { secondaryHex: s.secondaryHex } : {}),
+        ...(s.pattern ? { pattern: s.pattern } : {}),
+        ...(trimmedSku ? { sku: trimmedSku } : {}),
+        ...(typeof s.priceDelta === 'number' && Number.isFinite(s.priceDelta)
+          ? { priceDelta: s.priceDelta }
+          : {}),
+        ...(typeof s.stock === 'number' && Number.isFinite(s.stock) ? { stock: s.stock } : {}),
+        ...(typeof s.isActive === 'boolean' ? { isActive: s.isActive } : {}),
+        ...(typeof s.isDefault === 'boolean' ? { isDefault: s.isDefault } : {}),
+        ...(typeof s.lowStockThreshold === 'number' && Number.isFinite(s.lowStockThreshold)
+          ? { lowStockThreshold: s.lowStockThreshold }
+          : {}),
+        ...(typeof s.weightGrams === 'number' && Number.isFinite(s.weightGrams)
+          ? { weightGrams: s.weightGrams }
+          : {}),
+        ...(swatchImages.length > 0 ? { images: swatchImages } : {}),
+        ...(s.coverImageId ? { coverImageId: s.coverImageId.trim() } : {}),
+        ...(s.coverImageUrl ? { coverImageUrl: s.coverImageUrl.trim() } : {}),
+      };
+    }),
     rating: product.rating,
     reviewCount: parseReviewCount(product.reviewCount),
   };
@@ -220,18 +320,9 @@ export async function validateSeedPayloads(): Promise<{
 }
 
 export async function ensureAllModelIndexes(): Promise<Record<string, string[]>> {
-  const models = [
-    { name: 'User', model: UserModel },
-    { name: 'Product', model: ProductModel },
-    { name: 'Cart', model: CartModel },
-    { name: 'Order', model: OrderModel },
-    { name: 'Review', model: ReviewModel },
-    { name: 'Promotion', model: PromotionModel },
-  ] as const;
-
   const indexesEnsured: Record<string, string[]> = {};
 
-  for (const { name, model } of models) {
+  for (const { name, model } of REGISTERED_MODELS) {
     await model.createIndexes();
     const rawIndexes = await model.collection.indexes();
     indexesEnsured[name] = rawIndexes
@@ -242,7 +333,10 @@ export async function ensureAllModelIndexes(): Promise<Record<string, string[]>>
   return indexesEnsured;
 }
 
-export async function seedDatabase(): Promise<SeedDatabaseResult> {
+export async function seedDatabase(
+  options: SeedDatabaseOptions = {}
+): Promise<SeedDatabaseResult> {
+  assertDemoSeedAllowed(options);
   await connectToDatabase();
 
   const { products, reviews, promotions } = await validateSeedPayloads();
@@ -256,7 +350,11 @@ export async function seedDatabase(): Promise<SeedDatabaseResult> {
 
   for (const entry of products) {
     const existing = await ProductModel.findOne({
-      $or: [{ sku: entry.payload.sku }, { slug: entry.payload.slug }],
+      $or: [
+        { sourceId: entry.sourceId },
+        { sku: entry.payload.sku },
+        { slug: entry.payload.slug },
+      ],
     })
       .select('_id')
       .lean();
@@ -405,9 +503,10 @@ export function loadLocalEnvFiles(): void {
 
 async function runCli(): Promise<void> {
   loadLocalEnvFiles();
+  const allowDemoSeed = process.argv.includes('--demo');
 
   try {
-    const result = await seedDatabase();
+    const result = await seedDatabase({ allowDemoSeed });
     console.log(JSON.stringify(result, null, 2));
   } finally {
     if (mongoose.connection.readyState !== 0) {

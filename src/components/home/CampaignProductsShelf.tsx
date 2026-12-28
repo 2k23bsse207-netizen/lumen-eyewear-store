@@ -38,7 +38,7 @@ export function CampaignProductsShelf({
     const seen = new Set<string>();
     const active: EyewearProduct[] = [];
     for (const prod of source) {
-      if (!prod || prod.status === 'inactive') continue;
+      if (!prod || (prod.status && prod.status !== 'active')) continue;
       if (seen.has(prod.id)) continue;
       seen.add(prod.id);
       active.push(prod);

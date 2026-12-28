@@ -91,6 +91,25 @@ export function sanitizeImageAssets(
         ? raw.height
         : undefined;
 
+    const provider =
+      raw.provider === 'cloudinary' ||
+      raw.provider === 'local-disk' ||
+      raw.provider === 'external'
+        ? raw.provider
+        : undefined;
+
+    const mimeType =
+      typeof raw.mimeType === 'string' && raw.mimeType.trim().length > 0
+        ? raw.mimeType.trim().toLowerCase()
+        : undefined;
+
+    const fileSize =
+      typeof raw.fileSize === 'number' &&
+      Number.isInteger(raw.fileSize) &&
+      raw.fileSize > 0
+        ? raw.fileSize
+        : undefined;
+
     sanitized.push({
       originalIndex: i,
       asset: {
@@ -101,6 +120,9 @@ export function sanitizeImageAssets(
         sortOrder,
         ...(width !== undefined ? { width } : {}),
         ...(height !== undefined ? { height } : {}),
+        ...(provider ? { provider } : {}),
+        ...(mimeType ? { mimeType } : {}),
+        ...(fileSize !== undefined ? { fileSize } : {}),
       },
     });
   }

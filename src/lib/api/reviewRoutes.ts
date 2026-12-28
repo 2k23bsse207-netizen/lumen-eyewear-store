@@ -23,6 +23,10 @@ import {
   type ReviewStore,
 } from '@/lib/api/reviewService';
 import { mongoReviewStore } from '@/lib/db/reviewStore';
+import {
+  emitAdminNotification,
+  type AdminNotificationEmitter,
+} from '@/lib/api/adminNotificationPublisher';
 
 export interface SlugRouteContext {
   params: Promise<{ slug: string }>;
@@ -34,12 +38,14 @@ export interface ReviewIdRouteContext {
 
 export interface ReviewDeps extends AccountDeps {
   reviewStore: ReviewStore;
+  notifyAdmin?: AdminNotificationEmitter;
 }
 
 export const defaultReviewDeps: ReviewDeps = {
   ...defaultAccountDeps,
   rateLimiter: reviewRateLimiter,
   reviewStore: mongoReviewStore,
+  notifyAdmin: emitAdminNotification,
 };
 
 async function readSlugParam(routeContext?: SlugRouteContext): Promise<string> {
@@ -94,6 +100,7 @@ export function makeCreateProductReviewHandler(
       input,
       account,
       store: deps.reviewStore,
+      notifyAdmin: deps.notifyAdmin,
     });
     return apiOk(result, 201);
   }, deps);

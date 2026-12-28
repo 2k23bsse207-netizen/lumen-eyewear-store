@@ -21,13 +21,14 @@ export const mongoReviewStore: ReviewStore = {
   async findActiveProductBySlug(slug: string): Promise<ReviewProductSummary | null> {
     await connectToDatabase();
     const doc = await ProductModel.findOne({ slug, status: 'active' })
-      .select('_id sourceId slug rating reviewCount status')
+      .select('_id sourceId slug name rating reviewCount status')
       .lean();
     if (!doc) return null;
     return {
       objectId: String(doc._id),
       publicId: doc.sourceId ?? String(doc._id),
       slug: doc.slug,
+      name: doc.name,
       rating: doc.rating,
       reviewCount: doc.reviewCount,
       status: doc.status,

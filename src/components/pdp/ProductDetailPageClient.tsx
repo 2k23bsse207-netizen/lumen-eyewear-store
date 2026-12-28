@@ -20,8 +20,10 @@ import { useAuth } from '@/context/AuthContext';
 import {
   useStoreActions,
   useStoreCart,
+  useStoreCatalog,
   useStoreFavorites,
 } from '@/context/StoreContext';
+import { overlayLiveProductStock } from '@/lib/realtimeShared';
 import {
   getRemainingStockForProduct,
   resolveSwatchStock,
@@ -67,6 +69,7 @@ export function ProductDetailPageClient({
 }: ProductDetailPageClientProps) {
   const { currentUser, hasHydrated: authHydrated, setAuthRedirectPath } = useAuth();
   const { cartItems } = useStoreCart();
+  const { catalogProducts } = useStoreCatalog();
   const { favorites } = useStoreFavorites();
   const {
     syncProductRating,
@@ -202,21 +205,38 @@ export function ProductDetailPageClient({
 
   const reviewsPayload = reviewsQuery.data ?? initialReviews;
 
+  const liveProductMatch = useMemo(
+    () => (product ? catalogProducts.find((p) => p.id === product.id) : undefined),
+    [catalogProducts, product]
+  );
+
   const displayProduct = useMemo(() => {
     if (!product) return null;
-    if (!reviewsPayload) return product;
+    const withLiveStock = overlayLiveProductStock(product, liveProductMatch);
+    if (!reviewsPayload) return withLiveStock;
     return {
-      ...product,
+      ...withLiveStock,
       rating: reviewsPayload.productRating,
       reviewCount: reviewsPayload.productReviewCount,
     };
-  }, [product, reviewsPayload]);
+  }, [product, liveProductMatch, reviewsPayload]);
+
+  const liveRelatedProducts = useMemo(() => {
+    if (related.length === 0 || catalogProducts.length === 0) return related;
+    return related.map((item) => {
+      const liveMatch = catalogProducts.find((p) => p.id === item.id);
+      return overlayLiveProductStock(item, liveMatch);
+    });
+  }, [related, catalogProducts]);
 
   if (!displayProduct) {
     return <ProductNotFound slug={slug} />;
   }
 
-  const activeSwatch = selectedSwatch || displayProduct.swatches[0];
+  const activeSwatch =
+    (selectedSwatch
+      ? displayProduct.swatches.find((sw) => sw.id === selectedSwatch.id)
+      : undefined) || displayProduct.swatches[0];
   const isFavorite = favorites.includes(displayProduct.id);
   const category = getPrimaryCategoryForProduct(displayProduct);
 
@@ -485,7 +505,7 @@ export function ProductDetailPageClient({
           />
 
           <RelatedProductsSection
-            products={related}
+            products={liveRelatedProducts}
             favorites={favorites}
             onToggleFavorite={toggleFavorite}
             onOpenQuickView={(p, sw, startTryOn = false) =>

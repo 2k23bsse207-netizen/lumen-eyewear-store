@@ -49,6 +49,10 @@ const PROGRESSIVE_USAGE_CODES = USAGE_OPTIONS.filter(
 ).map((u) => u.id);
 
 /**
+ * System configuration seed (NOT demo catalog data).
+ * Independent of `ALLOW_DEMO_SEED` / `--demo`: safe to run idempotently to
+ * initialize missing Lens Customization rules without modifying admin edits.
+ *
  * Pure builder producing all 32 existing Lumen customization options with exact
  * codes, names, descriptions, prices, typed configs, display order, and
  * compatibility rules matching `src/lib/lensConfig.ts` and `src/lib/quickViewPricing.ts`.

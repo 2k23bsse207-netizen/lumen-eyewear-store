@@ -312,7 +312,7 @@ export function scoreRelatedProducts(
   const fillRemaining = config?.fillRemaining !== false;
 
   const isEligible = (candidate: EyewearProduct): boolean => {
-    if (candidate.status === 'inactive') return false;
+    if (candidate.status && candidate.status !== 'active') return false;
     if (selfIds.has(candidate.id) || selfIds.has(candidate.slug)) return false;
     if (excludedSet.has(candidate.id) || excludedSet.has(candidate.slug)) return false;
     return true;

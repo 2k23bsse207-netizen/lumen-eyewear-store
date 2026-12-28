@@ -15,6 +15,7 @@ const NO_STORE_API_SOURCES = [
   '/api/favorites/:path*',
   '/api/orders/:path*',
   '/api/promo/:path*',
+  '/api/realtime/:path*',
   '/api/reviews/:path*',
   '/api/products/:slug/reviews',
 ] as const;

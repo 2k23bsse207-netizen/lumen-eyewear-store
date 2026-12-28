@@ -232,7 +232,10 @@ export function RelatedProductsPanel({
               <div className="space-y-1.5">
                 {pinnedIds.map((id, idx) => {
                   const prod = productMap.get(id);
-                  const isInactive = prod?.status === 'inactive';
+                  const isHidden = Boolean(prod?.status && prod.status !== 'active');
+                  const statusLabel = prod?.status
+                    ? `${prod.status.charAt(0).toUpperCase()}${prod.status.slice(1)}`
+                    : '';
                   return (
                     <div
                       key={id}
@@ -246,9 +249,9 @@ export function RelatedProductsPanel({
                           </p>
                           <p className="text-[11px] text-slate-500">
                             {prod ? `${prod.sku} · $${prod.price.toFixed(2)}` : 'Unavailable ID'}
-                            {isInactive && (
+                            {isHidden && (
                               <span className="ml-1.5 font-semibold text-amber-700">
-                                (Inactive — hidden on storefront)
+                                ({statusLabel} — hidden on storefront)
                               </span>
                             )}
                           </p>
@@ -348,8 +351,10 @@ export function RelatedProductsPanel({
                       </p>
                       <p className="text-[11px] text-slate-500">
                         {p.sku} · {p.shape}
-                        {p.status === 'inactive' && (
-                          <span className="ml-1 text-amber-700 font-semibold">(Inactive)</span>
+                        {p.status && p.status !== 'active' && (
+                          <span className="ml-1 text-amber-700 font-semibold">
+                            ({`${p.status.charAt(0).toUpperCase()}${p.status.slice(1)}`})
+                          </span>
                         )}
                       </p>
                     </div>

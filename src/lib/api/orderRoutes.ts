@@ -23,11 +23,17 @@ import { ApiError, apiOk } from '@/lib/api/response';
 import { parseBody } from '@/lib/api/validation';
 import { mongoOrderStore, type OrderStore } from '@/lib/db/orderStore';
 import { invalidatePublicCatalogCache } from '@/lib/api/catalogCache';
+import {
+  buildOrderCreatedNotification,
+  emitAdminNotification,
+  type AdminNotificationEmitter,
+} from '@/lib/api/adminNotificationPublisher';
 import type { CartOwner } from '@/lib/cartShared';
 
 export interface OrderDeps extends AccountDeps {
   orderStore: OrderStore;
   invalidateCatalogCache?: () => void;
+  notifyAdmin?: AdminNotificationEmitter;
 }
 
 export const defaultOrderDeps: OrderDeps = {
@@ -35,6 +41,7 @@ export const defaultOrderDeps: OrderDeps = {
   rateLimiter: orderRateLimiter,
   orderStore: mongoOrderStore,
   invalidateCatalogCache: invalidatePublicCatalogCache,
+  notifyAdmin: emitAdminNotification,
 };
 
 export interface RouteContextWithOrderNumber {
@@ -119,6 +126,22 @@ export function makePlaceOrderHandler(deps: OrderDeps = defaultOrderDeps) {
     });
     if (!result.idempotentReplay) {
       deps.invalidateCatalogCache?.();
+      if (deps.notifyAdmin) {
+        try {
+          await deps.notifyAdmin(
+            buildOrderCreatedNotification({
+              orderNumber: result.order.orderNumber,
+              customerFirstName: input.contact.firstName,
+              customerLastName: input.contact.lastName,
+              itemCount: result.order.items.reduce((sum, item) => sum + item.quantity, 0),
+              total: result.order.pricing.total,
+              createdAt: deps.now?.(),
+            })
+          );
+        } catch {
+          // Notification failures must never break order placement.
+        }
+      }
     }
 
     const response = apiOk(result, result.idempotentReplay ? 200 : 201);

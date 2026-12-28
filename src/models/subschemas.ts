@@ -117,6 +117,12 @@ export function isValidRequiredSafeImageUrl(value?: string): boolean {
   return Boolean(sanitizeImageUrl(value));
 }
 
+export const PRODUCT_IMAGE_PROVIDER_ENUM = [
+  'cloudinary',
+  'local-disk',
+  'external',
+] as const;
+
 export interface StoredProductImageAsset extends ProductImageAsset {
   storageKey?: string;
 }
@@ -163,6 +169,24 @@ export const ProductImageAssetSchema = new Schema<StoredProductImageAsset>(
       validate: {
         validator: (value?: number) => value === undefined || Number.isInteger(value),
         message: 'Image height must be a whole integer.',
+      },
+    },
+    provider: {
+      type: String,
+      enum: PRODUCT_IMAGE_PROVIDER_ENUM,
+    },
+    mimeType: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      maxlength: [100, 'Image mimeType is too long.'],
+    },
+    fileSize: {
+      type: Number,
+      min: [1, 'Image fileSize must be greater than zero.'],
+      validate: {
+        validator: (value?: number) => value === undefined || Number.isInteger(value),
+        message: 'Image fileSize must be a whole integer.',
       },
     },
   },
@@ -216,6 +240,32 @@ export const FrameSwatchSchema = new Schema<StoredFrameSwatch>(
         message: 'Swatch stock must be a whole integer.',
       },
     },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
+    isDefault: {
+      type: Boolean,
+      default: false,
+    },
+    lowStockThreshold: {
+      type: Number,
+      min: [0, 'Variant low-stock threshold cannot be negative.'],
+      max: [10_000, 'Variant low-stock threshold cannot exceed 10000.'],
+      validate: {
+        validator: (value?: number) => value === undefined || Number.isInteger(value),
+        message: 'Variant low-stock threshold must be a whole integer.',
+      },
+    },
+    weightGrams: {
+      type: Number,
+      min: [1, 'Variant weight must be at least 1 gram.'],
+      max: [150, 'Variant weight cannot exceed 150 grams.'],
+      validate: {
+        validator: (value?: number) => value === undefined || Number.isFinite(value),
+        message: 'Variant weight must be a finite number.',
+      },
+    },
     images: {
       type: [ProductImageAssetSchema],
       default: undefined,
@@ -234,6 +284,11 @@ export const FrameSwatchSchema = new Schema<StoredFrameSwatch>(
 );
 
 FrameSwatchSchema.pre('validate', function () {
+  // Strip empty SKU strings so they never collide with the partial unique index.
+  if (typeof this.sku === 'string' && this.sku.trim().length === 0) {
+    this.sku = undefined;
+  }
+
   const images = Array.isArray(this.images) ? this.images : [];
   const seenIds = new Set<string>();
   for (const img of images) {

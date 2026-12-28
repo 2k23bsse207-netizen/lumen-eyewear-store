@@ -10,7 +10,7 @@ function dedupeActive(products: EyewearProduct[]): EyewearProduct[] {
   const seen = new Set<string>();
   const result: EyewearProduct[] = [];
   for (const product of products) {
-    if (product.status === 'inactive') continue;
+    if (product.status && product.status !== 'active') continue;
     if (seen.has(product.id)) continue;
     seen.add(product.id);
     result.push(product);

@@ -22,6 +22,12 @@ import { PromotionModel, type IPromotion } from '@/models/Promotion';
 import { mapPromotionDocToRecord } from '@/lib/db/promoStore';
 import { StockMovementModel } from '@/models/StockMovement';
 import { resolveVariantSku } from '@/lib/productVariants';
+import { DEFAULT_LOW_STOCK_THRESHOLD } from '@/lib/adminInventoryShared';
+import {
+  buildLowStockCrossingNotification,
+  emitAdminNotification,
+} from '@/lib/api/adminNotificationPublisher';
+import { publishInventoryUpdated } from '@/lib/api/realtimeEvents';
 import type { CompletedOrder, EyewearProduct } from '@/types/eyewear';
 
 export interface OrderStore {
@@ -104,9 +110,14 @@ async function hydrateOrdersToDto(orders: Array<IOrder & { _id?: Types.ObjectId 
 interface DecrementedStockRecord {
   entry: StockDeductionPlanEntry;
   productPublicId: string;
+  slug?: string;
   sku: string;
+  stockTracking: 'pooled' | 'variant';
   previousStock: number;
   newStock: number;
+  totalStock: number;
+  variantStocks?: Array<{ id: string; stock: number }>;
+  lowStockThreshold: number;
 }
 
 async function rollbackStockAndPromo(params: {
@@ -315,6 +326,10 @@ export const mongoOrderStore: OrderStore = {
     // Atomically decrement product stock in deterministic productId order
     const decremented: StockDeductionPlanEntry[] = [];
     const decrementedRecords: DecrementedStockRecord[] = [];
+    const latestStockByProductId = new Map<
+      string,
+      { totalStock: number; variantStocks?: Array<{ id: string; stock: number }> }
+    >();
     let incrementedPromoCode: string | null = null;
 
     try {
@@ -377,12 +392,31 @@ export const mongoOrderStore: OrderStore = {
           updatedProduct.sku || 'UNKNOWN',
           updatedSwatch
         );
+        const variantStocks =
+          entry.swatchId && Array.isArray(updatedProduct.swatches)
+            ? updatedProduct.swatches
+                .filter((sw) => typeof sw.stock === 'number')
+                .map((sw) => ({ id: sw.id, stock: sw.stock as number }))
+            : undefined;
+        const finalTotalStock = updatedProduct.stock ?? newStock;
+        latestStockByProductId.set(String(entry.productObjectId), {
+          totalStock: finalTotalStock,
+          ...(variantStocks ? { variantStocks } : {}),
+        });
         decrementedRecords.push({
           entry,
           productPublicId: updatedProduct.sourceId || String(entry.productObjectId),
+          ...(updatedProduct.slug ? { slug: updatedProduct.slug } : {}),
           sku: movementSku,
+          stockTracking: entry.swatchId ? 'variant' : 'pooled',
           previousStock: newStock + entry.qty,
           newStock,
+          totalStock: finalTotalStock,
+          ...(variantStocks ? { variantStocks } : {}),
+          lowStockThreshold:
+            typeof updatedProduct.lowStockThreshold === 'number'
+              ? updatedProduct.lowStockThreshold
+              : DEFAULT_LOW_STOCK_THRESHOLD,
         });
       }
 
@@ -518,6 +552,51 @@ export const mongoOrderStore: OrderStore = {
           );
         } catch {
           // Best-effort ledger write
+        }
+
+        // Best-effort low-stock crossing alerts & live inventory sync (never break completed orders).
+        for (const rec of decrementedRecords) {
+          const alert = buildLowStockCrossingNotification({
+            productId: rec.productPublicId,
+            productName: rec.entry.productName,
+            sku: rec.sku,
+            previousStock: rec.previousStock,
+            newStock: rec.newStock,
+            threshold: rec.lowStockThreshold,
+            swatchId: rec.entry.swatchId,
+            swatchName: rec.entry.swatchName,
+            eventKey: `order:${createdOrder!.orderNumber}`,
+            createdAt: snapshot.placedAt,
+          });
+          if (alert) {
+            try {
+              await emitAdminNotification(alert);
+            } catch {
+              // Best-effort notification emit
+            }
+          }
+
+          try {
+            const finalSnapshot = latestStockByProductId.get(
+              String(rec.entry.productObjectId)
+            );
+            await publishInventoryUpdated({
+              productId: rec.productPublicId,
+              slug: rec.slug,
+              sku: rec.sku,
+              stockTracking: rec.stockTracking,
+              swatchId: rec.entry.swatchId,
+              swatchName: rec.entry.swatchName,
+              availableStock: rec.newStock,
+              totalStock: finalSnapshot?.totalStock ?? rec.totalStock,
+              variantStocks: finalSnapshot?.variantStocks ?? rec.variantStocks,
+              reason: 'order_deduction',
+              updatedAt: snapshot.placedAt,
+              eventKey: `order-deduct:${createdOrder!.orderNumber}:${rec.productPublicId}:${rec.entry.swatchId ?? 'pooled'}`,
+            });
+          } catch {
+            // Best-effort real-time inventory sync
+          }
         }
       }
 

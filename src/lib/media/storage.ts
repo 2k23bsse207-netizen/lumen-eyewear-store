@@ -200,11 +200,18 @@ export function resolveDefaultMediaStorageProvider(
     );
   }
 
-  const isProd = env.NODE_ENV === 'production';
+  const isPersistentEnv =
+    env.NODE_ENV === 'production' || Boolean(env.K_SERVICE?.trim());
   const wantsLocalDisk = env.LUMEN_MEDIA_STORAGE?.trim().toLowerCase() === 'local-disk';
   const hasLocalDir = Boolean(env.LUMEN_MEDIA_DIR?.trim());
 
-  if (!isProd && (wantsLocalDisk || hasLocalDir)) {
+  if (isPersistentEnv) {
+    return new UnconfiguredMediaStorageProvider(
+      'Cloudinary image storage is required in production and Cloud Run environments. Missing server environment variables: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET.'
+    );
+  }
+
+  if (wantsLocalDisk || hasLocalDir) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { LocalDiskMediaStorageProvider } =

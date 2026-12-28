@@ -24,7 +24,7 @@ export interface AdminInventoryItem {
   brandLine: string;
   shape: FrameShape;
   lensType?: LensTintType;
-  status: 'active' | 'inactive';
+  status: 'draft' | 'active' | 'inactive' | 'archived';
   stock: number;
   lowStockThreshold: number;
   stockState: 'in-stock' | 'low-stock' | 'out-of-stock';

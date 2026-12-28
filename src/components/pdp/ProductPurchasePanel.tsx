@@ -228,29 +228,43 @@ export function ProductPurchasePanel({
         >
           {product.swatches.map((sw) => {
             const active = sw.id === selectedSwatch.id;
+            const swOutOfStock = resolveSwatchStock(product, sw) <= 0;
             return (
               <button
                 key={sw.id}
                 type="button"
                 role="radio"
                 aria-checked={active}
-                aria-label={sw.name}
+                aria-label={swOutOfStock ? `${sw.name} (Out of stock)` : sw.name}
                 onClick={() => onSelectSwatch(sw)}
                 className={`group flex items-center gap-2 px-3 py-1.5 rounded-full border text-xs font-medium transition-all cursor-pointer ${
                   active
-                    ? 'border-[#054A50] bg-[#E3F2F6]/60 text-[#054A50] font-semibold'
+                    ? swOutOfStock
+                      ? 'border-rose-400 bg-rose-50/70 text-rose-800 font-semibold'
+                      : 'border-[#054A50] bg-[#E3F2F6]/60 text-[#054A50] font-semibold'
+                    : swOutOfStock
+                    ? 'border-gray-200 bg-gray-50 text-gray-500 hover:border-gray-300'
                     : 'border-gray-200 bg-white text-gray-700 hover:border-gray-400'
                 }`}
               >
                 <span
-                  className="w-4 h-4 rounded-full border border-black/10 shrink-0"
+                  className={`w-4 h-4 rounded-full border border-black/10 shrink-0 ${
+                    swOutOfStock ? 'opacity-50' : ''
+                  }`}
                   style={{
                     background: sw.secondaryHex
                       ? `linear-gradient(135deg, ${sw.hex} 50%, ${sw.secondaryHex} 50%)`
                       : sw.hex,
                   }}
                 />
-                <span>{sw.name}</span>
+                <span className={swOutOfStock ? 'line-through decoration-gray-400' : ''}>
+                  {sw.name}
+                </span>
+                {swOutOfStock && (
+                  <span className="text-[10px] font-semibold text-rose-700">
+                    Out
+                  </span>
+                )}
                 {typeof sw.priceDelta === 'number' && sw.priceDelta !== 0 && (
                   <span className="text-[10px] font-semibold opacity-80 tabular-nums">
                     {sw.priceDelta > 0

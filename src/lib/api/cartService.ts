@@ -719,7 +719,7 @@ export function mergeCartLines(params: {
   for (const src of sourceLines) {
     const productIdStr = String(src.productId);
     const product = productsByObjectId.get(productIdStr);
-    if (!product || product.status === 'inactive') continue;
+    if (!product || (product.status && product.status !== 'active')) continue;
     const swatchExists = product.swatches.some((s) => s.id === src.swatchId);
     if (!swatchExists) continue;
 

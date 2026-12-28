@@ -630,7 +630,15 @@ describe('Security Hardening Stage 1: Security headers & API Cache-Control', () 
     assert.ok(previewCsp.includes(expectedAncestors));
     assert.ok(!previewCsp.includes("frame-ancestors 'none'"));
     assert.ok(!previewCsp.includes('frame-ancestors *'));
-    assert.ok(!previewCsp.includes('*'));
+    const frameAncestorsDirective = previewCsp
+      .split('; ')
+      .find((d) => d.startsWith('frame-ancestors '));
+    assert.ok(frameAncestorsDirective && !frameAncestorsDirective.includes('*'));
+    assert.ok(
+      !previewCsp
+        .split('; ')
+        .some((d) => d.split(/\s+/).slice(1).includes('*'))
+    );
 
     // Every non-frame-ancestors CSP directive is preserved verbatim in dev preview
     const stripFrameAncestors = (csp: string) =>

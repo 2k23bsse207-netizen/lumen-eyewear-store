@@ -5,6 +5,7 @@ import { toReviewDto, type ReviewRecord } from '@/lib/api/dto/review';
 import type { DemoUser } from '@/types/eyewear';
 import type { AccountRecord } from '@/lib/db/userStore';
 import { REVIEW_FIT_ENUM, REVIEW_QUALITY_ENUM } from '@/models/Review';
+import type { ProductStatus } from '@/models/Product';
 import {
   computeReviewStats,
   type CreateReviewInput,
@@ -13,6 +14,10 @@ import {
   type ProductReviewsPayload,
   type ReviewSortOption,
 } from '@/lib/reviewsShared';
+import {
+  buildReviewCreatedNotification,
+  type AdminNotificationEmitter,
+} from '@/lib/api/adminNotificationPublisher';
 
 const CONTROL_CHARS_REGEX = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/;
 const UNSAFE_HTML_REGEX = /<\s*\/?\s*[a-zA-Z!/?]|javascript:|vbscript:|on[a-z]+\s*=/i;
@@ -125,9 +130,10 @@ export interface ReviewProductSummary {
   objectId: string;
   publicId: string;
   slug: string;
+  name?: string;
   rating: number;
   reviewCount: number;
-  status: 'active' | 'inactive';
+  status: ProductStatus;
 }
 
 export type StoredReviewRecord = ReviewRecord;
@@ -259,6 +265,7 @@ export async function createProductReviewWithStore(params: {
   input: CreateReviewInput;
   account: AccountRecord;
   store: ReviewStore;
+  notifyAdmin?: AdminNotificationEmitter;
 }): Promise<CreateReviewResult> {
   const product = await params.store.findActiveProductBySlug(params.slug);
   if (!product) {
@@ -294,8 +301,26 @@ export async function createProductReviewWithStore(params: {
     stats.averageRating
   );
 
+  const reviewDto = toReviewDto(created, product.publicId);
+  if (params.notifyAdmin) {
+    try {
+      await params.notifyAdmin(
+        buildReviewCreatedNotification({
+          reviewId: reviewDto.id,
+          productName: product.name || product.slug,
+          productSlug: product.slug,
+          author,
+          rating: params.input.rating,
+          createdAt: created.createdAt,
+        })
+      );
+    } catch {
+      // Notification failures must never break review creation.
+    }
+  }
+
   return {
-    review: toReviewDto(created, product.publicId),
+    review: reviewDto,
     stats,
     productRating: updatedProduct.rating,
     productReviewCount: formatReviewCount(updatedProduct.reviewCount),

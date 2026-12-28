@@ -162,6 +162,9 @@ export function toPlainImageAsset(
     ...(raw.angle !== undefined ? { angle: raw.angle } : {}),
     ...(raw.width !== undefined ? { width: raw.width } : {}),
     ...(raw.height !== undefined ? { height: raw.height } : {}),
+    ...(raw.provider !== undefined ? { provider: raw.provider } : {}),
+    ...(raw.mimeType !== undefined ? { mimeType: raw.mimeType } : {}),
+    ...(raw.fileSize !== undefined ? { fileSize: raw.fileSize } : {}),
   };
 }
 
@@ -409,6 +412,11 @@ export function makeAdminUploadMediaHandler(
           folder,
         });
         uploadedKeys.push(result.storageKey);
+        const uploadProvider =
+          deps.storageProvider.providerName === 'cloudinary' ||
+          deps.storageProvider.providerName === 'local-disk'
+            ? deps.storageProvider.providerName
+            : 'external';
         uploadedAssets.push({
           id: buildMediaAssetId(swatchId ? 'swimg' : 'img'),
           url: result.url,
@@ -418,6 +426,9 @@ export function makeAdminUploadMediaHandler(
           ...(angle ? { angle } : {}),
           ...(result.width ? { width: result.width } : {}),
           ...(result.height ? { height: result.height } : {}),
+          provider: uploadProvider,
+          mimeType: item.contentType,
+          fileSize: item.buffer.length,
         });
       }
 

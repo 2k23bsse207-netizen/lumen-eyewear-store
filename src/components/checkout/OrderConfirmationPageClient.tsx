@@ -16,7 +16,9 @@ import { isLastOrderVisibleForUser } from '@/lib/customerIsolation';
 import { formatStructuredPrescriptionLines } from '@/lib/lensConfig';
 import { isOrderPaymentPending } from '@/lib/orderShared';
 import { useLastOrderQuery, useOrderDetailQuery } from '@/hooks/useOrders';
+import { useCustomerOrdersRealtime } from '@/hooks/useRealtimeOrders';
 import { useAuth } from '@/context/AuthContext';
+import { useShowToast } from '@/context/ToastContext';
 import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
 import { resolveVariantSku } from '@/lib/productVariants';
 
@@ -26,6 +28,7 @@ export function OrderConfirmationPageClient({
   orderNumber?: string;
 }) {
   const { hasHydrated: authHydrated, currentUser, setAuthRedirectPath } = useAuth();
+  const showToast = useShowToast();
   const viewerId = currentUser?.id ?? null;
 
   const trimmedOrderNumber = orderNumber?.trim() || '';
@@ -38,6 +41,23 @@ export function OrderConfirmationPageClient({
     viewerId,
     authHydrated && trimmedOrderNumber.length === 0
   );
+
+  const rawResolvedOrder = trimmedOrderNumber
+    ? detailQuery.data?.order ?? null
+    : lastOrderQuery.data?.order ?? null;
+  const authorizedOrderNumber =
+    rawResolvedOrder && isLastOrderVisibleForUser(rawResolvedOrder, viewerId)
+      ? rawResolvedOrder.orderNumber
+      : null;
+
+  useCustomerOrdersRealtime({
+    userId: viewerId,
+    orderNumber: authorizedOrderNumber,
+    enabled: authHydrated && Boolean(authorizedOrderNumber),
+    onStatusUpdated: (event) => {
+      showToast(`Order #${event.orderNumber} updated to ${event.statusLabel}.`);
+    },
+  });
 
   const isLoading =
     !authHydrated ||
@@ -187,6 +207,33 @@ export function OrderConfirmationPageClient({
                   : 'This demonstration order has been recorded. No real financial charge occurred and no card credentials were stored.'}
               </p>
             </div>
+          </div>
+
+          <div className="border-t border-gray-100 pt-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-gray-500">
+                Order Tracking Status
+              </h2>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded bg-[#E3F2F6] text-[#054A50] text-xs font-bold">
+                {order.status || 'Confirmed (Demo)'}
+              </span>
+            </div>
+            {order.statusHistory && order.statusHistory.length > 0 && (
+              <ul className="space-y-1.5 text-xs text-gray-700">
+                {order.statusHistory.map((entry, idx) => (
+                  <li
+                    key={`${entry.status}-${entry.timestamp}-${idx}`}
+                    className="flex flex-wrap items-center justify-between gap-2"
+                  >
+                    <span className="font-semibold text-gray-900">
+                      {entry.status}
+                      {entry.note ? ` — ${entry.note}` : ''}
+                    </span>
+                    <span className="text-gray-500">{entry.timestamp}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </div>
         </section>
 

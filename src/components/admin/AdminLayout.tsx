@@ -7,10 +7,13 @@ import {
   BarChart3,
   Bell,
   Boxes,
+  Check,
+  CheckCheck,
   ChevronDown,
   ExternalLink,
   Glasses,
   LayoutDashboard,
+  Loader2,
   LogOut,
   Megaphone,
   Menu,
@@ -20,10 +23,17 @@ import {
   Percent,
   ShoppingBag,
   SlidersHorizontal,
+  Star,
   Tag,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
+import {
+  sanitizeAdminNotificationHref,
+  type AdminNotificationSeverity,
+  type AdminNotificationType,
+} from '@/lib/adminNotificationsShared';
 import type { AdminUser } from '@/types/eyewear';
 
 export type AdminNavTab =
@@ -44,6 +54,11 @@ export interface AdminNotificationItem {
   title: string;
   detail: string;
   targetTab: AdminNavTab;
+  href?: string;
+  type?: AdminNotificationType;
+  severity?: AdminNotificationSeverity;
+  isRead?: boolean;
+  createdAt?: string;
 }
 
 interface AdminLayoutProps {
@@ -54,6 +69,13 @@ interface AdminLayoutProps {
   lowStockCount: number;
   pendingOrdersCount: number;
   notifications: AdminNotificationItem[];
+  unreadNotificationsCount?: number;
+  notificationsLoading?: boolean;
+  notificationsError?: boolean;
+  isMarkingAllRead?: boolean;
+  onMarkNotificationRead?: (id: string) => void;
+  onMarkAllNotificationsRead?: () => void;
+  onRetryNotifications?: () => void;
   onClearInspectOrder?: () => void;
   onSignOut: () => void;
   children: ReactNode;
@@ -121,6 +143,67 @@ export function tabToHref(tab: AdminNavTab): string {
   return '/admin';
 }
 
+function formatNotificationTime(iso?: string): string | null {
+  if (!iso) return null;
+  const parsed = Date.parse(iso);
+  if (Number.isNaN(parsed)) return null;
+  const diffSec = Math.max(0, Math.floor((Date.now() - parsed) / 1000));
+  if (diffSec < 60) return 'Just now';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+  if (diffSec < 604800) return `${Math.floor(diffSec / 86400)}d ago`;
+  return new Date(parsed).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
+function NotificationTypeIcon({
+  type,
+  severity,
+  targetTab,
+}: {
+  type?: AdminNotificationType;
+  severity?: AdminNotificationSeverity;
+  targetTab: AdminNavTab;
+}) {
+  if (type === 'low_stock' || (!type && (targetTab === 'inventory' || targetTab === 'products'))) {
+    const isCritical = severity === 'critical';
+    return (
+      <span
+        className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 mt-0.5 ${
+          isCritical ? 'bg-rose-50 text-rose-600' : 'bg-amber-50 text-amber-600'
+        }`}
+      >
+        <AlertTriangle className="w-3.5 h-3.5" />
+      </span>
+    );
+  }
+  if (type === 'customer_registered') {
+    return (
+      <span className="w-7 h-7 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0 mt-0.5">
+        <UserPlus className="w-3.5 h-3.5" />
+      </span>
+    );
+  }
+  if (type === 'review_created') {
+    return (
+      <span className="w-7 h-7 rounded-lg bg-amber-50 text-amber-600 flex items-center justify-center shrink-0 mt-0.5">
+        <Star className="w-3.5 h-3.5" />
+      </span>
+    );
+  }
+  return (
+    <span className="w-7 h-7 rounded-lg bg-[#EDF5F6] text-[#054A50] flex items-center justify-center shrink-0 mt-0.5">
+      {type === 'order_created' ? (
+        <ShoppingBag className="w-3.5 h-3.5" />
+      ) : (
+        <Package className="w-3.5 h-3.5" />
+      )}
+    </span>
+  );
+}
+
 export function AdminLayout({
   admin,
   activeTab,
@@ -129,6 +212,13 @@ export function AdminLayout({
   lowStockCount,
   pendingOrdersCount,
   notifications,
+  unreadNotificationsCount,
+  notificationsLoading = false,
+  notificationsError = false,
+  isMarkingAllRead = false,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
+  onRetryNotifications,
   onClearInspectOrder,
   onSignOut,
   children,
@@ -177,6 +267,12 @@ export function AdminLayout({
     if (tab === 'orders' && pendingOrdersCount > 0) return pendingOrdersCount;
     return null;
   };
+
+  const unreadCount =
+    typeof unreadNotificationsCount === 'number'
+      ? unreadNotificationsCount
+      : notifications.filter((n) => !n.isRead).length;
+  const badgeLabel = unreadCount > 99 ? '99+' : String(unreadCount);
 
   return (
     <div className="min-h-screen flex bg-[#F7F9F9] text-[#0B1F22]">
@@ -473,7 +569,7 @@ export function AdminLayout({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {/* Store Alerts Menu */}
+            {/* Notifications Bell Menu */}
             <div className="relative" ref={notifRef}>
               <button
                 type="button"
@@ -481,58 +577,183 @@ export function AdminLayout({
                   setNotificationsOpen((o) => !o);
                   setProfileMenuOpen(false);
                 }}
-                aria-label="Admin notifications"
+                aria-label={
+                  unreadCount > 0
+                    ? `Admin notifications (${unreadCount} unread)`
+                    : 'Admin notifications'
+                }
                 aria-expanded={notificationsOpen}
                 className="relative h-9 w-9 rounded-lg border border-[#DCE3E3] bg-white text-slate-600 hover:text-[#0B1F22] hover:border-[#B9C9CB] flex items-center justify-center transition-colors cursor-pointer"
               >
                 <Bell className="w-4 h-4" />
-                {notifications.length > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#054A50] text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
-                    {notifications.length}
+                {unreadCount > 0 && (
+                  <span
+                    data-testid="admin-notification-badge"
+                    className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#054A50] text-white text-[10px] font-bold flex items-center justify-center tabular-nums shadow-sm"
+                  >
+                    {badgeLabel}
                   </span>
                 )}
               </button>
 
               {notificationsOpen && (
-                <div className="absolute right-0 mt-2 w-80 max-w-[90vw] rounded-2xl border border-[#E5EAEA] bg-white shadow-[0_12px_36px_rgba(5,25,28,0.12)] py-2 z-50">
-                  <div className="px-4 py-2.5 border-b border-[#EAEFEF] flex items-center justify-between">
-                    <span className="text-xs font-semibold text-[#0B1F22]">
-                      Store Alerts ({notifications.length})
-                    </span>
-                    <span className="text-[11px] text-slate-400">Inventory &amp; orders</span>
+                <div
+                  role="region"
+                  aria-label="Admin notifications"
+                  className="fixed right-4 left-4 top-[72px] sm:left-auto sm:top-auto sm:absolute sm:right-0 sm:mt-2 sm:w-[360px] rounded-2xl border border-[#E5EAEA] bg-white shadow-[0_12px_36px_rgba(5,25,28,0.12)] overflow-hidden z-50"
+                >
+                  <div className="px-4 py-3 border-b border-[#EAEFEF] flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="text-[13px] font-semibold text-[#0B1F22]">
+                        Notifications
+                      </span>
+                      {unreadCount > 0 && (
+                        <span className="text-[10.5px] font-semibold tabular-nums px-1.5 py-0.5 rounded-md bg-[#EDF5F6] text-[#054A50]">
+                          {unreadCount} new
+                        </span>
+                      )}
+                    </div>
+
+                    {onMarkAllNotificationsRead && unreadCount > 0 && (
+                      <button
+                        type="button"
+                        disabled={isMarkingAllRead}
+                        onClick={() => onMarkAllNotificationsRead()}
+                        className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#054A50] hover:text-[#03363A] disabled:opacity-50 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {isMarkingAllRead ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <CheckCheck className="w-3.5 h-3.5" />
+                        )}
+                        <span>Mark all read</span>
+                      </button>
+                    )}
                   </div>
 
-                  {notifications.length === 0 ? (
-                    <div className="px-4 py-7 text-center text-xs text-slate-500">
-                      All inventory levels and order queues are healthy.
+                  {notificationsLoading ? (
+                    <div className="px-4 py-6 space-y-3" aria-busy="true">
+                      {[0, 1, 2].map((idx) => (
+                        <div key={idx} className="flex items-start gap-2.5 animate-pulse">
+                          <span className="w-7 h-7 rounded-lg bg-[#EDF2F2] shrink-0" />
+                          <div className="flex-1 space-y-1.5 pt-0.5">
+                            <div className="h-3 w-3/4 rounded bg-[#EDF2F2]" />
+                            <div className="h-2.5 w-1/2 rounded bg-[#F3F6F6]" />
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : notificationsError ? (
+                    <div className="px-4 py-7 text-center">
+                      <p className="text-xs font-medium text-[#0B1F22]">
+                        Unable to load notifications.
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-1">
+                        Check your connection and try again.
+                      </p>
+                      {onRetryNotifications && (
+                        <button
+                          type="button"
+                          onClick={onRetryNotifications}
+                          className="mt-3 inline-flex items-center justify-center px-3 py-1.5 rounded-lg border border-[#DCE3E3] bg-white text-[11.5px] font-semibold text-[#054A50] hover:bg-[#F3F7F7] transition-colors cursor-pointer"
+                        >
+                          Retry
+                        </button>
+                      )}
+                    </div>
+                  ) : notifications.length === 0 ? (
+                    <div className="px-4 py-8 text-center">
+                      <div className="w-9 h-9 rounded-xl bg-[#F2F7F7] text-[#054A50] flex items-center justify-center mx-auto mb-2.5">
+                        <Bell className="w-4 h-4" />
+                      </div>
+                      <p className="text-xs font-semibold text-[#0B1F22]">
+                        You&apos;re all caught up
+                      </p>
+                      <p className="text-[11px] text-slate-500 mt-0.5">
+                        New orders, customers, reviews, and stock alerts appear here.
+                      </p>
                     </div>
                   ) : (
-                    <div className="divide-y divide-[#F0F4F4] max-h-72 overflow-y-auto">
-                      {notifications.map((note) => (
-                        <Link
-                          key={note.id}
-                          href={tabToHref(note.targetTab)}
-                          onClick={() => {
-                            setNotificationsOpen(false);
-                            onClearInspectOrder?.();
-                          }}
-                          className="w-full px-4 py-3 text-left hover:bg-[#F7F9F9] transition-colors flex items-start gap-2.5"
-                        >
-                          {note.targetTab === 'inventory' || note.targetTab === 'products' ? (
-                            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                          ) : (
-                            <Package className="w-4 h-4 text-[#054A50] shrink-0 mt-0.5" />
-                          )}
-                          <div className="min-w-0">
-                            <p className="text-xs font-semibold text-[#0B1F22] truncate">
-                              {note.title}
-                            </p>
-                            <p className="text-[11px] text-slate-500 mt-0.5 truncate">
-                              {note.detail}
-                            </p>
+                    <div className="divide-y divide-[#F0F4F4] max-h-[360px] overflow-y-auto">
+                      {notifications.map((note) => {
+                        const isUnread = note.isRead === false;
+                        const safeHref = sanitizeAdminNotificationHref(
+                          note.href,
+                          note.targetTab
+                        );
+                        const timeLabel = formatNotificationTime(note.createdAt);
+
+                        return (
+                          <div
+                            key={note.id}
+                            className={`group flex items-start gap-2.5 px-4 py-3 transition-colors ${
+                              isUnread
+                                ? 'bg-[#F4F9F9] hover:bg-[#EBF4F5]'
+                                : 'bg-white hover:bg-[#F8FAFA]'
+                            }`}
+                          >
+                            <Link
+                              href={safeHref}
+                              onClick={() => {
+                                setNotificationsOpen(false);
+                                onClearInspectOrder?.();
+                                if (isUnread && onMarkNotificationRead) {
+                                  onMarkNotificationRead(note.id);
+                                }
+                              }}
+                              className="flex-1 min-w-0 flex items-start gap-2.5 text-left"
+                            >
+                              <NotificationTypeIcon
+                                type={note.type}
+                                severity={note.severity}
+                                targetTab={note.targetTab}
+                              />
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  {isUnread && (
+                                    <span
+                                      aria-label="Unread"
+                                      className="w-1.5 h-1.5 rounded-full bg-[#054A50] shrink-0"
+                                    />
+                                  )}
+                                  <p
+                                    className={`text-xs truncate ${
+                                      isUnread
+                                        ? 'font-semibold text-[#0B1F22]'
+                                        : 'font-medium text-slate-700'
+                                    }`}
+                                  >
+                                    {note.title}
+                                  </p>
+                                </div>
+                                <p className="text-[11px] text-slate-500 mt-0.5 line-clamp-2 leading-snug">
+                                  {note.detail}
+                                </p>
+                                {timeLabel && (
+                                  <p className="text-[10.5px] text-slate-400 mt-1 tabular-nums">
+                                    {timeLabel}
+                                  </p>
+                                )}
+                              </div>
+                            </Link>
+
+                            {isUnread && onMarkNotificationRead && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onMarkNotificationRead(note.id);
+                                }}
+                                aria-label={`Mark "${note.title}" as read`}
+                                title="Mark as read"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-[#054A50] hover:bg-white transition-colors cursor-pointer shrink-0 mt-0.5"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
-                        </Link>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>

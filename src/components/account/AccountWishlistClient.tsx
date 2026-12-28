@@ -17,25 +17,45 @@ import {
 import type { FrameSwatch } from '@/types/eyewear';
 
 export function AccountWishlistClient() {
-  const { activeCatalogProducts } = useStoreCatalog();
+  const { activeCatalogProducts, hasHydrated, catalogStatus } = useStoreCatalog();
   const { cartItems } = useStoreCart();
   const { favorites } = useStoreFavorites();
   const { toggleFavorite, addToCart } = useStoreActions();
   const savedProducts = activeCatalogProducts.filter((p) => favorites.includes(p.id));
   const [selectedSwatches, setSelectedSwatches] = useState<Record<string, FrameSwatch>>({});
+  const isInitialLoading =
+    !hasHydrated || (favorites.length > 0 && catalogStatus === 'loading');
 
   return (
     <div className="space-y-5">
       <div className="rounded-2xl border border-gray-200 bg-white p-6">
         <h2 className="font-display font-extrabold text-xl text-gray-950">
-          Saved Wishlist ({savedProducts.length})
+          Saved Wishlist ({isInitialLoading ? favorites.length : savedProducts.length})
         </h2>
         <p className="text-xs sm:text-sm text-gray-600 mt-1">
           Your favorite frames across the storefront — ready to customize or add straight to your bag.
         </p>
       </div>
 
-      {savedProducts.length === 0 ? (
+      {isInitialLoading ? (
+        <div
+          className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5"
+          aria-busy="true"
+          aria-label="Loading saved wishlist"
+        >
+          {[0, 1, 2].map((slot) => (
+            <div
+              key={slot}
+              className="rounded-2xl border border-gray-200 bg-white p-5 h-80 animate-pulse"
+            >
+              <div className="h-3 w-20 rounded bg-gray-200 mb-3" />
+              <div className="h-36 w-full rounded-xl bg-gray-100" />
+              <div className="h-4 w-2/3 rounded bg-gray-200 mt-4" />
+              <div className="h-3 w-1/2 rounded bg-gray-100 mt-2" />
+            </div>
+          ))}
+        </div>
+      ) : savedProducts.length === 0 ? (
         <div className="rounded-2xl border border-gray-200 bg-white p-10 text-center space-y-4">
           <div className="w-14 h-14 rounded-full bg-rose-50 text-rose-500 flex items-center justify-center mx-auto">
             <Heart className="w-6 h-6" />
@@ -58,7 +78,11 @@ export function AccountWishlistClient() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-5">
           {savedProducts.map((product) => {
-            const activeSwatch = selectedSwatches[product.id] || product.swatches[0];
+            const savedSwatch = selectedSwatches[product.id];
+            const activeSwatch =
+              (savedSwatch
+                ? product.swatches.find((sw) => sw.id === savedSwatch.id)
+                : undefined) || product.swatches[0];
             const productHref = `/products/${encodeURIComponent(product.slug)}?color=${encodeURIComponent(activeSwatch.id)}`;
             const availableStock = resolveSwatchStock(product, activeSwatch);
             const remainingStock = getRemainingStockForProduct(

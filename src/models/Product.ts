@@ -20,7 +20,8 @@ import type {
   ProductRelatedProductsConfig,
 } from '@/types/eyewear';
 
-export type ProductStatus = 'active' | 'inactive';
+export const PRODUCT_STATUS_ENUM = ['draft', 'active', 'inactive', 'archived'] as const;
+export type ProductStatus = (typeof PRODUCT_STATUS_ENUM)[number];
 
 export interface IProduct {
   /**
@@ -78,19 +79,19 @@ const productSchema = new Schema<IProduct>(
       trim: true,
       default: '',
       required: function (this: { status?: ProductStatus }) {
-        return this.status !== 'inactive';
+        return this.status === 'active';
       },
     },
     price: {
       type: Number,
       default: 0,
       required: function (this: { status?: ProductStatus }) {
-        return this.status !== 'inactive';
+        return this.status === 'active';
       },
       validate: {
         validator: function (this: unknown, value: number | undefined) {
           const status = (this as { status?: ProductStatus } | undefined)?.status;
-          if (status === 'inactive') {
+          if (status !== 'active') {
             return value === undefined || value >= 0;
           }
           return typeof value === 'number' && value >= 0.01;
@@ -125,7 +126,7 @@ const productSchema = new Schema<IProduct>(
     status: {
       type: String,
       required: true,
-      enum: ['active', 'inactive'],
+      enum: PRODUCT_STATUS_ENUM,
       default: 'active',
     },
     categoryTags: {
@@ -140,7 +141,7 @@ const productSchema = new Schema<IProduct>(
       validate: {
         validator: function (this: unknown, tags: string[]) {
           const status = (this as { status?: ProductStatus } | undefined)?.status;
-          if (status === 'inactive') return Array.isArray(tags);
+          if (status !== 'active') return Array.isArray(tags);
           return Array.isArray(tags) && tags.length > 0;
         },
         message: 'Product must include at least one category tag.',
@@ -150,7 +151,7 @@ const productSchema = new Schema<IProduct>(
       type: String,
       enum: FRAME_SHAPE_ENUM,
       required: function (this: { status?: ProductStatus }) {
-        return this.status !== 'inactive';
+        return this.status === 'active';
       },
     },
     lensType: {
@@ -204,7 +205,7 @@ const productSchema = new Schema<IProduct>(
       validate: {
         validator: function (this: unknown, swatches: StoredFrameSwatch[]) {
           const status = (this as { status?: ProductStatus } | undefined)?.status;
-          if (status === 'inactive') return Array.isArray(swatches);
+          if (status !== 'active') return Array.isArray(swatches);
           return Array.isArray(swatches) && swatches.length > 0;
         },
         message: 'Product must include at least one frame color swatch.',
@@ -242,7 +243,7 @@ const productSchema = new Schema<IProduct>(
 );
 
 productSchema.pre('validate', function () {
-  if (this.status !== 'inactive') {
+  if (this.status === 'active') {
     const specs = this.specifications ?? ({} as Partial<FrameSpecifications>);
     if (
       typeof specs.lensWidthMm !== 'number' ||
@@ -255,6 +256,40 @@ productSchema.pre('validate', function () {
         'Published products require essential frame specifications (size fit, material, lens width, bridge width, and temple length).'
       );
     }
+  }
+
+  const swatches = Array.isArray(this.swatches) ? this.swatches : [];
+  const seenSwatchIds = new Set<string>();
+  const seenSwatchSkus = new Set<string>();
+  let defaultSwatchCount = 0;
+  for (const sw of swatches) {
+    const swId = typeof sw.id === 'string' ? sw.id.trim() : '';
+    if (swId) {
+      if (seenSwatchIds.has(swId)) {
+        throw new Error(`Duplicate swatch id "${swId}".`);
+      }
+      seenSwatchIds.add(swId);
+    }
+
+    if (typeof sw.sku === 'string') {
+      const normalizedSku = sw.sku.trim();
+      if (!normalizedSku) {
+        sw.sku = undefined;
+      } else {
+        const lowerSku = normalizedSku.toLowerCase();
+        if (seenSwatchSkus.has(lowerSku)) {
+          throw new Error(`Duplicate swatch SKU "${normalizedSku}".`);
+        }
+        seenSwatchSkus.add(lowerSku);
+      }
+    }
+
+    if (sw.isDefault === true) {
+      defaultSwatchCount += 1;
+    }
+  }
+  if (defaultSwatchCount > 1) {
+    throw new Error('At most one frame color swatch can be marked as default.');
   }
 
   if (
@@ -338,6 +373,15 @@ productSchema.index({ sku: 1 }, { unique: true });
 productSchema.index(
   { sourceId: 1 },
   { unique: true, partialFilterExpression: { sourceId: { $type: 'string' } } }
+);
+// Partial unique index enforces catalog-wide variant SKU uniqueness while
+// ignoring pooled-stock products and swatches with missing or empty SKUs.
+productSchema.index(
+  { 'swatches.sku': 1 },
+  {
+    unique: true,
+    partialFilterExpression: { 'swatches.sku': { $type: 'string', $gt: '' } },
+  }
 );
 productSchema.index({ status: 1, categoryTags: 1, price: 1 });
 productSchema.index({ status: 1, shape: 1, price: 1 });

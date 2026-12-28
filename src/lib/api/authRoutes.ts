@@ -20,6 +20,7 @@ import {
   SESSION_TTL_MS,
 } from '@/lib/api/session';
 import { parseBody } from '@/lib/api/validation';
+import { buildCustomerRegisteredNotification } from '@/lib/api/adminNotificationPublisher';
 import type { AdminUser, DemoUser } from '@/types/eyewear';
 
 const GENERIC_LOGIN_ERROR = 'Invalid email or password.';
@@ -68,6 +69,21 @@ export function makeRegisterHandler(deps: AccountDeps) {
     }
     if (deps.mergeGuestFavorites && input.guestFavoriteIds && input.guestFavoriteIds.length > 0) {
       await deps.mergeGuestFavorites(account.user.id, input.guestFavoriteIds);
+    }
+
+    if (deps.notifyAdmin) {
+      try {
+        await deps.notifyAdmin(
+          buildCustomerRegisteredNotification({
+            userId: account.user.id,
+            firstName: account.user.firstName,
+            lastName: account.user.lastName,
+            createdAt: now,
+          })
+        );
+      } catch {
+        // Notification failures must never break registration.
+      }
     }
 
     const response = apiOk({

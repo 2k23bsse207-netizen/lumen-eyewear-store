@@ -30,8 +30,27 @@ import type {
   IOrder,
   IOrderBillingAddressSnapshot,
   IOrderItemSnapshot,
+  IOrderSwatchSnapshot,
 } from '@/models/Order';
-import type { EyewearProduct } from '@/types/eyewear';
+import type { EyewearProduct, FrameSwatch } from '@/types/eyewear';
+
+/**
+ * Compact variant snapshot for new orders: omits full swatch image galleries,
+ * stock counts, and internal storage keys while preserving order display data.
+ */
+export function toOrderSwatchSnapshot(swatch: FrameSwatch): IOrderSwatchSnapshot {
+  const dto = toSwatchDto(swatch);
+  return {
+    id: dto.id,
+    name: dto.name,
+    hex: dto.hex,
+    ...(dto.secondaryHex ? { secondaryHex: dto.secondaryHex } : {}),
+    ...(dto.pattern ? { pattern: dto.pattern } : {}),
+    ...(dto.sku ? { sku: dto.sku } : {}),
+    ...(dto.priceDelta !== undefined ? { priceDelta: dto.priceDelta } : {}),
+    ...(dto.coverImageUrl ? { coverImageUrl: dto.coverImageUrl } : {}),
+  };
+}
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const CARD_LAST4_REGEX = /^\d{4}$/;
@@ -391,7 +410,7 @@ export function computeOrderSnapshot(params: {
   for (const line of cartItems) {
     const productObjIdStr = String(line.productId);
     const product = productsByObjectId.get(productObjIdStr);
-    if (!product || product.status === 'inactive') {
+    if (!product || (product.status && product.status !== 'active')) {
       throw new ApiError(
         'One or more frames in your bag are no longer available for purchase.',
         409
@@ -542,7 +561,7 @@ export function computeOrderSnapshot(params: {
         ...(resolvedSnapshotImageUrl ? { imageUrl: resolvedSnapshotImageUrl } : {}),
         specifications: { ...product.specifications },
       },
-      swatchSnapshot: toSwatchDto(swatch),
+      swatchSnapshot: toOrderSwatchSnapshot(swatch),
       quantity: line.quantity,
       unitPrice,
       lineTotal,

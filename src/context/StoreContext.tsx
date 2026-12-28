@@ -17,6 +17,7 @@ import {
   catalogKeys,
   useCatalogQuery,
 } from '@/hooks/useCatalog';
+import { useStorefrontInventoryRealtime } from '@/hooks/useRealtimeInventory';
 import { shouldLoadStorefrontData } from '@/lib/routeScope';
 import { getActiveCatalogProducts } from '@/lib/data';
 import { selectHomepageCarousels } from '@/lib/homepageCatalog';
@@ -37,6 +38,7 @@ import {
   applyUpdateCartQtyState,
 } from '@/lib/cartStock';
 import {
+  GUEST_FAVORITES_STORAGE_KEY,
   MAX_CART_LINE_QTY,
   findMatchingCartItem,
   serializeCartItemToAddInput,
@@ -52,6 +54,8 @@ import {
   useUpdateCartItemMutation,
 } from '@/hooks/useCart';
 import {
+  dedupeFavoriteIds,
+  useFavoritesCrossTabSync,
   useFavoritesQuery,
   useMergeFavoritesMutation,
   useToggleFavoriteMutation,
@@ -75,7 +79,7 @@ import type {
 import type { AppliedPromoRule } from '@/lib/checkout';
 import type { ProviderHydrationState } from '@/types';
 
-const DEFAULT_FAVORITE_IDS = ['prod-1124125'];
+const DEFAULT_FAVORITE_IDS: string[] = [];
 
 /** Catalog fetch lifecycle; `error` means the API/DB is unreachable (never static data). */
 export type CatalogStatus = 'loading' | 'ready' | 'error';
@@ -260,6 +264,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const globalHydratedRef = useRef(false);
   const d6ImportStartedRef = useRef(false);
+  const guestMergeInFlightRef = useRef(false);
   const previousScopeRef = useRef<string | null>(null);
   const mutationQueueRef = useRef<Promise<unknown>>(Promise.resolve());
 
@@ -269,11 +274,13 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   // React Query server state for public catalog, cart, wishlist, and orders.
   // Gated off on admin and auth-only routes so unnecessary requests never fire.
   const catalogQuery = useCatalogQuery(fetchCatalogWithRetry, storefrontDataEnabled);
+  useStorefrontInventoryRealtime(storefrontDataEnabled);
   const cartQuery = useCartQuery(activeUserId, authHydrated && storefrontDataEnabled);
   const favoritesQuery = useFavoritesQuery(
     activeUserId,
     authHydrated && storefrontDataEnabled
   );
+  useFavoritesCrossTabSync(activeUserId, authHydrated && storefrontDataEnabled);
   const ordersQuery = useOrdersQuery(activeUserId, authHydrated && storefrontDataEnabled);
   const lastOrderQuery = useLastOrderQuery(
     activeUserId,
@@ -317,11 +324,14 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const promoCode = cartQuery.data?.promoCode ?? null;
 
   const favorites = useMemo(() => {
-    if (activeUserId) {
-      return favoritesQuery.data?.favorites ?? [];
+    if (!authHydrated) {
+      return [];
     }
-    return guestFavorites;
-  }, [activeUserId, favoritesQuery.data?.favorites, guestFavorites]);
+    if (activeUserId) {
+      return dedupeFavoriteIds(favoritesQuery.data?.favorites);
+    }
+    return dedupeFavoriteIds(guestFavorites);
+  }, [authHydrated, activeUserId, favoritesQuery.data?.favorites, guestFavorites]);
 
   const cartItemsRef = useRef(cartItems);
   cartItemsRef.current = cartItems;
@@ -397,13 +407,32 @@ export function StoreProvider({ children }: { children: ReactNode }) {
       setLegacyMigrationDone(true);
     }
 
-    const explicitGuestFavs = !activeUserId ? readExplicitGuestFavorites() : null;
     if (!activeUserId) {
-      const resolvedGuestFavs = explicitGuestFavs ?? DEFAULT_FAVORITE_IDS;
+      const explicitGuestFavs = readExplicitGuestFavorites();
+      const resolvedGuestFavs = dedupeFavoriteIds(explicitGuestFavs ?? DEFAULT_FAVORITE_IDS);
       guestFavoritesRef.current = resolvedGuestFavs;
       setGuestFavorites(resolvedGuestFavs);
     } else {
-      clearExplicitGuestFavorites();
+      const pendingGuestFavs = readExplicitGuestFavorites();
+      if (pendingGuestFavs && pendingGuestFavs.length > 0) {
+        if (!guestMergeInFlightRef.current) {
+          guestMergeInFlightRef.current = true;
+          mergeFavoritesMutate(pendingGuestFavs, {
+            onSuccess: () => {
+              clearExplicitGuestFavorites();
+              guestFavoritesRef.current = [];
+              setGuestFavorites([]);
+            },
+            onSettled: () => {
+              guestMergeInFlightRef.current = false;
+            },
+          });
+        }
+      } else {
+        clearExplicitGuestFavorites();
+        guestFavoritesRef.current = [];
+        setGuestFavorites([]);
+      }
     }
 
     if (
@@ -422,6 +451,24 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     importGuestCartMutate,
     mergeFavoritesMutate,
   ]);
+
+  // Keep guest favorites synchronized across open tabs via localStorage events.
+  useEffect(() => {
+    if (!authHydrated || !storefrontDataEnabled || activeUserId) return;
+    if (typeof window === 'undefined') return;
+
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== null && event.key !== GUEST_FAVORITES_STORAGE_KEY) return;
+      const next = dedupeFavoriteIds(readExplicitGuestFavorites() ?? []);
+      guestFavoritesRef.current = next;
+      setGuestFavorites(next);
+    };
+
+    window.addEventListener('storage', handleStorage);
+    return () => {
+      window.removeEventListener('storage', handleStorage);
+    };
+  }, [authHydrated, storefrontDataEnabled, activeUserId]);
 
   useEffect(() => {
     if (!promoCode) {
@@ -486,14 +533,16 @@ export function StoreProvider({ children }: { children: ReactNode }) {
 
   const toggleFavorite = useCallback(
     (productId: string) => {
+      const trimmedId = productId.trim();
+      if (!trimmedId) return;
       const userIdSnapshot = activeUserIdRef.current;
-      const current = favoritesRef.current;
-      const exists = current.includes(productId);
+      const current = dedupeFavoriteIds(favoritesRef.current);
+      const exists = current.includes(trimmedId);
 
       if (!userIdSnapshot) {
         const next = exists
-          ? current.filter((id) => id !== productId)
-          : [...current, productId];
+          ? current.filter((id) => id !== trimmedId)
+          : [...current, trimmedId];
         guestFavoritesRef.current = next;
         favoritesRef.current = next;
         setGuestFavorites(next);
@@ -502,14 +551,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
         return;
       }
 
-      showToast(exists ? 'Removed from favorites' : 'Saved to favorites');
-      void toggleFavoriteMutation.mutateAsync(productId).catch((error) => {
-        const msg =
-          error instanceof ApiClientError
-            ? error.message
-            : 'Unable to update wishlist right now.';
-        showToast(msg);
-      });
+      void toggleFavoriteMutation
+        .mutateAsync(trimmedId)
+        .then((result) => {
+          showToast(result.isFavorite ? 'Saved to favorites' : 'Removed from favorites');
+        })
+        .catch((error) => {
+          const msg =
+            error instanceof ApiClientError
+              ? error.message
+              : 'Unable to update wishlist right now.';
+          showToast(msg);
+        });
     },
     [showToast, toggleFavoriteMutation]
   );

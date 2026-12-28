@@ -5,6 +5,7 @@ import type {
   CustomizationOptionDTO,
   CustomizationScopeType,
 } from '@/types/customization';
+import type { ProductStatus } from '@/models/Product';
 
 export interface AdminCustomizationOptionRecord extends CustomizationOptionDTO {
   id: string;
@@ -18,7 +19,7 @@ export interface AdminCustomizationProductRef {
   name: string;
   slug: string;
   categoryTags: string[];
-  status: 'active' | 'inactive';
+  status: ProductStatus;
 }
 
 export type AdminCustomizationStatusFilter = 'all' | 'active' | 'inactive';

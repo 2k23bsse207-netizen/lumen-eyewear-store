@@ -5,12 +5,22 @@ import { ArrowRight, Package, ShoppingBag } from 'lucide-react';
 import { getItemPreviewTint } from '@/lib/checkout';
 import { isOrderPaymentPending } from '@/lib/orderShared';
 import { useOrdersQuery } from '@/hooks/useOrders';
+import { useCustomerOrdersRealtime } from '@/hooks/useRealtimeOrders';
 import { useAuth } from '@/context/AuthContext';
+import { useShowToast } from '@/context/ToastContext';
 import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
 
 export function AccountOrdersClient() {
   const { hasHydrated, currentUser } = useAuth();
+  const showToast = useShowToast();
   const ordersQuery = useOrdersQuery(currentUser?.id ?? null, hasHydrated);
+  useCustomerOrdersRealtime({
+    userId: currentUser?.id ?? null,
+    enabled: hasHydrated && Boolean(currentUser?.id),
+    onStatusUpdated: (event) => {
+      showToast(`Order #${event.orderNumber} updated to ${event.statusLabel}.`);
+    },
+  });
   const orderHistory = ordersQuery.data?.orders ?? [];
 
   return (
