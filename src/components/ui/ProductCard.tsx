@@ -7,6 +7,7 @@ import { EyewearProduct, FrameSwatch } from '@/types/eyewear';
 import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
 import { resolveSwatchFramePrice } from '@/lib/productVariants';
 import { resolveSwatchStock } from '@/lib/cartStock';
+import { resolveProductViewerModel } from '@/lib/eyewear3d/viewerModel';
 
 interface ProductCardProps {
   product: EyewearProduct;
@@ -43,6 +44,7 @@ export const ProductCard = memo(function ProductCard({
       ? Math.max(0.01, Number((product.originalPrice + priceDelta).toFixed(2)))
       : undefined;
   const isOutOfStock = resolveSwatchStock(product, selectedSwatch) <= 0;
+  const canTryOn = Boolean(resolveProductViewerModel(product, selectedSwatch));
 
   const productHref = hasUserSelectedSwatch && selectedSwatch
     ? `/products/${product.slug}?color=${encodeURIComponent(selectedSwatch.id)}`
@@ -117,19 +119,21 @@ export const ProductCard = memo(function ProductCard({
           </div>
         </Link>
 
-        <div className="flex justify-center mt-2.5 mb-3">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onOpenQuickView(product, selectedSwatch, true);
-            }}
-            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-gray-200 bg-white text-[11px] font-semibold text-gray-700 hover:border-[#054A50] hover:text-[#054A50] transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Box className="w-3.5 h-3.5 text-[#054A50]" />
-            <span>3D Try-On</span>
-          </button>
-        </div>
+        {canTryOn && (
+          <div className="flex justify-center mt-2.5 mb-3">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenQuickView(product, selectedSwatch, true);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full border border-gray-200 bg-white text-[11px] font-semibold text-gray-700 hover:border-[#054A50] hover:text-[#054A50] transition-colors cursor-pointer whitespace-nowrap"
+            >
+              <Box className="w-3.5 h-3.5 text-[#054A50]" />
+              <span>3D Try-On</span>
+            </button>
+          </div>
+        )}
       </div>
 
       <div className="pt-2 border-t border-gray-100">

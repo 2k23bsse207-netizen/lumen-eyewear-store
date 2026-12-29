@@ -585,7 +585,9 @@ describe('Storefront image priority regression (2 main images + 1 variant image)
     assert.ok(initialHtml.includes('/uploads/main-side.png'));
     assert.equal(initialHtml.includes('/uploads/variant-green.jpg'), false);
     assert.equal(initialHtml.includes('>Green</span>'), false);
-    assert.ok(initialHtml.includes('3D Try-On'));
+    assert.equal(initialHtml.includes('3D Try-On'), false);
+    assert.equal(initialHtml.includes('3D View'), false);
+    assert.equal(initialHtml.includes('data-slide-kind="viewer"'), false);
 
     const selectedVariantHtml = renderToStaticMarkup(
       React.createElement(ProductGallery, {
@@ -609,7 +611,8 @@ describe('Storefront image priority regression (2 main images + 1 variant image)
     assert.ok(selectedVariantHtml.includes('alt="Ray Ban — Green (Front View)"'));
     assert.ok(selectedVariantHtml.includes('alt="Ray Ban (Front View)"'));
     assert.ok(selectedVariantHtml.includes('alt="Ray Ban (Side Profile)"'));
-    assert.ok(selectedVariantHtml.includes('3D Try-On'));
+    assert.equal(selectedVariantHtml.includes('3D Try-On'), false);
+    assert.equal(selectedVariantHtml.includes('data-slide-kind="viewer"'), false);
 
     const fallbackVariantHtml = renderToStaticMarkup(
       React.createElement(ProductGallery, {
@@ -625,7 +628,8 @@ describe('Storefront image priority regression (2 main images + 1 variant image)
     assert.ok(fallbackVariantHtml.includes('/uploads/main-side.png'));
     assert.equal(fallbackVariantHtml.includes('/uploads/variant-green.jpg'), false);
     assert.equal(fallbackVariantHtml.includes('>Black</span>'), false);
-    assert.ok(fallbackVariantHtml.includes('3D Try-On'));
+    assert.equal(fallbackVariantHtml.includes('3D Try-On'), false);
+    assert.equal(fallbackVariantHtml.includes('data-slide-kind="viewer"'), false);
   });
 
   it('uses a scrollable thumbnail strip when combined slides exceed 5 and avoids colliding shared asset IDs', () => {
@@ -663,15 +667,16 @@ describe('Storefront image priority regression (2 main images + 1 variant image)
     );
 
     const tabCount = (html.match(/role="tab"/g) || []).length;
-    assert.equal(tabCount, 7); // 3 variant + 3 main + 1 3D Try-On
+    assert.equal(tabCount, 6); // 3 variant + 3 main, no 3D model saved
     assert.ok(html.includes('overflow-x-auto'));
     assert.equal(html.includes('sm:grid-cols-5'), false);
     assert.ok(html.includes('alt="Ray Ban — Ocean Blue (Front View)"'));
     assert.ok(html.includes('alt="Ray Ban (Front View)"'));
-    assert.ok(html.includes('3D Try-On'));
+    assert.equal(html.includes('3D Try-On'), false);
+    assert.equal(html.includes('3D View'), false);
   });
 
-  it('renders all 5 SVG studio views when a product and swatch have no images', () => {
+  it('renders the 4 SVG studio views when a product and swatch have no images', () => {
     const emptyProduct: EyewearProduct = {
       ...product,
       coverImageId: undefined,
@@ -690,8 +695,8 @@ describe('Storefront image priority regression (2 main images + 1 variant image)
       })
     );
     const tabCount = (html.match(/role="tab"/g) || []).length;
-    assert.equal(tabCount, 5);
-    assert.ok(html.includes('3D Try-On'));
+    assert.equal(tabCount, 4);
+    assert.equal(html.includes('3D Try-On'), false);
     assert.ok(html.includes('Front View'));
     assert.ok(html.includes('With Case'));
   });

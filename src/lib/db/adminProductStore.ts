@@ -133,6 +133,10 @@ async function findKeysReferencedElsewhere(
     $or: [
       { 'galleryImages.storageKey': { $in: candidateKeys } },
       { 'swatches.images.storageKey': { $in: candidateKeys } },
+      { 'model3d.asset.storageKey': { $in: candidateKeys } },
+      { 'model3d.referenceImages.storageKey': { $in: candidateKeys } },
+      { 'swatches.model3d.asset.storageKey': { $in: candidateKeys } },
+      { 'swatches.model3d.referenceImages.storageKey': { $in: candidateKeys } },
     ],
   };
   if (excludedProductId) {
@@ -141,7 +145,9 @@ async function findKeysReferencedElsewhere(
 
   const [otherProducts, campaigns] = await Promise.all([
     ProductModel.find(productFilter)
-      .select('galleryImages.storageKey swatches.images.storageKey')
+      .select(
+        'galleryImages.storageKey swatches.images.storageKey model3d.asset.storageKey model3d.referenceImages.storageKey swatches.model3d.asset.storageKey swatches.model3d.referenceImages.storageKey'
+      )
       .lean(),
     CampaignModel.find({
       $or: [
@@ -239,7 +245,7 @@ export async function cleanupOrphanedStorageKeys(
   return { deleted, skipped, failed };
 }
 
-function buildProductLookupFilter(rawId: string): Record<string, unknown> {
+export function buildProductLookupFilter(rawId: string): Record<string, unknown> {
   const trimmed = rawId.trim();
   const orFilters: Array<Record<string, unknown>> = [{ sourceId: trimmed }];
   if (Types.ObjectId.isValid(trimmed)) {
@@ -278,7 +284,7 @@ function isDuplicateKeyError(
   );
 }
 
-function mapMongoWriteError(error: unknown): never {
+export function mapMongoWriteError(error: unknown): never {
   if (error instanceof ApiError) throw error;
   if (isDuplicateKeyError(error)) {
     const keys = Object.keys(error.keyPattern ?? error.keyValue ?? {});
@@ -508,6 +514,9 @@ export const mongoAdminProductStore: AdminProductStore = {
                 ),
               }
             : {}),
+          // 3D model overrides are managed by dedicated endpoints and preserved
+          // across ordinary product edits that submit the swatch list.
+          ...(prevSwatch?.model3d ? { model3d: prevSwatch.model3d } : {}),
         };
       });
     }
@@ -581,8 +590,10 @@ export const mongoAdminProductStore: AdminProductStore = {
 
   async deleteProduct(id: string): Promise<AdminProductDeletePayload | null> {
     await connectToDatabase();
+    const keyProjection =
+      'galleryImages.storageKey swatches.images.storageKey model3d.asset.storageKey model3d.referenceImages.storageKey swatches.model3d.asset.storageKey swatches.model3d.referenceImages.storageKey';
     const target = await ProductModel.findOne(buildProductLookupFilter(id))
-      .select('_id sourceId galleryImages.storageKey swatches.images.storageKey')
+      .select(`_id sourceId ${keyProjection}`)
       .lean();
     if (!target) return null;
 
@@ -592,7 +603,7 @@ export const mongoAdminProductStore: AdminProductStore = {
     }
 
     const deleted = await ProductModel.findByIdAndDelete(target._id)
-      .select('_id sourceId galleryImages.storageKey swatches.images.storageKey')
+      .select(`_id sourceId ${keyProjection}`)
       .lean();
     if (!deleted) return null;
 

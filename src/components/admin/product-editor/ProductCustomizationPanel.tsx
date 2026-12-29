@@ -316,7 +316,7 @@ export function ProductCustomizationPanel({
   return (
     <EditorSectionCard
       id="section-customization"
-      number="08"
+      number="09"
       title="Customization & Defaults"
       description="Optional per-product lens overrides, default selections, and recommended upgrades."
       hasError={hasError}

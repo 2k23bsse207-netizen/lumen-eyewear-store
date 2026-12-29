@@ -15,6 +15,7 @@
     "db:seed:customization": "bun src/lib/db/seedCustomization.ts"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "1.5.0",
     "@socket.io/mongo-adapter": "^0.4.0",
     "@tanstack/react-query": "^5.108.8",
     "cloudinary": "^2.12.1",
@@ -27,6 +28,7 @@
     "react-dom": "^19.0.1",
     "socket.io": "^4.8.4",
     "socket.io-client": "^4.8.4",
+    "three": "^0.180.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -34,6 +36,7 @@
     "@types/node": "^22.14.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.180.0",
     "postcss": "^8.5.35",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.8.0"

@@ -1,6 +1,11 @@
 import type { Types } from 'mongoose';
 import type { IProduct } from '@/models/Product';
-import type { StoredFrameSwatch } from '@/models/subschemas';
+import type {
+  StoredFrameSwatch,
+  StoredProductModel3d,
+} from '@/models/subschemas';
+import { resolveGlassesConfig } from '@/lib/eyewear3d/types';
+import { sanitizeImageUrl } from '@/lib/urlSafety';
 import {
   getStoredProductGalleryAssets,
   resolveProductCoverImage,
@@ -11,6 +16,8 @@ import type {
   EyewearProduct,
   FrameSwatch,
   ProductCustomizationSettings,
+  ProductModel3d,
+  ProductModel3dReferenceImage,
   ProductRelatedProductsConfig,
 } from '@/types/eyewear';
 import { CUSTOMIZATION_GROUPS, type CustomizationGroup } from '@/types/customization';
@@ -18,12 +25,85 @@ import { CUSTOMIZATION_GROUPS, type CustomizationGroup } from '@/types/customiza
 /** A persisted product document (lean or hydrated) with its identity. */
 export type ProductRecord = IProduct & { _id: Types.ObjectId | string };
 
+function toIsoString(value: Date | string | undefined): string | undefined {
+  if (!value) return undefined;
+  const date = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+}
+
+/**
+ * Public DTO for a stored 3D model: strips internal `storageKey`s, sanitizes
+ * URLs and re-resolves the procedural config. Returns undefined if malformed.
+ */
+export function toModel3dDto(
+  raw: StoredProductModel3d | ProductModel3d | undefined | null
+): ProductModel3d | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const rawAsset = raw.asset;
+  if (!rawAsset || typeof rawAsset !== 'object') return undefined;
+  const assetUrl = sanitizeImageUrl(rawAsset.url);
+  const storageKey = (rawAsset as { storageKey?: unknown }).storageKey;
+  if (!assetUrl || typeof storageKey !== 'string' || !storageKey.trim()) return undefined;
+
+  let config;
+  try {
+    config = resolveGlassesConfig(raw.config);
+  } catch {
+    return undefined;
+  }
+
+  const createdAt = toIsoString(raw.createdAt);
+  const updatedAt = toIsoString(raw.updatedAt);
+  const assetCreatedAt = toIsoString(raw.asset.createdAt);
+  if (!createdAt || !updatedAt || !assetCreatedAt) return undefined;
+
+  const referenceImages: ProductModel3dReferenceImage[] = [];
+  for (const ref of Array.isArray(raw.referenceImages) ? raw.referenceImages : []) {
+    const url = sanitizeImageUrl(ref.url);
+    const refCreatedAt = toIsoString(ref.createdAt);
+    if (!url || !ref.id || !refCreatedAt) continue;
+    referenceImages.push({
+      id: ref.id,
+      url,
+      source: ref.source === 'gallery' ? 'gallery' : 'upload',
+      ...(ref.galleryAssetId ? { galleryAssetId: ref.galleryAssetId } : {}),
+      ...(ref.angle ? { angle: ref.angle } : {}),
+      ...(ref.alt ? { alt: ref.alt } : {}),
+      createdAt: refCreatedAt,
+    });
+  }
+
+  return {
+    enabled: raw.enabled !== false,
+    shape: config.frameShape,
+    config,
+    asset: {
+      url: assetUrl,
+      mimeType: raw.asset.mimeType || 'model/gltf-binary',
+      fileSize: raw.asset.fileSize,
+      provider:
+        raw.asset.provider === 'cloudinary' ||
+        raw.asset.provider === 'local-disk' ||
+        raw.asset.provider === 'external'
+          ? raw.asset.provider
+          : 'external',
+      createdAt: assetCreatedAt,
+    },
+    modelVersion: raw.modelVersion,
+    generatorVersion: raw.generatorVersion,
+    referenceImages,
+    createdAt,
+    updatedAt,
+  };
+}
+
 export function toSwatchDto(swatch: FrameSwatch | StoredFrameSwatch): FrameSwatch {
   const images = sanitizeImageAssets(swatch.images);
   const coverImageUrl = resolveSwatchOwnCoverImage({
     ...swatch,
     images,
   });
+  const model3d = toModel3dDto(swatch.model3d);
 
   return {
     id: swatch.id,
@@ -49,6 +129,7 @@ export function toSwatchDto(swatch: FrameSwatch | StoredFrameSwatch): FrameSwatc
     ...(swatch.coverImageId ? { coverImageId: swatch.coverImageId } : {}),
     ...(coverImageUrl ? { coverImageUrl } : {}),
     ...(images.length > 0 ? { images } : {}),
+    ...(model3d ? { model3d } : {}),
   };
 }
 
@@ -224,5 +305,6 @@ export function toProductDto(product: ProductRecord): EyewearProduct {
     ...(sanitizeRelatedProductsConfigDto(product.relatedProductsConfig)
       ? { relatedProductsConfig: sanitizeRelatedProductsConfigDto(product.relatedProductsConfig) }
       : {}),
+    ...(toModel3dDto(product.model3d) ? { model3d: toModel3dDto(product.model3d) } : {}),
   };
 }

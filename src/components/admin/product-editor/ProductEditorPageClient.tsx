@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
+import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -61,6 +62,21 @@ import {
   ApiClientError,
 } from '@/lib/api/client';
 
+// Three.js + GLTFExporter stay out of the initial admin bundle; loaded only
+// when the product editor reaches the 3D studio section.
+const Model3DStudioPanel = dynamic(
+  () => import('@/components/admin/product-editor/Model3DStudioPanel'),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="flex items-center justify-center gap-2 rounded-xl border border-[#DCE9EC] bg-[#F7FCFD] px-6 py-14 text-xs font-medium text-[#054A50]">
+        <Loader2 className="h-4 w-4 animate-spin" />
+        Loading 3D studio…
+      </div>
+    ),
+  }
+);
+
 // Mirrors ADMIN_MAX_GALLERY_IMAGES in src/lib/api/adminProductSchema.ts
 // (kept local so schema/mongoose code stays out of the client bundle).
 const MAX_GALLERY_IMAGES = 24;
@@ -108,6 +124,7 @@ type SectionId =
   | 'section-info'
   | 'section-description'
   | 'section-images'
+  | 'section-model3d'
   | 'section-pricing'
   | 'section-variants'
   | 'section-specs'
@@ -119,12 +136,13 @@ const SECTION_NAV: { id: SectionId; num: string; label: string }[] = [
   { id: 'section-info', num: '01', label: 'Information' },
   { id: 'section-description', num: '02', label: 'Description' },
   { id: 'section-images', num: '03', label: 'Main Images' },
-  { id: 'section-pricing', num: '04', label: 'Pricing & Stock' },
-  { id: 'section-variants', num: '05', label: 'Colour Variants' },
-  { id: 'section-specs', num: '06', label: 'Specifications' },
-  { id: 'section-categories', num: '07', label: 'Categories' },
-  { id: 'section-customization', num: '08', label: 'Customization' },
-  { id: 'section-related', num: '09', label: 'Related' },
+  { id: 'section-model3d', num: '04', label: '3D Studio' },
+  { id: 'section-pricing', num: '05', label: 'Pricing & Stock' },
+  { id: 'section-variants', num: '06', label: 'Colour Variants' },
+  { id: 'section-specs', num: '07', label: 'Specifications' },
+  { id: 'section-categories', num: '08', label: 'Categories' },
+  { id: 'section-customization', num: '09', label: 'Customization' },
+  { id: 'section-related', num: '10', label: 'Related' },
 ];
 
 function errorKeyToSection(key: string): {
@@ -1777,10 +1795,23 @@ export function ProductEditorPageClient({
               />
             </EditorSectionCard>
 
-            {/* 04 — Pricing & Inventory */}
+            {/* 04 — 3D Model & Virtual Try-On */}
+            <EditorSectionCard
+              id="section-model3d"
+              number="04"
+              title="3D Model & Virtual Try-On"
+              description="Design the eyewear frame in real time, attach reference photos, and export a validated GLB for the admin preview."
+            >
+              <Model3DStudioPanel
+                product={savedProduct}
+                onProductUpdated={syncProductIntoState}
+              />
+            </EditorSectionCard>
+
+            {/* 05 — Pricing & Inventory */}
             <EditorSectionCard
               id="section-pricing"
-              number="04"
+              number="05"
               title="Pricing & Inventory"
               hasError={Boolean(sectionErrorCounts['section-pricing'])}
               errorCount={sectionErrorCounts['section-pricing']}
@@ -1938,10 +1969,10 @@ export function ProductEditorPageClient({
               </div>
             </EditorSectionCard>
 
-            {/* 05 — Frame Colour Variants */}
+            {/* 06 — Frame Colour Variants */}
             <EditorSectionCard
               id="section-variants"
-              number="05"
+              number="06"
               title="Frame Colour Variants"
               hasError={Boolean(sectionErrorCounts['section-variants'])}
               errorCount={sectionErrorCounts['section-variants']}
@@ -2045,10 +2076,10 @@ export function ProductEditorPageClient({
               )}
             </EditorSectionCard>
 
-            {/* 06 — Eyewear Specifications (Product-level: Essential + Optional Advanced) */}
+            {/* 07 — Eyewear Specifications (Product-level: Essential + Optional Advanced) */}
             <EditorSectionCard
               id="section-specs"
-              number="06"
+              number="07"
               title="Eyewear Specifications"
               hasError={Boolean(sectionErrorCounts['section-specs'])}
               errorCount={sectionErrorCounts['section-specs']}
@@ -2317,10 +2348,10 @@ export function ProductEditorPageClient({
               </div>
             </EditorSectionCard>
 
-            {/* 07 — Categories & Collections */}
+            {/* 08 — Categories & Collections */}
             <EditorSectionCard
               id="section-categories"
-              number="07"
+              number="08"
               title="Categories & Collections"
               hasError={Boolean(sectionErrorCounts['section-categories'])}
               errorCount={sectionErrorCounts['section-categories']}

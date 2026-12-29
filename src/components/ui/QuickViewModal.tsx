@@ -1,9 +1,10 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { AlertCircle, Box, Check, RefreshCw, RotateCcw, ShoppingBag, Star, X } from 'lucide-react';
+import dynamic from 'next/dynamic';
+import { AlertCircle, Check, RefreshCw, RotateCcw, ScanFace, ShoppingBag, Star, X } from 'lucide-react';
 import { CartItem, EyewearProduct, FrameSwatch } from '@/types/eyewear';
-import { EyewearFrameSVG } from '@/components/ui/EyewearFrameSVG';
+import { resolveProductViewerModel } from '@/lib/eyewear3d/viewerModel';
 import { EyewearThumbnail } from '@/components/ui/EyewearThumbnail';
 import {
   resolveSwatchFramePrice,
@@ -20,6 +21,13 @@ import {
   getRemainingStockForProduct,
   resolveSwatchStock,
 } from '@/lib/cartStock';
+
+// Live camera try-on is loaded on demand so MediaPipe/Three stay off ordinary
+// product browsing.
+const VirtualTryOnModal = dynamic(
+  () => import('@/components/pdp/VirtualTryOnModal'),
+  { ssr: false }
+);
 
 interface QuickViewModalProps {
   product: EyewearProduct | null;
@@ -45,7 +53,9 @@ export function QuickViewModal({
   onAddToCart,
 }: QuickViewModalProps) {
   const [selectedSwatch, setSelectedSwatch] = useState<FrameSwatch | null>(initialSwatch);
-  const [tryOnMode, setTryOnMode] = useState(initialTryOn);
+  const [tryOnOpen, setTryOnOpen] = useState(() =>
+    Boolean(initialTryOn && resolveProductViewerModel(product, initialSwatch))
+  );
   const [angleView, setAngleView] = useState<'front' | 'angled'>('front');
   const [selectedLensCode, setSelectedLensCode] = useState<string | null>(null);
   const [addedFeedback, setAddedFeedback] = useState(false);
@@ -88,11 +98,11 @@ export function QuickViewModal({
   useEffect(() => {
     if (!product) return;
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !tryOnOpen) onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [product, onClose]);
+  }, [product, onClose, tryOnOpen]);
 
   if (!product) return null;
 
@@ -107,6 +117,7 @@ export function QuickViewModal({
     (selectedSwatch
       ? product.swatches.find((sw) => sw.id === selectedSwatch.id)
       : undefined) || product.swatches[0];
+  const canTryOn = Boolean(resolveProductViewerModel(product, activeSwatch));
   const activeLens =
     quickViewOptions.find((opt) => opt.code === selectedLensCode) ??
     quickViewOptions[0] ??
@@ -162,75 +173,39 @@ export function QuickViewModal({
             <span className="text-[11px] font-bold uppercase tracking-wider text-[#054A50]">
               SKU #{variantSku}
             </span>
-            <div className="inline-flex rounded-full bg-white p-0.5 border border-gray-200 text-[11px] font-semibold">
+            {canTryOn && (
               <button
                 type="button"
-                onClick={() => setTryOnMode(false)}
-                className={`px-3 py-1 rounded-full transition-colors cursor-pointer ${
-                  !tryOnMode ? 'bg-[#054A50] text-white' : 'text-gray-600'
-                }`}
+                onClick={() => setTryOnOpen(true)}
+                className="inline-flex items-center gap-1 rounded-full bg-[#054A50] px-3 py-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#03373C] cursor-pointer"
               >
-                Studio View
+                <ScanFace className="w-3.5 h-3.5" aria-hidden="true" />
+                Try On
               </button>
-              <button
-                type="button"
-                onClick={() => setTryOnMode(true)}
-                className={`px-3 py-1 rounded-full transition-colors flex items-center gap-1 cursor-pointer ${
-                  tryOnMode ? 'bg-[#054A50] text-white' : 'text-gray-600'
-                }`}
-              >
-                <Box className="w-3 h-3" />
-                3D Try-On
-              </button>
-            </div>
+            )}
           </div>
 
           <div className="my-8 flex items-center justify-center min-h-[190px]">
-            {tryOnMode ? (
-              <div className="relative w-52 h-52 rounded-full bg-white shadow-inner flex items-center justify-center overflow-hidden border-4 border-white">
-                <svg viewBox="0 0 180 180" className="w-full h-full">
-                  <rect width="180" height="180" fill="#F1F5F9" />
-                  <path d="M 40,180 C 44,142 66,132 90,132 C 114,132 136,142 140,180 Z" fill="#054A50" />
-                  <rect x="78" y="114" width="24" height="24" rx="8" fill="#E8B99B" />
-                  <path d="M 55,82 C 55,50 70,38 90,38 C 110,38 125,50 125,82 C 125,112 108,126 90,126 C 72,126 55,112 55,82 Z" fill="#E8B99B" />
-                  <path d="M 52,72 C 52,40 70,28 90,28 C 110,28 128,40 128,72 C 122,55 108,48 90,52 C 72,48 58,55 52,72 Z" fill="#2D221E" />
-                  <circle cx="72" cy="80" r="2.5" fill="#1F2937" />
-                  <circle cx="108" cy="80" r="2.5" fill="#1F2937" />
-                  <path d="M 78,104 Q 90,112 102,104" stroke="#9F5347" strokeWidth="2.5" fill="none" strokeLinecap="round" />
-                </svg>
-                <div className="absolute inset-x-0 top-[42%] -translate-y-1/2 px-7 pointer-events-none">
-                  <EyewearFrameSVG
-                    shape={product.shape}
-                    swatch={activeSwatch}
-                    lensType={activeLensTint}
-                    variant="front"
-                  />
-                </div>
-              </div>
-            ) : (
-              <div className="w-full max-w-[260px] h-[180px] flex items-center justify-center">
-                <EyewearThumbnail
-                  product={product}
-                  swatch={activeSwatch}
-                  lensType={activeLensTint}
-                  variant={angleView}
-                />
-              </div>
-            )}
+            <div className="w-full max-w-[260px] h-[180px] flex items-center justify-center">
+              <EyewearThumbnail
+                product={product}
+                swatch={activeSwatch}
+                lensType={activeLensTint}
+                variant={angleView}
+              />
+            </div>
           </div>
 
           <div className="flex items-center justify-between text-xs text-gray-700">
             <span>Shape: <strong className="uppercase">{product.shape}</strong></span>
-            {!tryOnMode && (
-              <button
-                type="button"
-                onClick={() => setAngleView(angleView === 'front' ? 'angled' : 'front')}
-                className="inline-flex items-center gap-1 font-semibold text-[#054A50] hover:underline cursor-pointer"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>{angleView === 'front' ? '3/4 Studio Angle' : 'Front View'}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setAngleView(angleView === 'front' ? 'angled' : 'front')}
+              className="inline-flex items-center gap-1 font-semibold text-[#054A50] hover:underline cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{angleView === 'front' ? '3/4 Studio Angle' : 'Front View'}</span>
+            </button>
           </div>
         </div>
 
@@ -397,6 +372,15 @@ export function QuickViewModal({
           </button>
         </div>
       </div>
+
+      {tryOnOpen && canTryOn && activeSwatch && (
+        <VirtualTryOnModal
+          product={product}
+          selectedSwatch={activeSwatch}
+          onSelectSwatch={setSelectedSwatch}
+          onClose={() => setTryOnOpen(false)}
+        />
+      )}
     </div>
   );
 }

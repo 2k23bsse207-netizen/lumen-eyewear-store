@@ -499,17 +499,15 @@ export function apiAdminRestockProduct(
  * XHR instead of fetch so callers can report real upload progress; same
  * envelope/error semantics as the other client helpers.
  */
-export function apiAdminUploadProductMedia(
-  productId: string,
+function uploadFormDataWithProgress<T>(
+  path: string,
   formData: FormData,
-  onProgress?: (percent: number) => void
-): Promise<AdminProductPayload> {
-  return new Promise<AdminProductPayload>((resolve, reject) => {
+  onProgress: ((percent: number) => void) | undefined,
+  messages: { fallback: string; network: string; aborted: string }
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open(
-      'POST',
-      `/api/admin/products/${encodeURIComponent(productId)}/media`
-    );
+    xhr.open('POST', path);
     xhr.withCredentials = true;
     xhr.upload.onprogress = (event) => {
       if (onProgress && event.lengthComputable && event.total > 0) {
@@ -517,9 +515,9 @@ export function apiAdminUploadProductMedia(
       }
     };
     xhr.onload = () => {
-      let envelope: ApiEnvelope<AdminProductPayload> | null = null;
+      let envelope: ApiEnvelope<T> | null = null;
       try {
-        envelope = JSON.parse(xhr.responseText) as ApiEnvelope<AdminProductPayload>;
+        envelope = JSON.parse(xhr.responseText) as ApiEnvelope<T>;
       } catch {
         envelope = null;
       }
@@ -530,19 +528,107 @@ export function apiAdminUploadProductMedia(
         return;
       }
       if (!envelope.ok) {
-        reject(
-          new ApiClientError(envelope.message || 'Image upload failed.', xhr.status)
-        );
+        reject(new ApiClientError(envelope.message || messages.fallback, xhr.status));
         return;
       }
-      resolve(envelope.data as AdminProductPayload);
+      resolve(envelope.data as T);
     };
-    xhr.onerror = () =>
-      reject(new ApiClientError('Network error while uploading images.', 0));
-    xhr.onabort = () =>
-      reject(new ApiClientError('Upload was cancelled.', 0));
+    xhr.onerror = () => reject(new ApiClientError(messages.network, 0));
+    xhr.onabort = () => reject(new ApiClientError(messages.aborted, 0));
     xhr.send(formData);
   });
+}
+
+export function apiAdminUploadProductMedia(
+  productId: string,
+  formData: FormData,
+  onProgress?: (percent: number) => void
+): Promise<AdminProductPayload> {
+  return uploadFormDataWithProgress<AdminProductPayload>(
+    `/api/admin/products/${encodeURIComponent(productId)}/media`,
+    formData,
+    onProgress,
+    {
+      fallback: 'Image upload failed.',
+      network: 'Network error while uploading images.',
+      aborted: 'Upload was cancelled.',
+    }
+  );
+}
+
+export function apiAdminSaveProductModel3d(
+  productId: string,
+  formData: FormData,
+  onProgress?: (percent: number) => void
+): Promise<AdminProductPayload> {
+  return uploadFormDataWithProgress<AdminProductPayload>(
+    `/api/admin/products/${encodeURIComponent(productId)}/model3d`,
+    formData,
+    onProgress,
+    {
+      fallback: '3D model upload failed.',
+      network: 'Network error while uploading the 3D model.',
+      aborted: 'Upload was cancelled.',
+    }
+  );
+}
+
+export function apiAdminSetProductModel3dEnabled(
+  productId: string,
+  input: { enabled: boolean; swatchId?: string }
+): Promise<AdminProductPayload> {
+  return apiPatch<AdminProductPayload>(
+    `/api/admin/products/${encodeURIComponent(productId)}/model3d`,
+    input
+  );
+}
+
+export function apiAdminDeleteProductModel3d(
+  productId: string,
+  swatchId?: string
+): Promise<AdminProductPayload> {
+  const qs = swatchId ? `?swatchId=${encodeURIComponent(swatchId)}` : '';
+  return apiDelete<AdminProductPayload>(
+    `/api/admin/products/${encodeURIComponent(productId)}/model3d${qs}`
+  );
+}
+
+export function apiAdminAddGalleryModel3dReference(
+  productId: string,
+  input: { galleryAssetId: string; swatchId?: string }
+): Promise<AdminProductPayload> {
+  return apiPost<AdminProductPayload>(
+    `/api/admin/products/${encodeURIComponent(productId)}/model3d/references`,
+    input
+  );
+}
+
+export function apiAdminUploadProductModel3dReference(
+  productId: string,
+  formData: FormData,
+  onProgress?: (percent: number) => void
+): Promise<AdminProductPayload> {
+  return uploadFormDataWithProgress<AdminProductPayload>(
+    `/api/admin/products/${encodeURIComponent(productId)}/model3d/references`,
+    formData,
+    onProgress,
+    {
+      fallback: 'Reference photo upload failed.',
+      network: 'Network error while uploading the reference photo.',
+      aborted: 'Upload was cancelled.',
+    }
+  );
+}
+
+export function apiAdminDeleteProductModel3dReference(
+  productId: string,
+  refId: string,
+  swatchId?: string
+): Promise<AdminProductPayload> {
+  const qs = swatchId ? `?swatchId=${encodeURIComponent(swatchId)}` : '';
+  return apiDelete<AdminProductPayload>(
+    `/api/admin/products/${encodeURIComponent(productId)}/model3d/references/${encodeURIComponent(refId)}${qs}`
+  );
 }
 
 export function apiAdminReorderProductMedia(

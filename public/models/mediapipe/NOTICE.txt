@@ -1,0 +1,24 @@
+Third-party assets — on-device Virtual Try-On
+=============================================
+
+MediaPipe Tasks Vision runtime
+  Files: wasm/vision_wasm_internal.js, wasm/vision_wasm_internal.wasm
+  Package: @mediapipe/tasks-vision@1.5.0
+  Source: https://www.npmjs.com/package/@mediapipe/tasks-vision
+  License: Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+  Copyright: Google LLC
+
+MediaPipe Face Landmarker model
+  File: face_landmarker.task
+  Source: https://huggingface.co/litert-community/MediaPipe-FaceLandmarker
+  License: Apache-2.0
+  SHA-256: 64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff
+
+MediaPipe Tasks privacy notice
+  Camera frames and landmarks are processed on-device in the browser and are
+  not sent to Google by Lumen. MediaPipe Tasks APIs may send their own
+  performance and utilization metrics to Google as described in the upstream
+  privacy notice: https://goo.gle/mediapipe-privacy
+  Lumen's Content-Security-Policy connect-src restricts runtime connections to
+  its own origin (plus Pusher for live stock updates), blocking third-party
+  telemetry endpoints.

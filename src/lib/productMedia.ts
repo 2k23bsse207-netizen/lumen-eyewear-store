@@ -21,8 +21,9 @@ type RawImageAsset = Partial<ProductImageAsset> & {
 
 type ProductMediaSource = Pick<
   EyewearProduct,
-  'imageUrl' | 'coverImageId' | 'galleryImages' | 'swatches'
+  'imageUrl' | 'coverImageId' | 'galleryImages'
 > & {
+  swatches?: ReadonlyArray<Pick<FrameSwatch, 'images' | 'coverImageId' | 'coverImageUrl'>>;
   name?: string;
   images?: ReadonlyArray<string>;
 };

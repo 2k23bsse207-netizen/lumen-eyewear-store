@@ -145,7 +145,7 @@ export function RelatedProductsPanel({
   return (
     <EditorSectionCard
       id="section-related"
-      number="09"
+      number="10"
       title="Related Products"
       description="Pin featured pairings, exclude frames, or keep automatic shape and tag recommendations."
       hasError={hasError}

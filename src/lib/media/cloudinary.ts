@@ -3,10 +3,12 @@ import { v2 as cloudinary, type UploadApiErrorResponse, type UploadApiResponse }
 import { ApiError } from '@/lib/api/errors';
 import {
   sanitizeUploadFilename,
+  type MediaDeleteOptions,
   type MediaStorageProvider,
   type MediaUploadInput,
   type MediaUploadResult,
 } from '@/lib/media/storage';
+import { MODEL3D_FILE_EXTENSION } from '@/lib/model3d/glb';
 
 export const CLOUDINARY_REQUIRED_ENV_VARS = [
   'CLOUDINARY_CLOUD_NAME',
@@ -190,15 +192,19 @@ export class CloudinaryMediaStorageProvider implements MediaStorageProvider {
       throw new ApiError(buildCloudinaryMissingMessage(this.missingVars), 503);
     }
 
+    const isModel = input.assetType === 'model3d';
     const folder = sanitizeFolder(input.folder) || 'lumen-eyewear';
-    const publicId = buildPublicIdStem(input.filename);
+    const stem = buildPublicIdStem(input.filename);
+    // Cloudinary raw assets keep their extension in public_id and are served
+    // byte-for-byte without image transformation.
+    const publicId = isModel ? `${stem}${MODEL3D_FILE_EXTENSION}` : stem;
 
     const response = await new Promise<Partial<UploadApiResponse>>((resolve, reject) => {
       const stream = this.client.uploader.upload_stream(
         {
           folder,
           public_id: publicId,
-          resource_type: 'image',
+          resource_type: isModel ? 'raw' : 'image',
           overwrite: false,
           unique_filename: false,
           use_filename: false,
@@ -242,6 +248,13 @@ export class CloudinaryMediaStorageProvider implements MediaStorageProvider {
       );
     }
 
+    if (isModel && !storageKey.toLowerCase().endsWith(MODEL3D_FILE_EXTENSION)) {
+      throw new ApiError(
+        'Cloudinary raw model upload must keep the .glb extension in public_id.',
+        502
+      );
+    }
+
     const width =
       typeof response.width === 'number' && Number.isInteger(response.width) && response.width > 0
         ? response.width
@@ -261,13 +274,17 @@ export class CloudinaryMediaStorageProvider implements MediaStorageProvider {
     };
   }
 
-  async delete(storageKey: string): Promise<void> {
+  async delete(storageKey: string, options?: MediaDeleteOptions): Promise<void> {
     if (!this.credentials) return;
     const trimmed = storageKey.trim();
     if (!trimmed || trimmed.includes('\0') || trimmed.includes('..')) return;
 
+    const isModel =
+      options?.assetType === 'model3d' ||
+      (options?.assetType === undefined &&
+        trimmed.toLowerCase().endsWith(MODEL3D_FILE_EXTENSION));
     const result = await this.client.uploader.destroy(trimmed, {
-      resource_type: 'image',
+      resource_type: isModel ? 'raw' : 'image',
       invalidate: true,
     });
 

@@ -1,5 +1,23 @@
 import { randomBytes } from 'node:crypto';
 import { ApiError } from '@/lib/api/errors';
+import {
+  isAllowedModel3dMime,
+  MAX_MODEL3D_BYTES,
+  MODEL3D_FILE_EXTENSION,
+  MODEL3D_MIME_TYPE,
+  validateGlb,
+} from '@/lib/model3d/glb';
+
+export {
+  isAllowedModel3dMime,
+  isGlbFilename,
+  MAX_MODEL3D_BYTES,
+  MAX_MODEL3D_REFERENCE_IMAGES,
+  MODEL3D_FILE_EXTENSION,
+  MODEL3D_MIME_TYPE,
+  sanitizeGlbFilename,
+  validateGlb,
+} from '@/lib/model3d/glb';
 
 export const ALLOWED_PRODUCT_IMAGE_TYPES = [
   'image/jpeg',
@@ -10,6 +28,10 @@ export const ALLOWED_PRODUCT_IMAGE_TYPES = [
 
 export type AllowedProductImageMime = (typeof ALLOWED_PRODUCT_IMAGE_TYPES)[number];
 
+export type AllowedMediaMime = AllowedProductImageMime | typeof MODEL3D_MIME_TYPE;
+
+export type MediaAssetType = 'image' | 'model3d';
+
 export const MAX_PRODUCT_IMAGE_BYTES = 8 * 1024 * 1024; // 8 MB per image
 export const MAX_UPLOAD_FILES_PER_REQUEST = 10;
 
@@ -19,8 +41,10 @@ export const MEDIA_PROVIDER_UNCONFIGURED_MESSAGE =
 export interface MediaUploadInput {
   buffer: Buffer;
   filename: string;
-  contentType: AllowedProductImageMime;
+  contentType: AllowedMediaMime;
   folder: string;
+  /** Selects Cloudinary delivery semantics; defaults to 'image'. */
+  assetType?: MediaAssetType;
 }
 
 export interface MediaUploadResult {
@@ -30,8 +54,12 @@ export interface MediaUploadResult {
   height?: number;
 }
 
+export interface MediaDeleteOptions {
+  assetType?: MediaAssetType;
+}
+
 /**
- * Provider-independent image storage boundary.
+ * Provider-independent media storage boundary (images + 3D GLB models).
  * Concrete adapters (Cloudinary, ImageKit, S3/R2, Vercel Blob) implement this
  * interface without changing admin API routes or MongoDB schemas.
  */
@@ -39,7 +67,7 @@ export interface MediaStorageProvider {
   readonly providerName: string;
   readonly isConfigured: boolean;
   upload(input: MediaUploadInput): Promise<MediaUploadResult>;
-  delete(storageKey: string): Promise<void>;
+  delete(storageKey: string, options?: MediaDeleteOptions): Promise<void>;
 }
 
 export class UnconfiguredMediaStorageProvider implements MediaStorageProvider {
@@ -128,6 +156,21 @@ export function buildProductMediaFolder(productId: string, swatchId?: string): s
     return `lumen-eyewear/products/${safeProduct}/swatches/${safeSwatch}`;
   }
   return `lumen-eyewear/products/${safeProduct}/gallery`;
+}
+
+/** Folder for a product- or swatch-scoped 3D GLB asset. */
+export function buildProductModel3dFolder(productId: string, swatchId?: string): string {
+  const safeProduct = productId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) || 'product';
+  if (swatchId) {
+    const safeSwatch = swatchId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80) || 'swatch';
+    return `lumen-eyewear/products/${safeProduct}/swatches/${safeSwatch}/model3d`;
+  }
+  return `lumen-eyewear/products/${safeProduct}/model3d`;
+}
+
+/** Folder for reference photos attached to a product- or swatch-scoped 3D model. */
+export function buildProductModel3dReferenceFolder(productId: string, swatchId?: string): string {
+  return `${buildProductModel3dFolder(productId, swatchId)}/references`;
 }
 
 let explicitProvider: MediaStorageProvider | null = null;

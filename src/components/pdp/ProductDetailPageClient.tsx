@@ -439,6 +439,7 @@ export function ProductDetailPageClient({
                   selectedLensTint={selectedLensTint}
                   isFavorite={isFavorite}
                   onToggleFavorite={() => toggleFavorite(displayProduct.id)}
+                  onSelectSwatch={handleSelectSwatch}
                 />
               </div>
 

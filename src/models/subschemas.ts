@@ -15,6 +15,12 @@ import { QUICK_SELECT_OPTION_IDS } from '@/lib/quickViewPricing';
 import { SHIPPING_METHODS } from '@/lib/checkout';
 import { sanitizeImageUrl } from '@/lib/urlSafety';
 import { OPTION_CODE_REGEX } from '@/types/customization';
+import {
+  FRAME_FINISHES,
+  GLASSES_FRAME_SHAPES,
+  resolveGlassesConfig,
+  type ResolvedGlassesConfig,
+} from '@/lib/eyewear3d/types';
 import type {
   CheckoutContactInfo,
   CheckoutShippingAddress,
@@ -36,6 +42,9 @@ import type {
   ProductCustomizationRecommendedUpgrades,
   ProductCustomizationSettings,
   ProductImageAsset,
+  ProductModel3d,
+  ProductModel3dAsset,
+  ProductModel3dReferenceImage,
   ProductRelatedProductsConfig,
   ShippingMethodId,
 } from '@/types/eyewear';
@@ -193,8 +202,145 @@ export const ProductImageAssetSchema = new Schema<StoredProductImageAsset>(
   { _id: false }
 );
 
-export interface StoredFrameSwatch extends Omit<FrameSwatch, 'images'> {
+export interface StoredModel3dAsset extends Omit<ProductModel3dAsset, 'createdAt'> {
+  storageKey: string;
+  createdAt: Date;
+}
+
+export interface StoredModel3dReferenceImage extends Omit<ProductModel3dReferenceImage, 'createdAt'> {
+  storageKey?: string;
+  createdAt: Date;
+}
+
+export interface StoredProductModel3d extends Omit<ProductModel3d, 'asset' | 'referenceImages' | 'createdAt' | 'updatedAt'> {
+  asset: StoredModel3dAsset;
+  referenceImages: StoredModel3dReferenceImage[];
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const Model3dConfigSchema = new Schema<ResolvedGlassesConfig>(
+  {
+    frameShape: { type: String, required: true, enum: [...GLASSES_FRAME_SHAPES] },
+    frameWidthMm: { type: Number, required: true, min: 100, max: 190 },
+    lensWidthMm: { type: Number, required: true, min: 30, max: 70 },
+    lensHeightMm: { type: Number, required: true, min: 20, max: 60 },
+    bridgeWidthMm: { type: Number, required: true, min: 10, max: 30 },
+    templeLengthMm: { type: Number, required: true, min: 100, max: 160 },
+    frameThicknessMm: { type: Number, required: true, min: 1.5, max: 8 },
+    frameColor: { type: String, required: true, trim: true, match: [HEX_COLOR_REGEX, 'Frame colour must be #RRGGBB.'] },
+    frameFinish: { type: String, required: true, enum: [...FRAME_FINISHES] },
+    lensTint: { type: String, required: true, trim: true, match: [HEX_COLOR_REGEX, 'Lens tint must be #RRGGBB.'] },
+    lensTransparency: { type: Number, required: true, min: 0, max: 1 },
+  },
+  { _id: false }
+);
+
+Model3dConfigSchema.pre('validate', function () {
+  try {
+    const resolved = resolveGlassesConfig(this.toObject());
+    this.set(resolved);
+  } catch (error) {
+    throw new Error(
+      error instanceof Error ? `Invalid 3D model config: ${error.message}` : 'Invalid 3D model config.'
+    );
+  }
+});
+
+const Model3dAssetSchema = new Schema<StoredModel3dAsset>(
+  {
+    url: {
+      type: String,
+      required: true,
+      trim: true,
+      validate: {
+        validator: isValidSafeImageUrl,
+        message: '3D model URL must use http(s) or a root-relative path.',
+      },
+    },
+    storageKey: { type: String, required: true, trim: true },
+    mimeType: { type: String, required: true, trim: true, lowercase: true, default: 'model/gltf-binary' },
+    fileSize: { type: Number, required: true, min: 1 },
+    provider: { type: String, required: true, enum: [...PRODUCT_IMAGE_PROVIDER_ENUM] },
+    createdAt: { type: Date, required: true, default: Date.now },
+  },
+  { _id: false }
+);
+
+const Model3dReferenceImageSchema = new Schema<StoredModel3dReferenceImage>(
+  {
+    id: { type: String, required: true, trim: true },
+    url: {
+      type: String,
+      required: true,
+      trim: true,
+      validate: {
+        validator: isValidRequiredSafeImageUrl,
+        message: 'Reference photo URL must use http(s) or a root-relative path.',
+      },
+    },
+    source: { type: String, required: true, enum: ['gallery', 'upload'] },
+    galleryAssetId: { type: String, trim: true },
+    storageKey: { type: String, trim: true },
+    angle: { type: String, enum: [...EYEWEAR_IMAGE_ANGLE_ENUM] },
+    alt: { type: String, trim: true, maxlength: 240 },
+    createdAt: { type: Date, required: true, default: Date.now },
+  },
+  { _id: false }
+);
+
+export const ProductModel3dSchema = new Schema<StoredProductModel3d>(
+  {
+    enabled: { type: Boolean, required: true, default: true },
+    shape: { type: String, required: true, enum: [...GLASSES_FRAME_SHAPES] },
+    config: { type: Model3dConfigSchema, required: true },
+    asset: { type: Model3dAssetSchema, required: true },
+    modelVersion: { type: Number, required: true, min: 1, default: 1 },
+    generatorVersion: { type: Number, required: true, min: 1, default: 1 },
+    referenceImages: { type: [Model3dReferenceImageSchema], default: [] },
+    createdAt: { type: Date, required: true, default: Date.now },
+    updatedAt: { type: Date, required: true, default: Date.now },
+  },
+  { _id: false }
+);
+
+ProductModel3dSchema.pre('validate', function () {
+  if (this.config) {
+    try {
+      const rawConfig =
+        typeof (this.config as unknown as { toObject?: () => ResolvedGlassesConfig }).toObject === 'function'
+          ? (this.config as unknown as { toObject: () => ResolvedGlassesConfig }).toObject()
+          : this.config;
+      const resolved = resolveGlassesConfig(rawConfig);
+      this.shape = resolved.frameShape;
+      this.set('config', resolved);
+    } catch (error) {
+      throw new Error(
+        error instanceof Error ? `Invalid 3D model config: ${error.message}` : 'Invalid 3D model config.'
+      );
+    }
+  }
+  const refs = Array.isArray(this.referenceImages) ? this.referenceImages : [];
+  const seen = new Set<string>();
+  const galleryRefs = new Set<string>();
+  for (const ref of refs) {
+    if (seen.has(ref.id)) {
+      throw new Error(`Duplicate 3D reference photo id "${ref.id}".`);
+    }
+    seen.add(ref.id);
+    if (ref.source === 'gallery' && ref.galleryAssetId) {
+      if (galleryRefs.has(ref.galleryAssetId)) {
+        throw new Error(`Duplicate gallery reference photo "${ref.galleryAssetId}".`);
+      }
+      galleryRefs.add(ref.galleryAssetId);
+    }
+  }
+});
+
+export interface StoredFrameSwatch extends Omit<FrameSwatch, 'images' | 'model3d'> {
   images?: StoredProductImageAsset[];
+  /** Persisted models carry a `storageKey`; DTO-typed fixtures may omit it. */
+  model3d?: StoredProductModel3d | ProductModel3d;
 }
 
 export const FrameSwatchSchema = new Schema<StoredFrameSwatch>(
@@ -278,6 +424,10 @@ export const FrameSwatchSchema = new Schema<StoredFrameSwatch>(
         validator: isValidSafeImageUrl,
         message: 'Swatch coverImageUrl must be a valid http(s) URL or root-relative / path.',
       },
+    },
+    model3d: {
+      type: ProductModel3dSchema,
+      default: undefined,
     },
   },
   { _id: false }

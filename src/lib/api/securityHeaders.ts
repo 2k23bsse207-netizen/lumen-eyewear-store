@@ -69,9 +69,11 @@ export function buildContentSecurityPolicy(
   const frameAncestors = allowPreview
     ? `frame-ancestors 'self' ${AI_STUDIO_PREVIEW_ORIGINS.join(' ')}`
     : "frame-ancestors 'none'";
+  // 'wasm-unsafe-eval' is narrowly required by the self-hosted MediaPipe
+  // try-on runtime; it does not enable JS eval().
   const scriptSrc = isProd
-    ? "script-src 'self' 'unsafe-inline'"
-    : "script-src 'self' 'unsafe-inline' 'unsafe-eval'";
+    ? "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'"
+    : "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'";
 
   return [
     "default-src 'self'",
@@ -110,7 +112,8 @@ export function getGlobalSecurityHeaders(
     { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' },
     {
       key: 'Permissions-Policy',
-      value: 'camera=(), microphone=(), geolocation=(), browsing-topics=()',
+      // Camera is used only by the customer's explicit virtual try-on action.
+      value: 'camera=(self), microphone=(), geolocation=(), browsing-topics=()',
     }
   );
 

@@ -1,4 +1,8 @@
 import type { CustomizationGroup } from '@/types/customization';
+import type {
+  GlassesFrameShape,
+  ResolvedGlassesConfig,
+} from '@/lib/eyewear3d/types';
 
 export type FrameShape =
   | 'square'
@@ -41,6 +45,36 @@ export interface ProductImageAsset {
   fileSize?: number;
 }
 
+export interface ProductModel3dAsset {
+  url: string;
+  mimeType: string;
+  fileSize: number;
+  provider: ProductImageProvider;
+  createdAt: string;
+}
+
+export interface ProductModel3dReferenceImage {
+  id: string;
+  url: string;
+  source: 'gallery' | 'upload';
+  galleryAssetId?: string;
+  angle?: EyewearImageAngle;
+  alt?: string;
+  createdAt: string;
+}
+
+export interface ProductModel3d {
+  enabled: boolean;
+  shape: GlassesFrameShape;
+  config: ResolvedGlassesConfig;
+  asset: ProductModel3dAsset;
+  modelVersion: number;
+  generatorVersion: number;
+  referenceImages: ProductModel3dReferenceImage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface FrameSwatch {
   id: string;
   name: string;
@@ -62,6 +96,8 @@ export interface FrameSwatch {
   images?: ProductImageAsset[];
   coverImageId?: string;
   coverImageUrl?: string;
+  /** Optional variant-specific 3D model override (defaults to product model). */
+  model3d?: ProductModel3d;
 }
 
 export interface FrameSpecifications {
@@ -143,6 +179,8 @@ export interface EyewearProduct {
   galleryImages?: ProductImageAsset[];
   customizationSettings?: ProductCustomizationSettings;
   relatedProductsConfig?: ProductRelatedProductsConfig;
+  /** Shared product-level 3D model; variants may override with `swatch.model3d`. */
+  model3d?: ProductModel3d;
 }
 
 export interface EyeRxValues {

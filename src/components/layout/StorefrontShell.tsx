@@ -26,6 +26,7 @@ import { Footer } from '@/components/layout/Footer';
 import { CartDrawer } from '@/components/ui/CartDrawer';
 import { QuickViewModal } from '@/components/ui/QuickViewModal';
 import { InfoModal } from '@/components/ui/InfoModal';
+import { resolveProductViewerModel } from '@/lib/eyewear3d/viewerModel';
 
 const TopAnnouncementBarSlot = memo(function TopAnnouncementBarSlot({
   promotion,
@@ -130,15 +131,27 @@ const HeaderSlot = memo(function HeaderSlot({
     maxPrice !== null ||
     favoritesOnly;
 
-  const firstBestSellerRef = useRef<EyewearProduct | undefined>(undefined);
-  firstBestSellerRef.current = liveHolidayBestSellers[0];
+  const tryOnTargetRef = useRef<{
+    product: EyewearProduct;
+    swatch: EyewearProduct['swatches'][number];
+  } | null>(null);
+  tryOnTargetRef.current = null;
+  for (const product of liveHolidayBestSellers) {
+    const swatch = product.swatches.find(
+      (candidate) => resolveProductViewerModel(product, candidate) !== null
+    );
+    if (swatch) {
+      tryOnTargetRef.current = { product, swatch };
+      break;
+    }
+  }
 
   const handleOpenTryOn = useCallback(() => {
-    const firstFrame = firstBestSellerRef.current;
-    if (!firstFrame) return;
+    const target = tryOnTargetRef.current;
+    if (!target) return;
     setQuickViewState({
-      product: firstFrame,
-      swatch: firstFrame.swatches[0],
+      product: target.product,
+      swatch: target.swatch,
       startTryOn: true,
     });
   }, [setQuickViewState]);

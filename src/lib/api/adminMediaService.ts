@@ -115,12 +115,31 @@ export interface AdminMediaDeps extends AuthDeps {
   invalidateCatalogCache?: () => void;
 }
 
+export interface Model3dStorageKeySource {
+  asset?: object | null;
+  referenceImages?: ReadonlyArray<object> | null;
+}
+
+function addModel3dStorageKeys(target: Set<string>, model: Model3dStorageKeySource | null | undefined): void {
+  if (!model) return;
+  const assetKey = (model.asset as { storageKey?: unknown } | null | undefined)?.storageKey;
+  if (typeof assetKey === 'string' && assetKey.trim()) target.add(assetKey.trim());
+  for (const ref of model.referenceImages ?? []) {
+    const refKey = (ref as { storageKey?: unknown } | null | undefined)?.storageKey;
+    if (typeof refKey === 'string' && refKey.trim()) {
+      target.add(refKey.trim());
+    }
+  }
+}
+
 /** Extracts all non-empty server `storageKey`s from a raw product document. */
 export function collectProductStorageKeys(product: {
   galleryImages?: ReadonlyArray<{ storageKey?: string | null }>;
   swatches?: ReadonlyArray<{
     images?: ReadonlyArray<{ storageKey?: string | null }>;
+    model3d?: Model3dStorageKeySource | null;
   }>;
+  model3d?: Model3dStorageKeySource | null;
 }): string[] {
   const keys = new Set<string>();
   for (const img of product.galleryImages ?? []) {
@@ -128,12 +147,14 @@ export function collectProductStorageKeys(product: {
       keys.add(img.storageKey.trim());
     }
   }
+  addModel3dStorageKeys(keys, product.model3d);
   for (const sw of product.swatches ?? []) {
     for (const img of sw.images ?? []) {
       if (typeof img.storageKey === 'string' && img.storageKey.trim()) {
         keys.add(img.storageKey.trim());
       }
     }
+    addModel3dStorageKeys(keys, sw.model3d);
   }
   return Array.from(keys);
 }
@@ -264,7 +285,7 @@ async function recordMediaAudit(
 type ProductIdContext = { params: Promise<{ id: string }> };
 type ProductAssetContext = { params: Promise<{ id: string; assetId: string }> };
 
-function parseOptionalSwatchId(raw: FormDataEntryValue | string | null | undefined): string | undefined {
+export function parseOptionalSwatchId(raw: FormDataEntryValue | string | null | undefined): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   if (!trimmed) return undefined;

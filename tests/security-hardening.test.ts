@@ -519,7 +519,7 @@ describe('Security Hardening Stage 1: Security headers & API Cache-Control', () 
     assert.equal(devMap.get('X-Frame-Options'), 'DENY');
     assert.equal(devMap.get('X-Content-Type-Options'), 'nosniff');
     assert.equal(devMap.get('Referrer-Policy'), 'strict-origin-when-cross-origin');
-    assert.match(devMap.get('Permissions-Policy') ?? '', /camera=\(\)/);
+    assert.match(devMap.get('Permissions-Policy') ?? '', /camera=\(self\)/);
     assert.equal(devMap.has('Strict-Transport-Security'), false);
 
     assert.match(
@@ -531,6 +531,7 @@ describe('Security Hardening Stage 1: Security headers & API Cache-Control', () 
     assert.match(prodCsp, /frame-ancestors 'none'/);
     assert.match(prodCsp, /object-src 'none'/);
     assert.ok(!prodCsp.includes("'unsafe-eval'"));
+    assert.match(prodCsp, /'wasm-unsafe-eval'/);
     assert.match(buildContentSecurityPolicy(false), /'unsafe-eval'/);
   });
 
@@ -593,7 +594,7 @@ describe('Security Hardening Stage 1: Security headers & API Cache-Control', () 
       assert.equal(prodMap.get('X-Frame-Options'), 'DENY');
       assert.equal(prodMap.get('X-Content-Type-Options'), 'nosniff');
       assert.equal(prodMap.get('Referrer-Policy'), 'strict-origin-when-cross-origin');
-      assert.match(prodMap.get('Permissions-Policy') ?? '', /camera=\(\)/);
+      assert.match(prodMap.get('Permissions-Policy') ?? '', /camera=\(self\)/);
       assert.match(prodMap.get('Strict-Transport-Security') ?? '', /max-age=63072000/);
       const csp = prodMap.get('Content-Security-Policy') ?? '';
       assert.match(csp, /frame-ancestors 'none'/);
@@ -608,7 +609,7 @@ describe('Security Hardening Stage 1: Security headers & API Cache-Control', () 
     assert.equal(normalDevMap.get('X-Frame-Options'), 'DENY');
     assert.equal(normalDevMap.get('X-Content-Type-Options'), 'nosniff');
     assert.equal(normalDevMap.get('Referrer-Policy'), 'strict-origin-when-cross-origin');
-    assert.match(normalDevMap.get('Permissions-Policy') ?? '', /camera=\(\)/);
+    assert.match(normalDevMap.get('Permissions-Policy') ?? '', /camera=\(self\)/);
     assert.equal(normalDevMap.has('Strict-Transport-Security'), false);
     assert.match(
       normalDevMap.get('Content-Security-Policy') ?? '',
@@ -622,7 +623,7 @@ describe('Security Hardening Stage 1: Security headers & API Cache-Control', () 
     assert.equal(previewMap.has('X-Frame-Options'), false);
     assert.equal(previewMap.get('X-Content-Type-Options'), 'nosniff');
     assert.equal(previewMap.get('Referrer-Policy'), 'strict-origin-when-cross-origin');
-    assert.match(previewMap.get('Permissions-Policy') ?? '', /camera=\(\)/);
+    assert.match(previewMap.get('Permissions-Policy') ?? '', /camera=\(self\)/);
     assert.equal(previewMap.has('Strict-Transport-Security'), false);
 
     const previewCsp = previewMap.get('Content-Security-Policy') ?? '';

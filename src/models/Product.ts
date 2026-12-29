@@ -8,9 +8,11 @@ import {
   LENS_TINT_ENUM,
   ProductCustomizationSettingsSchema,
   ProductImageAssetSchema,
+  ProductModel3dSchema,
   ProductRelatedProductsConfigSchema,
   type StoredFrameSwatch,
   type StoredProductImageAsset,
+  type StoredProductModel3d,
 } from '@/models/subschemas';
 import type {
   FrameShape,
@@ -55,6 +57,7 @@ export interface IProduct {
   reviewCount: number;
   customizationSettings?: ProductCustomizationSettings;
   relatedProductsConfig?: ProductRelatedProductsConfig;
+  model3d?: StoredProductModel3d;
   createdAt?: Date;
   updatedAt?: Date;
 }
@@ -234,6 +237,10 @@ const productSchema = new Schema<IProduct>(
     },
     relatedProductsConfig: {
       type: ProductRelatedProductsConfigSchema,
+      default: undefined,
+    },
+    model3d: {
+      type: ProductModel3dSchema,
       default: undefined,
     },
   },

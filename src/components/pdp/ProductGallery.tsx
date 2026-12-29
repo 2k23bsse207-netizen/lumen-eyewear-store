@@ -1,7 +1,8 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { Box, Heart, Maximize2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import dynamic from 'next/dynamic';
+import { Box, Heart, Image as ImageIcon, Maximize2, ScanFace } from 'lucide-react';
 import {
   EyewearProduct,
   FrameSwatch,
@@ -15,8 +16,37 @@ import {
   type StorefrontGalleryImage,
   type StorefrontGalleryImageSource,
 } from '@/lib/productMedia';
+import { resolveProductViewerModel } from '@/lib/eyewear3d/viewerModel';
 
-export type GalleryViewId = 'front' | 'angled' | 'side' | 'tryon' | 'case';
+// Three.js and the customer GLB viewer stay out of the initial storefront
+// bundle; the chunk is fetched only when the shopper opens 3D View.
+const Product3DViewer = dynamic(() => import('@/components/pdp/Product3DViewer'), {
+  ssr: false,
+  loading: () => (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex h-[300px] w-full items-center justify-center gap-2 rounded-xl border border-[#CBE6EE] bg-[#F3F8F9] text-xs font-medium text-[#054A50] sm:h-[360px] lg:h-[400px]"
+    >
+      <span
+        aria-hidden="true"
+        className="h-4 w-4 animate-spin rounded-full border-2 border-[#CBE6EE] border-t-[#054A50] motion-reduce:animate-none"
+      />
+      Loading 3D viewer…
+    </div>
+  ),
+});
+
+// Camera, MediaPipe tracking, and the try-on scene are fetched only after the
+// shopper explicitly opens Try On.
+const VirtualTryOnModal = dynamic(
+  () => import('@/components/pdp/VirtualTryOnModal'),
+  { ssr: false }
+);
+
+export type GalleryViewId = 'front' | 'angled' | 'side' | 'case';
+
+const VIEWER_SLIDE_ID = 'viewer-3d';
 
 interface ProductGalleryProps {
   product: EyewearProduct;
@@ -26,13 +56,14 @@ interface ProductGalleryProps {
   selectedLensTint: LensTintType;
   isFavorite: boolean;
   onToggleFavorite: () => void;
+  /** Lets the try-on modal switch frame colours to another usable variant. */
+  onSelectSwatch?: (swatch: FrameSwatch) => void;
 }
 
 const SVG_THUMBNAILS: { id: GalleryViewId; label: string }[] = [
   { id: 'front', label: 'Front View' },
   { id: 'angled', label: '3/4 Studio' },
   { id: 'side', label: 'Side Profile' },
-  { id: 'tryon', label: '3D Try-On' },
   { id: 'case', label: 'With Case' },
 ];
 
@@ -49,6 +80,11 @@ type GallerySlide =
       id: GalleryViewId;
       label: string;
       view: GalleryViewId;
+    }
+  | {
+      kind: 'viewer';
+      id: typeof VIEWER_SLIDE_ID;
+      label: string;
     };
 
 export function ProductGallery({
@@ -58,9 +94,17 @@ export function ProductGallery({
   selectedLensTint,
   isFavorite,
   onToggleFavorite,
+  onSelectSwatch,
 }: ProductGalleryProps) {
   const [activeSlideId, setActiveSlideId] = useState<string | null>(null);
   const [failedUrls, setFailedUrls] = useState<Record<string, true>>({});
+  const [tryOnOpen, setTryOnOpen] = useState(false);
+
+  const viewerModel = useMemo(
+    () => resolveProductViewerModel(product, selectedSwatch),
+    [product, selectedSwatch]
+  );
+  const hasViewerSlide = Boolean(viewerModel);
 
   const galleryResolution = useMemo(
     () =>
@@ -84,45 +128,60 @@ export function ProductGallery({
   }, [galleryResolution, failedUrls]);
 
   const slides: GallerySlide[] = useMemo(() => {
-    if (usablePhotoEntries.length === 0) {
-      return SVG_THUMBNAILS.map((t) => ({
-        kind: 'svg',
-        id: t.id,
-        label: t.label,
-        view: t.id,
-      }));
+    const baseSlides: GallerySlide[] =
+      usablePhotoEntries.length === 0
+        ? SVG_THUMBNAILS.map((t) => ({
+            kind: 'svg' as const,
+            id: t.id,
+            label: t.label,
+            view: t.id,
+          }))
+        : usablePhotoEntries.map((entry, index) => ({
+            kind: 'photo' as const,
+            id: `photo-${entry.source}-${entry.asset.id}`,
+            label: formatEyewearAngleLabel(entry.asset.angle, index),
+            asset: entry.asset,
+            source: entry.source,
+          }));
+
+    if (hasViewerSlide) {
+      baseSlides.push({
+        kind: 'viewer',
+        id: VIEWER_SLIDE_ID,
+        label: '3D View',
+      });
     }
+    return baseSlides;
+  }, [usablePhotoEntries, hasViewerSlide]);
 
-    const photoSlides: GallerySlide[] = usablePhotoEntries.map((entry, index) => ({
-      kind: 'photo',
-      id: `photo-${entry.source}-${entry.asset.id}`,
-      label: formatEyewearAngleLabel(entry.asset.angle, index),
-      asset: entry.asset,
-      source: entry.source,
-    }));
-
-    photoSlides.push({
-      kind: 'svg',
-      id: 'tryon',
-      label: '3D Try-On',
-      view: 'tryon',
-    });
-
-    return photoSlides;
-  }, [usablePhotoEntries]);
+  const hasViewerSlideRef = useRef(hasViewerSlide);
+  hasViewerSlideRef.current = hasViewerSlide;
 
   useEffect(() => {
     setFailedUrls({});
+    setActiveSlideId(null);
   }, [product.id]);
 
   const galleryResetKey = hasSelectedVariant ? selectedSwatch.id : 'main';
+  // Switching variants keeps the viewer open when the new variant also has a
+  // usable model so the model updates in place without remounting.
   useEffect(() => {
-    setActiveSlideId(null);
-  }, [product.id, galleryResetKey]);
+    setActiveSlideId((current) =>
+      current === VIEWER_SLIDE_ID && hasViewerSlideRef.current ? current : null
+    );
+  }, [galleryResetKey]);
 
-  const activeSlide =
-    slides.find((s) => s.id === activeSlideId) || slides[0];
-  const isTryOnActive = activeSlide.id === 'tryon';
+  useEffect(() => {
+    setActiveSlideId((current) =>
+      !hasViewerSlide && current === VIEWER_SLIDE_ID ? null : current
+    );
+    if (!hasViewerSlide) setTryOnOpen(false);
+  }, [hasViewerSlide]);
+
+  const activeSlide = slides.find((s) => s.id === activeSlideId) || slides[0];
+  const isViewerActive = activeSlide.kind === 'viewer';
+  const backToPhotosSlideId =
+    slides.find((slide) => slide.kind !== 'viewer')?.id ?? slides[0].id;
 
   const markImageFailed = (url: string) => {
     setFailedUrls((prev) => (prev[url] ? prev : { ...prev, [url]: true }));
@@ -184,49 +243,6 @@ export function ProductGallery({
     </svg>
   );
 
-  const renderTryOn = (compact = false) => (
-    <div
-      className={`relative rounded-full bg-white shadow-inner flex items-center justify-center overflow-hidden border-4 border-white ${
-        compact ? 'w-14 h-14' : 'w-64 h-64 sm:w-72 sm:h-72 mx-auto'
-      }`}
-    >
-      <svg viewBox="0 0 180 180" className="w-full h-full">
-        <rect width="180" height="180" fill="#EDF4F7" />
-        <path d="M 40,180 C 44,142 66,132 90,132 C 114,132 136,142 140,180 Z" fill="#054A50" />
-        <rect x="78" y="114" width="24" height="24" rx="8" fill="#E8B99B" />
-        <path
-          d="M 55,82 C 55,50 70,38 90,38 C 110,38 125,50 125,82 C 125,112 108,126 90,126 C 72,126 55,112 55,82 Z"
-          fill="#E8B99B"
-        />
-        <path
-          d="M 52,72 C 52,40 70,28 90,28 C 110,28 128,40 128,72 C 122,55 108,48 90,52 C 72,48 58,55 52,72 Z"
-          fill="#2D221E"
-        />
-        <circle cx="72" cy="80" r="2.5" fill="#1F2937" />
-        <circle cx="108" cy="80" r="2.5" fill="#1F2937" />
-        <path
-          d="M 78,104 Q 90,112 102,104"
-          stroke="#9F5347"
-          strokeWidth="2.5"
-          fill="none"
-          strokeLinecap="round"
-        />
-      </svg>
-      <div
-        className={`absolute inset-x-0 top-[42%] -translate-y-1/2 pointer-events-none ${
-          compact ? 'px-2' : 'px-8'
-        }`}
-      >
-        <EyewearFrameSVG
-          shape={product.shape}
-          swatch={selectedSwatch}
-          lensType={selectedLensTint}
-          variant="front"
-        />
-      </div>
-    </div>
-  );
-
   const renderSvgView = (view: GalleryViewId, compact = false) => {
     switch (view) {
       case 'front':
@@ -251,8 +267,6 @@ export function ProductGallery({
         );
       case 'side':
         return renderSideProfile(compact);
-      case 'tryon':
-        return renderTryOn(compact);
       case 'case':
         return renderCaseView(compact);
     }
@@ -280,12 +294,47 @@ export function ProductGallery({
       );
     }
 
+    if (slide.kind === 'viewer') {
+      if (compact) {
+        return (
+          <span
+            aria-hidden="true"
+            className="relative flex h-full w-full items-center justify-center rounded-lg bg-[radial-gradient(120%_90%_at_50%_20%,#FFFFFF_0%,#F1F8FA_48%,#E3F2F6_100%)] text-[#054A50]"
+          >
+            <Box className="h-6 w-6" />
+            <span className="absolute right-0.5 top-0.5 rounded bg-[#054A50] px-1 text-[8px] font-bold leading-[13px] tracking-wide text-white">
+              3D
+            </span>
+          </span>
+        );
+      }
+      if (!viewerModel) return null;
+      return (
+        <div className="w-full max-w-[560px]" data-gallery-viewer="3d">
+          <Product3DViewer
+            key={product.id}
+            model={viewerModel.model}
+            source={viewerModel.source}
+            frameColorOverride={viewerModel.frameColorOverride}
+            productName={product.name}
+            swatchName={selectedSwatch.name}
+            onClose={() => setActiveSlideId(backToPhotosSlideId)}
+          />
+        </div>
+      );
+    }
+
     return renderSvgView(slide.view, compact);
   };
 
   return (
     <div className="space-y-4">
-      <div className="relative rounded-2xl bg-gradient-to-b from-[#EDF6F9] to-[#F7FAFB] border border-gray-200/80 min-h-[320px] sm:min-h-[420px] lg:min-h-[470px] flex flex-col justify-between p-6 sm:p-8">
+      <div
+        data-gallery-active={activeSlide.kind}
+        className={`relative rounded-2xl bg-gradient-to-b from-[#EDF6F9] to-[#F7FAFB] border border-gray-200/80 min-h-[320px] sm:min-h-[420px] lg:min-h-[470px] flex flex-col justify-between ${
+          isViewerActive ? 'p-3 sm:p-6' : 'p-6 sm:p-8'
+        }`}
+      >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs">
             {product.badge && (
@@ -310,7 +359,13 @@ export function ProductGallery({
           </button>
         </div>
 
-        <div className="my-auto py-6 flex items-center justify-center">
+        <div
+          className={
+            isViewerActive
+              ? 'my-3 flex w-full items-center justify-center'
+              : 'my-auto py-6 flex items-center justify-center'
+          }
+        >
           {renderSlideContent(activeSlide, false)}
         </div>
 
@@ -328,20 +383,42 @@ export function ProductGallery({
             </span>
           </span>
 
-          <button
-            type="button"
-            onClick={() =>
-              setActiveSlideId(isTryOnActive ? slides[0].id : 'tryon')
-            }
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap ${
-              isTryOnActive
-                ? 'bg-[#054A50] text-white border-[#054A50]'
-                : 'bg-white text-gray-800 border-gray-300 hover:border-[#054A50] hover:text-[#054A50]'
-            }`}
-          >
-            <Box className="w-3.5 h-3.5" />
-            <span>{isTryOnActive ? 'Exit 3D Try-On' : '3D Try-On'}</span>
-          </button>
+          {hasViewerSlide && (
+            <div className="flex flex-wrap items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setTryOnOpen(true)}
+                aria-label="Open virtual try-on camera"
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap bg-[#054A50] text-white border-[#054A50] hover:bg-[#03373C] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#054A50] focus-visible:ring-offset-2 motion-reduce:transition-none"
+              >
+                <ScanFace className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Try On</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setActiveSlideId(
+                    isViewerActive ? backToPhotosSlideId : VIEWER_SLIDE_ID
+                  )
+                }
+                aria-label={
+                  isViewerActive ? 'Back to product photos' : 'Open 3D view'
+                }
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors cursor-pointer whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#054A50] focus-visible:ring-offset-2 motion-reduce:transition-none ${
+                  isViewerActive
+                    ? 'bg-[#054A50] text-white border-[#054A50] hover:bg-[#03373C]'
+                    : 'bg-white text-gray-800 border-gray-300 hover:border-[#054A50] hover:text-[#054A50]'
+                }`}
+              >
+                {isViewerActive ? (
+                  <ImageIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                ) : (
+                  <Box className="w-3.5 h-3.5" aria-hidden="true" />
+                )}
+                <span>{isViewerActive ? 'Back to Photos' : '3D View'}</span>
+              </button>
+            </div>
+          )}
         </div>
       </div>
 
@@ -362,8 +439,10 @@ export function ProductGallery({
               type="button"
               role="tab"
               aria-selected={isActive}
+              aria-label={slide.kind === 'viewer' ? '3D View' : undefined}
+              data-slide-kind={slide.kind}
               onClick={() => setActiveSlideId(slide.id)}
-              className={`rounded-xl border p-2 sm:p-2.5 flex flex-col items-center justify-between gap-1.5 transition-all cursor-pointer bg-white snap-start ${
+              className={`rounded-xl border p-2 sm:p-2.5 flex flex-col items-center justify-between gap-1.5 transition-all cursor-pointer bg-white snap-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#054A50] focus-visible:ring-offset-2 motion-reduce:transition-none ${
                 slides.length > 5
                   ? 'shrink-0 w-[84px] sm:w-[104px] md:w-[112px]'
                   : 'shrink-0 w-[76px] sm:w-auto sm:snap-none'
@@ -387,6 +466,15 @@ export function ProductGallery({
           );
         })}
       </div>
+
+      {tryOnOpen && viewerModel && (
+        <VirtualTryOnModal
+          product={product}
+          selectedSwatch={selectedSwatch}
+          onSelectSwatch={onSelectSwatch}
+          onClose={() => setTryOnOpen(false)}
+        />
+      )}
     </div>
   );
 }
