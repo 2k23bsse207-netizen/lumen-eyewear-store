@@ -46,11 +46,9 @@ import {
   applyOrderStatusUpdateToCompletedOrder,
   getRealtimeOrderChannel,
   getRealtimeUserChannel,
-  INVENTORY_UPDATED_EVENT,
   ORDER_STATUS_UPDATED_EVENT,
   parseOrderStatusUpdatedEvent,
   REALTIME_ADMIN_OPS_CHANNEL,
-  REALTIME_INVENTORY_CHANNEL,
   type OrderStatusUpdatedEvent,
 } from '@/lib/realtimeShared';
 import { getAllowedNextOrderStatuses } from '@/lib/orderStatus';
@@ -518,21 +516,16 @@ describe('Step 4 — Live order synchronization over Socket.IO', () => {
       assert.equal(adminEvents.length, 2);
       assert.equal(customerAApplied.length, 1);
 
-      // Inventory events MUST still route to Pusher (untouched until Step 5).
+      // Step 5 migrated inventory events to Socket.IO; Pusher must stay silent.
       await publishInventoryUpdated({
-        productId: 'prod-keep-pusher',
+        productId: 'prod-socketio-step5',
         stockTracking: 'pooled',
         availableStock: 7,
         totalStock: 7,
         reason: 'admin_adjustment',
         updatedAt: '2026-12-28T10:25:00.000Z',
       });
-      assert.equal(fakePusher.published.length, 2);
-      assert.equal(fakePusher.published[0].event, INVENTORY_UPDATED_EVENT);
-      assert.deepEqual(
-        fakePusher.published.map((m) => m.channel).sort(),
-        [REALTIME_ADMIN_OPS_CHANNEL, REALTIME_INVENTORY_CHANNEL].sort()
-      );
+      assert.equal(fakePusher.published.length, 0);
     } finally {
       adminClient?.disconnect();
       customerAClient?.disconnect();

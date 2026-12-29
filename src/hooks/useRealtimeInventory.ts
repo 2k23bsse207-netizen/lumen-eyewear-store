@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { CATALOG_PAGE_LIMIT, catalogKeys } from '@/lib/catalogKeys';
 import {
@@ -9,8 +9,8 @@ import {
 } from '@/hooks/useAdminInventory';
 import type { AdminInventoryListPayload } from '@/lib/adminInventoryShared';
 import type { Paginated } from '@/lib/api/pagination';
-import { getRealtimeClient } from '@/lib/realtime/client';
-import { acquireSharedChannel } from '@/lib/realtime/channelManager';
+import { getSocketIoClient } from '@/lib/realtime/socketClient';
+import { acquireSharedSocketRoom } from '@/lib/realtime/socketRoomManager';
 import {
   applyInventoryUpdateToAdminInventory,
   applyInventoryUpdateToCatalog,
@@ -81,70 +81,68 @@ function applyEventToCatalogCaches(
 }
 
 /**
- * Subscribes storefront views to the public `inventory-updates` channel.
+ * Subscribes storefront views to the public `inventory-updates` Socket.IO room.
  * Updates TanStack Query's catalog cache in-place so product cards, PDP,
  * Quick View, Wishlist, and Cart Drawer all reflect stock changes live.
- * Automatically re-fetches authoritative catalog data after reconnection.
+ * Automatically re-fetches authoritative catalog data strictly after the
+ * server re-authorizes the room join on reconnection.
  */
 export function useStorefrontInventoryRealtime(
   enabled = true,
   onUpdated?: (event: InventoryUpdatedEvent) => void
 ) {
   const queryClient = useQueryClient();
+  const onUpdatedRef = useRef(onUpdated);
+  onUpdatedRef.current = onUpdated;
 
   useEffect(() => {
     if (!enabled) return;
 
-    const client = getRealtimeClient();
-    if (!client) return;
+    const socket = getSocketIoClient();
+    if (!socket) return;
 
     const gate = createInventoryEventGate();
-    const { channel, release } = acquireSharedChannel(
-      client,
-      REALTIME_INVENTORY_CHANNEL
-    );
-    let hasConnectedOnce = client.connection?.state === 'connected';
-    let needsResyncOnReconnect = false;
 
     const handleInventoryUpdated = (raw: unknown) => {
       const event = parseInventoryUpdatedEvent(raw);
       if (!event || !gate.shouldApply(event)) return;
       applyEventToCatalogCaches(queryClient, event);
-      onUpdated?.(event);
+      onUpdatedRef.current?.(event);
     };
 
-    const handleStateChange = (states: { previous: string; current: string }) => {
-      if (states.current === 'connected') {
-        if (hasConnectedOnce && needsResyncOnReconnect) {
-          needsResyncOnReconnect = false;
-          gate.reset();
-          void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
-        }
-        hasConnectedOnce = true;
-      } else if (
-        states.current === 'disconnected' ||
-        states.current === 'unavailable' ||
-        states.current === 'failed'
-      ) {
-        needsResyncOnReconnect = true;
+    const handleAuthRevoked = () => {
+      // Server immediately disconnects revoked/expired sockets; do not retry-loop.
+    };
+
+    socket.on(INVENTORY_UPDATED_EVENT, handleInventoryUpdated);
+    socket.on('auth:revoked', handleAuthRevoked);
+
+    const { release } = acquireSharedSocketRoom(
+      socket,
+      REALTIME_INVENTORY_CHANNEL,
+      {
+        onJoined: ({ isReconnect }) => {
+          if (isReconnect) {
+            gate.reset();
+            void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
+          }
+        },
       }
-    };
-
-    channel.bind(INVENTORY_UPDATED_EVENT, handleInventoryUpdated);
-    client.connection.bind('state_change', handleStateChange);
+    );
 
     return () => {
-      channel.unbind(INVENTORY_UPDATED_EVENT, handleInventoryUpdated);
-      client.connection.unbind('state_change', handleStateChange);
+      socket.off(INVENTORY_UPDATED_EVENT, handleInventoryUpdated);
+      socket.off('auth:revoked', handleAuthRevoked);
       release();
     };
-  }, [enabled, onUpdated, queryClient]);
+  }, [enabled, queryClient]);
 }
 
 /**
- * Subscribes connected admin screens to `inventory.updated` on
- * `private-admin-ops`, updating Inventory tables immediately and invalidating
- * stock movement history, Products, and Analytics for authoritative totals.
+ * Subscribes connected admin screens to `inventory.updated` on Socket.IO's
+ * `private-admin-ops` room, updating Inventory tables immediately and
+ * invalidating stock movement history, Products, and Analytics for
+ * authoritative totals.
  */
 export function useAdminInventoryRealtime(enabled = true) {
   const queryClient = useQueryClient();
@@ -152,16 +150,10 @@ export function useAdminInventoryRealtime(enabled = true) {
   useEffect(() => {
     if (!enabled) return;
 
-    const client = getRealtimeClient();
-    if (!client) return;
+    const socket = getSocketIoClient();
+    if (!socket) return;
 
     const gate = createInventoryEventGate();
-    const { channel, release } = acquireSharedChannel(
-      client,
-      REALTIME_ADMIN_OPS_CHANNEL
-    );
-    let hasConnectedOnce = client.connection?.state === 'connected';
-    let needsResyncOnReconnect = false;
 
     const handleInventoryUpdated = (raw: unknown) => {
       const event = parseInventoryUpdatedEvent(raw);
@@ -178,33 +170,33 @@ export function useAdminInventoryRealtime(enabled = true) {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'analytics'] });
     };
 
-    const handleStateChange = (states: { previous: string; current: string }) => {
-      if (states.current === 'connected') {
-        if (hasConnectedOnce && needsResyncOnReconnect) {
-          needsResyncOnReconnect = false;
-          gate.reset();
-          void queryClient.invalidateQueries({ queryKey: ADMIN_INVENTORY_QUERY_KEY });
-          void queryClient.invalidateQueries({ queryKey: ADMIN_STOCK_MOVEMENTS_QUERY_KEY });
-          void queryClient.invalidateQueries({ queryKey: ['admin', 'products'] });
-          void queryClient.invalidateQueries({ queryKey: ['admin', 'analytics'] });
-          void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
-        }
-        hasConnectedOnce = true;
-      } else if (
-        states.current === 'disconnected' ||
-        states.current === 'unavailable' ||
-        states.current === 'failed'
-      ) {
-        needsResyncOnReconnect = true;
-      }
+    const handleAuthRevoked = () => {
+      // Server immediately disconnects revoked/expired sockets; do not retry-loop.
     };
 
-    channel.bind(INVENTORY_UPDATED_EVENT, handleInventoryUpdated);
-    client.connection.bind('state_change', handleStateChange);
+    socket.on(INVENTORY_UPDATED_EVENT, handleInventoryUpdated);
+    socket.on('auth:revoked', handleAuthRevoked);
+
+    const { release } = acquireSharedSocketRoom(
+      socket,
+      REALTIME_ADMIN_OPS_CHANNEL,
+      {
+        onJoined: ({ isReconnect }) => {
+          if (isReconnect) {
+            gate.reset();
+            void queryClient.invalidateQueries({ queryKey: ADMIN_INVENTORY_QUERY_KEY });
+            void queryClient.invalidateQueries({ queryKey: ADMIN_STOCK_MOVEMENTS_QUERY_KEY });
+            void queryClient.invalidateQueries({ queryKey: ['admin', 'products'] });
+            void queryClient.invalidateQueries({ queryKey: ['admin', 'analytics'] });
+            void queryClient.invalidateQueries({ queryKey: catalogKeys.all });
+          }
+        },
+      }
+    );
 
     return () => {
-      channel.unbind(INVENTORY_UPDATED_EVENT, handleInventoryUpdated);
-      client.connection.unbind('state_change', handleStateChange);
+      socket.off(INVENTORY_UPDATED_EVENT, handleInventoryUpdated);
+      socket.off('auth:revoked', handleAuthRevoked);
       release();
     };
   }, [enabled, queryClient]);

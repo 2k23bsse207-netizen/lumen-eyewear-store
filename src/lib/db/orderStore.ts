@@ -524,6 +524,13 @@ export const mongoOrderStore: OrderStore = {
         throw new ApiError('Unable to allocate a unique order number. Please retry.', 500);
       }
 
+      // Clear purchased cart items and promo code before emitting best-effort alerts/realtime events,
+      // so a cart-clear failure triggering rollback can never broadcast a phantom stock update.
+      await CartModel.updateOne(ownerCartQuery, {
+        $set: { items: [] },
+        $unset: { promoCode: '' },
+      });
+
       // Record immutable stock movement ledger entries (best-effort so order placement never fails)
       if (decrementedRecords.length > 0) {
         try {
@@ -599,12 +606,6 @@ export const mongoOrderStore: OrderStore = {
           }
         }
       }
-
-      // Clear purchased cart items and promo code only after the order is safely created
-      await CartModel.updateOne(ownerCartQuery, {
-        $set: { items: [] },
-        $unset: { promoCode: '' },
-      });
 
       const dto = toOrderDto(createdOrder, {
         productIdByObjectId: sourceIdByObjectId,

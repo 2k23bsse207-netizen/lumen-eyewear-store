@@ -1,5 +1,5 @@
+import { createHash } from 'node:crypto';
 import { formatOrderDate } from '@/lib/api/dto/format';
-import { getRealtimePublisher } from '@/lib/realtime/publisher';
 import { getSharedSocketIoPublisher } from '@/lib/realtime/socketBridge';
 import {
   ADMIN_OPS_CHANNEL,
@@ -144,14 +144,35 @@ export async function publishOrderStatusUpdated(
   );
 }
 
+const INVENTORY_SOCKET_INACTIVE_MESSAGE =
+  'Socket.IO server is inactive; inventory updates remain persisted in MongoDB.';
+
 /**
- * Publishes `inventory.updated` to the public storefront inventory channel
- * (containing zero customer or order PII) and the admin operations channel.
- * Strictly best-effort: never throws or disrupts checkout/stock operations.
+ * Resolves the single authoritative transport for inventory updates.
+ * Uses the live Socket.IO bridge exclusively (never falling back to Pusher)
+ * so inventory events cannot be double-delivered across transports.
+ */
+export function resolveInventoryRealtimePublisher(): RealtimePublisher {
+  return (
+    getSharedSocketIoPublisher() ??
+    new NoOpRealtimePublisher(INVENTORY_SOCKET_INACTIVE_MESSAGE)
+  );
+}
+
+function hashPublicInventoryEventId(rawEventId: string, productId: string, swatchId: string | null): string {
+  const digest = createHash('sha256').update(rawEventId).digest('hex').slice(0, 24);
+  return `inv:${productId}:${swatchId ?? 'pooled'}:${digest}`;
+}
+
+/**
+ * Publishes `inventory.updated` over Socket.IO to the public storefront
+ * inventory room (with sanitized event IDs and zero customer/order/admin PII)
+ * and the admin operations room. Strictly best-effort: never throws or
+ * disrupts checkout/stock operations.
  */
 export async function publishInventoryUpdated(
   input: PublishInventoryInput,
-  publisher: RealtimePublisher = getRealtimePublisher()
+  publisher: RealtimePublisher = resolveInventoryRealtimePublisher()
 ): Promise<void> {
   if (!publisher.isConfigured) return;
 
@@ -163,10 +184,11 @@ export async function publishInventoryUpdated(
   const totalStock = Math.max(0, Math.floor(input.totalStock));
   const swatchId = input.swatchId?.trim() || null;
 
-  const payload: InventoryUpdatedEvent = {
-    eventId:
-      input.eventKey ??
-      `inv:${productId}:${swatchId ?? 'pooled'}:${totalStock}:${availableStock}:${updatedAtIso}`,
+  const adminEventId =
+    input.eventKey ??
+    `inv:${productId}:${swatchId ?? 'pooled'}:${totalStock}:${availableStock}:${updatedAtIso}`;
+
+  const basePayload = {
     productId,
     ...(input.slug?.trim() ? { slug: input.slug.trim() } : {}),
     ...(input.sku?.trim() ? { sku: input.sku.trim() } : {}),
@@ -188,9 +210,24 @@ export async function publishInventoryUpdated(
     updatedAt: updatedAtIso,
   };
 
-  const channels = [INVENTORY_UPDATES_CHANNEL, ADMIN_OPS_CHANNEL];
+  const adminPayload: InventoryUpdatedEvent = {
+    eventId: adminEventId,
+    ...basePayload,
+  };
+
+  // Never expose order numbers, movement IDs, or internal event keys to public shoppers.
+  const publicPayload: InventoryUpdatedEvent = {
+    eventId: hashPublicInventoryEventId(adminEventId, productId, swatchId),
+    ...basePayload,
+  };
+
+  const deliveries: Array<{ channel: string; payload: InventoryUpdatedEvent }> = [
+    { channel: INVENTORY_UPDATES_CHANNEL, payload: publicPayload },
+    { channel: ADMIN_OPS_CHANNEL, payload: adminPayload },
+  ];
+
   await Promise.allSettled(
-    channels.map(async (channel) => {
+    deliveries.map(async ({ channel, payload }) => {
       try {
         await publisher.publish(channel, INVENTORY_UPDATED_EVENT, payload);
       } catch {
