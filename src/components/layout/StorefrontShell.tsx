@@ -4,7 +4,6 @@ import { memo, ReactNode, useCallback, useEffect, useRef } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { Accessibility } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
-import type { EyewearProduct } from '@/types/eyewear';
 import {
   formatPromotionBenefit,
   type StorefrontPromotionDto,
@@ -26,7 +25,7 @@ import { Footer } from '@/components/layout/Footer';
 import { CartDrawer } from '@/components/ui/CartDrawer';
 import { QuickViewModal } from '@/components/ui/QuickViewModal';
 import { InfoModal } from '@/components/ui/InfoModal';
-import { resolveProductViewerModel } from '@/lib/eyewear3d/viewerModel';
+import { findTryOnEntryTarget } from '@/lib/eyewear3d/tryon/entryTarget';
 
 const TopAnnouncementBarSlot = memo(function TopAnnouncementBarSlot({
   promotion,
@@ -108,7 +107,7 @@ const HeaderSlot = memo(function HeaderSlot({
   const { favoritesCount } = useStoreFavorites();
   const { searchQuery, activeFilter, activeShape, maxPrice, favoritesOnly } =
     useStoreFilter();
-  const { liveHolidayBestSellers } = useStoreCatalog();
+  const { catalogProducts, liveHolidayBestSellers } = useStoreCatalog();
   const {
     setSearchQuery,
     setActiveFilter,
@@ -131,30 +130,27 @@ const HeaderSlot = memo(function HeaderSlot({
     maxPrice !== null ||
     favoritesOnly;
 
-  const tryOnTargetRef = useRef<{
-    product: EyewearProduct;
-    swatch: EyewearProduct['swatches'][number];
-  } | null>(null);
-  tryOnTargetRef.current = null;
-  for (const product of liveHolidayBestSellers) {
-    const swatch = product.swatches.find(
-      (candidate) => resolveProductViewerModel(product, candidate) !== null
-    );
-    if (swatch) {
-      tryOnTargetRef.current = { product, swatch };
-      break;
-    }
-  }
+  const tryOnUnavailableMessage =
+    'Virtual Try-On is not available right now because no active frames have a 3D model connected yet.';
+  const tryOnTarget = findTryOnEntryTarget(
+    catalogProducts,
+    liveHolidayBestSellers
+  );
+  const tryOnTargetRef = useRef(tryOnTarget);
+  tryOnTargetRef.current = tryOnTarget;
 
   const handleOpenTryOn = useCallback(() => {
     const target = tryOnTargetRef.current;
-    if (!target) return;
+    if (!target) {
+      showToast(tryOnUnavailableMessage);
+      return;
+    }
     setQuickViewState({
       product: target.product,
       swatch: target.swatch,
       startTryOn: true,
     });
-  }, [setQuickViewState]);
+  }, [setQuickViewState, showToast]);
 
   const handleSearchChange = useCallback(
     (q: string) => {
@@ -227,6 +223,8 @@ const HeaderSlot = memo(function HeaderSlot({
       onOpenGuestFavorites={handleOpenGuestFavorites}
       onSignOut={handleSignOut}
       onOpenTryOn={handleOpenTryOn}
+      tryOnAvailable={Boolean(tryOnTarget)}
+      tryOnUnavailableMessage={tryOnUnavailableMessage}
     />
   );
 });

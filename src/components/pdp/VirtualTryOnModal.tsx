@@ -34,6 +34,7 @@ import {
   computeGlassesPose,
   DEFAULT_TRYON_CALIBRATION,
   TRYON_CALIBRATION_RANGES,
+  type GlassesPose,
   type TryOnCalibration,
 } from '@/lib/eyewear3d/tryon/fitting';
 import { PoseSmoother } from '@/lib/eyewear3d/tryon/smoothing';
@@ -42,7 +43,12 @@ import {
   deriveVtoGuidance,
   type VtoGuidance,
 } from '@/lib/eyewear3d/tryon/guidance';
-import { resolveTryOnModelChange } from '@/lib/eyewear3d/tryon/modelSwap';
+import { executeTryOnModelSwap } from '@/lib/eyewear3d/tryon/modelSwap';
+import {
+  clearSessionTryOnCalibration,
+  loadSessionTryOnCalibration,
+  saveSessionTryOnCalibration,
+} from '@/lib/eyewear3d/tryon/calibrationStorage';
 import {
   CameraSession,
   waitForVideoReady,
@@ -151,10 +157,20 @@ export default function VirtualTryOnModal({
   const [hud, setHud] = useState<VtoGuidance>(INITIAL_GUIDANCE);
   const [modelStatus, setModelStatus] = useState<ModelStatus>('idle');
   const [modelError, setModelError] = useState<string | null>(null);
-  const [calibration, setCalibration] = useState<TryOnCalibration>({
-    ...DEFAULT_TRYON_CALIBRATION,
+  const [calibration, setCalibration] = useState<TryOnCalibration>(() => {
+    const initial = loadSessionTryOnCalibration(product.id);
+    calibrationRef.current = initial;
+    return initial;
   });
+  const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [adjustOpen, setAdjustOpen] = useState(false);
+
+  // Sync calibration when the active product changes (session-scoped only).
+  useEffect(() => {
+    const stored = loadSessionTryOnCalibration(product.id);
+    calibrationRef.current = stored;
+    setCalibration(stored);
+  }, [product.id]);
 
   const resolvedModel = useMemo(
     () => resolveProductViewerModel(product, selectedSwatch),
@@ -179,15 +195,17 @@ export default function VirtualTryOnModal({
       const next = clampTryOnCalibration({ ...calibrationRef.current, ...patch });
       calibrationRef.current = next;
       setCalibration(next);
+      saveSessionTryOnCalibration(product.id, next);
     },
-    []
+    [product.id]
   );
 
   const resetCalibration = useCallback(() => {
     const next = clampTryOnCalibration(DEFAULT_TRYON_CALIBRATION);
     calibrationRef.current = next;
     setCalibration(next);
-  }, []);
+    clearSessionTryOnCalibration(product.id);
+  }, [product.id]);
 
   // Modal affordances: body scroll lock, Escape close, initial focus.
   useEffect(() => {
@@ -281,6 +299,8 @@ export default function VirtualTryOnModal({
     let lastDetectTimestamp = 0;
     let lastFaceSeenAt = -Infinity;
     let lastFaceFrame: FaceFrame | null = null;
+    let faceDirty = false;
+    let lastSmoothedPose: GlassesPose | null = null;
     let hadFace = false;
     let lastGuidanceKey = '';
     let lastLuminanceSampleAt = -Infinity;
@@ -420,6 +440,7 @@ export default function VirtualTryOnModal({
           hadFace = true;
         }
         lastFaceFrame = face;
+        faceDirty = true;
         lastFaceSeenAt = now;
         lastLuminance = null;
         setGuidance(face);
@@ -430,6 +451,8 @@ export default function VirtualTryOnModal({
       if (hadFace) {
         hadFace = false;
         lastFaceFrame = null;
+        faceDirty = false;
+        lastSmoothedPose = null;
       }
       if (now - lastLuminanceSampleAt >= LUMINANCE_SAMPLE_INTERVAL_MS) {
         lastLuminanceSampleAt = now;
@@ -451,27 +474,45 @@ export default function VirtualTryOnModal({
         const withinGrace =
           Boolean(face) && now - lastFaceSeenAt <= LOST_FACE_GRACE_MS;
         if (face && withinGrace && loaded) {
-          const smoothed = smoother.update(
-            {
-              position: face.anchor,
-              quaternion: face.quaternion,
-              scale: face.faceWidthPx,
-            },
-            now
-          );
-          const pose = computeGlassesPose(
-            {
-              anchor: smoothed.position,
-              quaternion: smoothed.quaternion,
-              faceWidthPx: smoothed.scale,
-            },
-            {
-              frameWidthMm: loaded.frameWidthMm,
-              bboxWidthUnits: loaded.bboxWidthUnits,
-            },
-            calibrationRef.current
-          );
-          renderer.setPose(pose);
+          if (faceDirty || !lastSmoothedPose) {
+            const smoothed = smoother.update(
+              {
+                position: face.anchor,
+                quaternion: face.quaternion,
+                scale: face.faceWidthPx,
+              },
+              now
+            );
+            lastSmoothedPose = computeGlassesPose(
+              {
+                anchor: smoothed.position,
+                quaternion: smoothed.quaternion,
+                faceWidthPx: smoothed.scale,
+              },
+              {
+                frameWidthMm: loaded.frameWidthMm,
+                bboxWidthUnits: loaded.bboxWidthUnits,
+              },
+              calibrationRef.current
+            );
+            faceDirty = false;
+          } else {
+            // Recompute calibration offsets on the held pose without feeding
+            // duplicate stale face frames into PoseSmoother during brief loss.
+            lastSmoothedPose = computeGlassesPose(
+              {
+                anchor: face.anchor,
+                quaternion: face.quaternion,
+                faceWidthPx: face.faceWidthPx,
+              },
+              {
+                frameWidthMm: loaded.frameWidthMm,
+                bboxWidthUnits: loaded.bboxWidthUnits,
+              },
+              calibrationRef.current
+            );
+          }
+          renderer.setPose(lastSmoothedPose);
         } else {
           renderer.setPose(null);
         }
@@ -642,44 +683,48 @@ export default function VirtualTryOnModal({
     if (!renderer || rendererVersion === 0) return;
 
     const current = loadedModelRef.current;
-    const change = resolveTryOnModelChange(current?.url ?? null, resolvedModel);
-    if (change.kind === 'clear') {
-      renderer.clearModel();
-      loadedModelRef.current = null;
-      setModelStatus('unavailable');
-      setModelError(null);
-      return;
-    }
-    if (change.kind === 'reuse' && current && resolvedModel) {
-      renderer.applyFrameColor(change.frameColorOverride);
-      loadedModelRef.current = {
-        ...current,
-        frameWidthMm: resolvedModel.model.config.frameWidthMm,
-      };
-      setModelStatus('ready');
-      setModelError(null);
-      return;
-    }
-
-    const url = change.url;
     const frameWidthMm = resolvedModel?.model.config.frameWidthMm ?? 140;
     const controller = new AbortController();
     let cancelled = false;
-    setModelStatus('loading');
-    setModelError(null);
+    const isStale = () => cancelled || rendererRef.current !== renderer;
 
-    void (async () => {
-      try {
+    const clearCurrentModel = () => {
+      renderer.clearModel();
+      loadedModelRef.current = null;
+      setLoadedUrl(null);
+    };
+
+    if (resolvedModel && current?.url !== resolvedModel.model.asset.url) {
+      setModelStatus('loading');
+      setModelError(null);
+    }
+
+    void executeTryOnModelSwap<{
+      scene: THREE.Object3D;
+      centerX: number;
+      centerY: number;
+      bboxWidthUnits: number;
+    }>({
+      currentUrl: current?.url ?? null,
+      next: resolvedModel,
+      isStale,
+      clearModel: clearCurrentModel,
+      applyFrameColor: (frameColorOverride) => {
+        renderer.applyFrameColor(frameColorOverride);
+        if (current && resolvedModel) {
+          loadedModelRef.current = {
+            ...current,
+            frameWidthMm: resolvedModel.model.config.frameWidthMm,
+          };
+          setLoadedUrl(current.url);
+        }
+      },
+      loadModel: async (url) => {
         const buffer = await loadGlbBuffer(url, { signal: controller.signal });
-        if (cancelled || rendererRef.current !== renderer) return;
         const loader = new GLTFLoader();
         const gltf = await loader.parseAsync(buffer, '').catch(() => {
           throw new Error('We couldn’t read this 3D frame file.');
         });
-        if (cancelled || rendererRef.current !== renderer) {
-          disposeViewerObject(gltf.scene);
-          return;
-        }
         if (configureLoadedModel(gltf.scene) === 0) {
           disposeViewerObject(gltf.scene);
           throw new Error('This 3D frame doesn’t contain a viewable shape.');
@@ -696,29 +741,31 @@ export default function VirtualTryOnModal({
           disposeViewerObject(gltf.scene);
           throw new Error('This 3D frame doesn’t contain a viewable shape.');
         }
-
-        applyFrameColorOverride(gltf.scene, change.frameColorOverride);
-        renderer.setModel(gltf.scene, center.x, center.y);
-        loadedModelRef.current = { url, bboxWidthUnits, frameWidthMm };
-        setModelStatus('ready');
-        setModelError(null);
-      } catch (error) {
-        if (
-          cancelled ||
-          controller.signal.aborted ||
-          (error instanceof Error && error.name === 'AbortError')
-        ) {
-          return;
-        }
-        if (rendererRef.current !== renderer) return;
-        setModelStatus('error');
-        setModelError(
-          error instanceof Error && error.message
-            ? error.message
-            : 'We couldn’t load this frame right now.'
-        );
-      }
-    })();
+        return {
+          scene: gltf.scene,
+          centerX: center.x,
+          centerY: center.y,
+          bboxWidthUnits,
+        };
+      },
+      commitModel: (model, url, frameColorOverride) => {
+        applyFrameColorOverride(model.scene, frameColorOverride);
+        renderer.setModel(model.scene, model.centerX, model.centerY);
+        loadedModelRef.current = {
+          url,
+          bboxWidthUnits: model.bboxWidthUnits,
+          frameWidthMm,
+        };
+        setLoadedUrl(url);
+      },
+      disposeModel: (model) => {
+        disposeViewerObject(model.scene);
+      },
+    }).then((result) => {
+      if (isStale() || result.status === 'aborted') return;
+      setModelStatus(result.status);
+      setModelError(result.errorMessage);
+    });
 
     return () => {
       cancelled = true;
@@ -781,6 +828,7 @@ export default function VirtualTryOnModal({
           data-vto-phase={phase}
           data-vto-hud={isLive && isModelReady ? hud.code : modelStatus}
           data-vto-model={modelStatus}
+          data-vto-loaded-url={loadedUrl ?? ''}
           data-vto-tracking={showGlassesGuidance ? 'on' : 'off'}
         >
           <video
@@ -1121,6 +1169,10 @@ export default function VirtualTryOnModal({
                   <RotateCcw className="h-3 w-3" aria-hidden="true" />
                   Reset fit
                 </button>
+                <p className="text-[10.5px] leading-relaxed text-[#284E52]/80">
+                  Sizing uses a 140 mm reference face width until calibrated.
+                  Adjustments are saved for this browser session only.
+                </p>
               </div>
             )}
           </div>

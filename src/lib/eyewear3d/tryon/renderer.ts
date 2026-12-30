@@ -87,7 +87,10 @@ export class TryOnRenderer {
    * origin; temples keep extending toward -Z, matching the face depth axis.
    */
   setModel(object: THREE.Object3D, centerX: number, centerY: number): void {
-    if (this.disposed) return;
+    if (this.disposed) {
+      disposeViewerObject(object);
+      return;
+    }
     if (this.currentObject) {
       this.holder.remove(this.currentObject);
       disposeViewerObject(this.currentObject);

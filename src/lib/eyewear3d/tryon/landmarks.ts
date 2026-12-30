@@ -30,6 +30,7 @@ export const FACE_LANDMARK_INDEX = {
   leftEyeOuter: 263,
   rightIris: 468,
   leftIris: 473,
+  noseBridge: 168,
 } as const;
 
 export interface StageProjection {
@@ -166,7 +167,7 @@ export function computeFaceFrame(
     hasUsablePoint(landmarks[FACE_LANDMARK_INDEX.leftIris]);
   const rightEye = hasIris ? p(FACE_LANDMARK_INDEX.rightIris) : rightEyeFallback;
   const leftEye = hasIris ? p(FACE_LANDMARK_INDEX.leftIris) : leftEyeFallback;
-  const anchor = midpointVec3(rightEye, leftEye);
+  const eyeMidpoint = midpointVec3(rightEye, leftEye);
 
   const faceWidthPx = distanceVec3(rightCheek, leftCheek);
   const eyeDistancePx = hasIris
@@ -181,17 +182,41 @@ export function computeFaceFrame(
     return null;
   }
 
+  // Refine anchor height & forward depth with the nose bridge (landmark 168)
+  // when it lies inside sane anatomical bounds relative to the eye midpoint.
+  let anchor: Vec3 = eyeMidpoint;
+  const rawBridge = landmarks[FACE_LANDMARK_INDEX.noseBridge];
+  if (hasUsablePoint(rawBridge)) {
+    const bridge = p(FACE_LANDMARK_INDEX.noseBridge);
+    const dx = Math.abs(bridge[0] - eyeMidpoint[0]);
+    const dy = Math.abs(bridge[1] - eyeMidpoint[1]);
+    const dz = bridge[2] - eyeMidpoint[2];
+    if (
+      dx <= eyeDistancePx * 0.45 &&
+      dy <= eyeDistancePx * 0.35 &&
+      Math.abs(dz) <= eyeDistancePx * 0.5
+    ) {
+      anchor = [
+        eyeMidpoint[0] * 0.75 + bridge[0] * 0.25,
+        eyeMidpoint[1] * 0.65 + bridge[1] * 0.35,
+        eyeMidpoint[2] * 0.5 + bridge[2] * 0.5,
+      ];
+    }
+  }
+
   // In the mirrored preview, landmark 234 (subject's right cheek) is display
   // right and landmark 454 is display left. Looking from the front, +X goes
   // toward 234, +Y goes from chin to forehead, +Z points toward the viewer.
+  // Construct a strictly orthonormal right-handed basis (xAxis ⟂ yAxis ⟂ zAxis).
   const xHint = normalizeVec3(subVec3(rightCheek, leftCheek));
   const yHint = normalizeVec3(subVec3(forehead, chin));
   if (!xHint || !yHint) return null;
   const zAxis = normalizeVec3(crossVec3(xHint, yHint));
   if (!zAxis) return null;
   const xAxis = normalizeVec3(crossVec3(yHint, zAxis));
-  const yAxis = normalizeVec3(crossVec3(zAxis, xHint));
-  if (!xAxis || !yAxis) return null;
+  if (!xAxis) return null;
+  const yAxis = normalizeVec3(crossVec3(zAxis, xAxis));
+  if (!yAxis) return null;
   const quaternion = quatFromBasis(xAxis, yAxis, zAxis);
 
   const allFinite = [...anchor, ...quaternion].every(Number.isFinite);

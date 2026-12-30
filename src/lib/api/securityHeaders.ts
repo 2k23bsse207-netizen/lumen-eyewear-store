@@ -11,6 +11,10 @@ export interface SecurityHeaderOptions {
    * Ignored unconditionally when `isProd` is true.
    */
   allowAiStudioPreview?: boolean;
+  /**
+   * Optional environment override used when deriving CSP origins (e.g. tests).
+   */
+  env?: Record<string, string | undefined>;
 }
 
 /**
@@ -27,6 +31,35 @@ export const PUSHER_CONNECT_SRC_ORIGINS = [
   'https://*.pusher.com',
   'wss://*.pusher.com',
 ] as const;
+
+export const CLOUDINARY_DEFAULT_ORIGIN = 'https://res.cloudinary.com';
+
+export const CLOUDINARY_CONNECT_SRC_ORIGINS = [
+  CLOUDINARY_DEFAULT_ORIGIN,
+] as const;
+
+/**
+ * Returns the exact HTTPS origin(s) permitted in `connect-src` for browser GLB
+ * downloads from Cloudinary. Accepts an optional `CLOUDINARY_DELIVERY_ORIGIN`
+ * override only when it parses as a valid non-wildcard HTTPS origin.
+ */
+export function getCloudinaryConnectSrcOrigins(
+  env: Record<string, string | undefined> = process.env
+): string[] {
+  const origins = new Set<string>([CLOUDINARY_DEFAULT_ORIGIN]);
+  const rawOverride = env.CLOUDINARY_DELIVERY_ORIGIN?.trim();
+  if (rawOverride && !rawOverride.includes('*')) {
+    try {
+      const parsed = new URL(rawOverride);
+      if (parsed.protocol === 'https:' && parsed.origin !== 'null') {
+        origins.add(parsed.origin);
+      }
+    } catch {
+      // Ignore malformed overrides and fall back to the default origin.
+    }
+  }
+  return Array.from(origins);
+}
 
 const AI_STUDIO_DEV_APP_HOST_RE = /^ais-dev-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/;
 
@@ -75,6 +108,10 @@ export function buildContentSecurityPolicy(
     ? "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'"
     : "script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval'";
 
+  const cloudinaryOrigins = getCloudinaryConnectSrcOrigins(
+    options?.env ?? process.env
+  );
+
   return [
     "default-src 'self'",
     "base-uri 'self'",
@@ -85,7 +122,7 @@ export function buildContentSecurityPolicy(
     "font-src 'self' data:",
     "style-src 'self' 'unsafe-inline'",
     scriptSrc,
-    `connect-src 'self' ${PUSHER_CONNECT_SRC_ORIGINS.join(' ')}`,
+    `connect-src 'self' ${PUSHER_CONNECT_SRC_ORIGINS.join(' ')} ${cloudinaryOrigins.join(' ')}`,
   ].join('; ');
 }
 
@@ -99,6 +136,7 @@ export function getGlobalSecurityHeaders(
       key: 'Content-Security-Policy',
       value: buildContentSecurityPolicy(isProd, {
         allowAiStudioPreview: allowPreview,
+        env: options?.env,
       }),
     },
   ];
@@ -133,6 +171,7 @@ export function getGlobalSecurityHeadersForEnv(
   const isProd = env.NODE_ENV === 'production';
   return getGlobalSecurityHeaders(isProd, {
     allowAiStudioPreview: !isProd && isAiStudioDevPreview(env),
+    env,
   });
 }
 

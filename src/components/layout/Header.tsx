@@ -47,6 +47,8 @@ interface HeaderProps {
   onOpenGuestFavorites: (e: React.MouseEvent<HTMLAnchorElement>) => void;
   onSignOut: () => void;
   onOpenTryOn: () => void;
+  tryOnAvailable?: boolean;
+  tryOnUnavailableMessage?: string;
 }
 
 function renderChipIcon(iconName: QuickFilterChip['iconName']) {
@@ -90,7 +92,12 @@ export const Header = memo(function Header({
   onOpenGuestFavorites,
   onSignOut,
   onOpenTryOn,
+  tryOnAvailable = true,
+  tryOnUnavailableMessage = 'Virtual Try-On is currently unavailable.',
 }: HeaderProps) {
+  const tryOnTitle = tryOnAvailable
+    ? 'Live Virtual Try-On'
+    : tryOnUnavailableMessage;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const accountMenuRef = useRef<HTMLDivElement | null>(null);
@@ -165,9 +172,14 @@ export const Header = memo(function Header({
             <button
               type="button"
               onClick={onOpenTryOn}
-              title="Visual Try-On Search"
-              aria-label="Visual Try-On Search"
-              className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-gray-500 hover:text-[#054A50] cursor-pointer"
+              aria-disabled={!tryOnAvailable}
+              title={tryOnTitle}
+              aria-label={tryOnTitle}
+              className={`absolute right-3 top-1/2 -translate-y-1/2 p-1 cursor-pointer transition-colors ${
+                tryOnAvailable
+                  ? 'text-gray-500 hover:text-[#054A50]'
+                  : 'text-gray-300 hover:text-gray-500'
+              }`}
             >
               <Camera className="w-4 h-4" />
             </button>
@@ -404,18 +416,32 @@ export const Header = memo(function Header({
                 onChange={(e) => onSearchChange(e.target.value)}
                 placeholder="What can we help you find?"
                 aria-label="Search eyewear frames"
-                className="w-full h-9 pl-9 pr-10 rounded-full border border-gray-300 bg-gray-50 text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none focus:border-[#054A50]"
+                className="w-full h-9 pl-9 pr-16 rounded-full border border-gray-300 bg-gray-50 text-sm text-gray-900 placeholder:text-gray-500 focus:outline-none focus:border-[#054A50]"
               />
               {searchQuery && (
                 <button
                   type="button"
                   onClick={() => onSearchChange('')}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400"
+                  className="absolute right-10 top-1/2 -translate-y-1/2 p-1 text-gray-400"
                   aria-label="Clear search"
                 >
                   <X className="w-4 h-4" />
                 </button>
               )}
+              <button
+                type="button"
+                onClick={onOpenTryOn}
+                aria-disabled={!tryOnAvailable}
+                title={tryOnTitle}
+                aria-label={tryOnTitle}
+                className={`absolute right-3 top-1/2 -translate-y-1/2 p-1 cursor-pointer transition-colors ${
+                  tryOnAvailable
+                    ? 'text-gray-500 hover:text-[#054A50]'
+                    : 'text-gray-300 hover:text-gray-500'
+                }`}
+              >
+                <Camera className="w-4 h-4" />
+              </button>
             </div>
           </div>
 
@@ -441,6 +467,8 @@ export const Header = memo(function Header({
                   <button
                     key={item.id}
                     type="button"
+                    aria-disabled={item.id === 'try-on' ? !tryOnAvailable : undefined}
+                    title={item.id === 'try-on' ? tryOnTitle : undefined}
                     onClick={() => {
                       if (item.id === 'try-on') {
                         onOpenTryOn();
@@ -448,7 +476,9 @@ export const Header = memo(function Header({
                         onSelectFilter(isActive ? null : item.filterTag);
                       }
                     }}
-                    className={cls}
+                    className={`${cls}${
+                      item.id === 'try-on' && !tryOnAvailable ? ' opacity-60' : ''
+                    }`}
                   >
                     {item.isDeal && <Tag className="w-3.5 h-3.5 text-rose-600" />}
                     <span>{item.label}</span>
@@ -503,6 +533,8 @@ export const Header = memo(function Header({
               <button
                 key={item.id}
                 type="button"
+                aria-disabled={item.id === 'try-on' ? !tryOnAvailable : undefined}
+                title={item.id === 'try-on' ? tryOnTitle : undefined}
                 onClick={() => {
                   setMobileMenuOpen(false);
                   if (item.id === 'try-on') {
@@ -511,7 +543,9 @@ export const Header = memo(function Header({
                     onSelectFilter(activeFilter === item.filterTag ? null : item.filterTag);
                   }
                 }}
-                className="w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-gray-800 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center justify-between cursor-pointer"
+                className={`w-full text-left px-3 py-2.5 rounded-lg text-sm font-medium text-gray-800 hover:bg-[#E3F2F6] hover:text-[#054A50] flex items-center justify-between cursor-pointer${
+                  item.id === 'try-on' && !tryOnAvailable ? ' opacity-60' : ''
+                }`}
               >
                 <span>{item.label}</span>
                 {item.isDeal && <Tag className="w-4 h-4 text-rose-600" />}
