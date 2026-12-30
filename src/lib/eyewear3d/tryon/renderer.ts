@@ -7,6 +7,12 @@ import {
 import type { GlassesPose } from '@/lib/eyewear3d/tryon/fitting';
 
 /**
+ * Tracks which renderer currently owns each overlay canvas so a disposed
+ * renderer only force-loses the context when no replacement reattached.
+ */
+const activeRendererByCanvas = new WeakMap<HTMLCanvasElement, TryOnRenderer>();
+
+/**
  * Transparent Three.js overlay rendered in stage pixel space. An orthographic
  * camera maps one world unit to one CSS pixel so landmark-derived positions
  * line up directly with the mirrored, object-fit: cover video underneath.
@@ -63,6 +69,7 @@ export class TryOnRenderer {
     this.holder = new THREE.Group();
     this.pivot.add(this.holder);
     this.scene.add(this.pivot);
+    activeRendererByCanvas.set(canvas, this);
   }
 
   resize(width: number, height: number): void {
@@ -145,6 +152,19 @@ export class TryOnRenderer {
     this.clearModel();
     this.envTarget.dispose();
     this.renderer.dispose();
-    this.renderer.forceContextLoss?.();
+    const canvas = this.renderer.domElement;
+    if (activeRendererByCanvas.get(canvas) === this) {
+      activeRendererByCanvas.delete(canvas);
+    }
+    // Dev StrictMode remounts the modal effect on the same canvas element, so
+    // losing the context synchronously would break the replacement renderer.
+    setTimeout(() => {
+      if (activeRendererByCanvas.has(canvas)) return;
+      try {
+        this.renderer.forceContextLoss?.();
+      } catch {
+        // The canvas may already be detached and reclaimed by the browser.
+      }
+    }, 0);
   }
 }

@@ -1129,6 +1129,36 @@ describe('Phase 4 integration: entry points, lazy loading and cleanup wiring', (
     assert.ok(modalSource.includes('data-vto-modal'));
   });
 
+  it('detaches the previous try-on frame before loading a new variant GLB and after failures', () => {
+    const modalSource = readFileSync(
+      new URL('../src/components/pdp/VirtualTryOnModal.tsx', import.meta.url),
+      'utf8'
+    );
+    const loadStart = modalSource.indexOf('const url = change.url;');
+    assert.ok(loadStart > 0);
+    const clearBefore = modalSource.lastIndexOf('renderer.clearModel();', loadStart);
+    const resetBefore = modalSource.lastIndexOf('loadedModelRef.current = null;', loadStart);
+    assert.ok(clearBefore > 0 && resetBefore > clearBefore);
+    const catchBlock = modalSource.slice(
+      modalSource.indexOf('} catch (error) {', loadStart)
+    );
+    assert.ok(/loadedModelRef\.current = null;\s*renderer\.clearModel\(\);/.test(catchBlock));
+  });
+
+  it('defers losing the try-on WebGL context so a remounted renderer can reuse the canvas', () => {
+    const rendererSource = readFileSync(
+      new URL('../src/lib/eyewear3d/tryon/renderer.ts', import.meta.url),
+      'utf8'
+    );
+    assert.ok(rendererSource.includes('activeRendererByCanvas.set(canvas, this)'));
+    const disposeStart = rendererSource.indexOf('dispose(): void {');
+    assert.ok(disposeStart > 0);
+    const disposeBody = rendererSource.slice(disposeStart);
+    assert.ok(disposeBody.includes('activeRendererByCanvas.delete(canvas)'));
+    assert.ok(disposeBody.indexOf('setTimeout(') < disposeBody.indexOf('forceContextLoss'));
+    assert.ok(disposeBody.includes('if (activeRendererByCanvas.has(canvas)) return;'));
+  });
+
   it('ships self-hosted MediaPipe assets and requires no runtime CDN', () => {
     const wasmDir = new URL('../public/models/mediapipe/', import.meta.url);
     for (const file of [

@@ -41,6 +41,10 @@ export interface GlassesConfig {
   /** Hex colour, e.g. `#054A50`. */
   frameColor: string;
   frameFinish: FrameFinish;
+  /** Optional temple colour for two-tone frames; defaults to frameColor. */
+  templeColor?: string;
+  /** Optional temple finish for mixed-material frames; defaults to frameFinish. */
+  templeFinish?: FrameFinish;
   /** Hex lens tint, e.g. `#1F2A2E`. */
   lensTint: string;
   /** 0 = fully opaque tinted lens, 1 = nearly clear lens. */
@@ -197,6 +201,11 @@ export function resolveGlassesConfig(input: GlassesConfigInput = {}): ResolvedGl
   if (!isFinish(finishRaw)) {
     throw new RangeError(`frameFinish must be one of: ${FRAME_FINISHES.join(', ')}.`);
   }
+  const frameColor = normalizeHexColor(input.frameColor, FRAME_COLOR, 'frameColor');
+  const templeFinishRaw = input.templeFinish ?? finishRaw;
+  if (!isFinish(templeFinishRaw)) {
+    throw new RangeError(`templeFinish must be one of: ${FRAME_FINISHES.join(', ')}.`);
+  }
 
   const lensTransparency = readNumber(
     input.lensTransparency,
@@ -213,8 +222,10 @@ export function resolveGlassesConfig(input: GlassesConfigInput = {}): ResolvedGl
     bridgeWidthMm,
     templeLengthMm,
     frameThicknessMm,
-    frameColor: normalizeHexColor(input.frameColor, FRAME_COLOR, 'frameColor'),
+    frameColor,
     frameFinish: finishRaw,
+    templeColor: normalizeHexColor(input.templeColor, frameColor, 'templeColor'),
+    templeFinish: templeFinishRaw,
     lensTint: normalizeHexColor(input.lensTint, LENS_TINT, 'lensTint'),
     lensTransparency,
   };

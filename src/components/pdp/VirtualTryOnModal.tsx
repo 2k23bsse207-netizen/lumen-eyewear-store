@@ -683,6 +683,35 @@ export default function VirtualTryOnModal({
     if (!renderer || rendererVersion === 0) return;
 
     const current = loadedModelRef.current;
+<<<<<<< HEAD
+=======
+    const change = resolveTryOnModelChange(current?.url ?? null, resolvedModel);
+    if (change.kind === 'clear') {
+      renderer.clearModel();
+      loadedModelRef.current = null;
+      setModelStatus('unavailable');
+      setModelError(null);
+      return;
+    }
+    if (change.kind === 'reuse' && current && resolvedModel) {
+      renderer.applyFrameColor(change.frameColorOverride);
+      loadedModelRef.current = {
+        ...current,
+        frameWidthMm: resolvedModel.model.config.frameWidthMm,
+      };
+      setModelStatus('ready');
+      setModelError(null);
+      return;
+    }
+
+    // A different GLB is needed: detach and dispose the previous variant first
+    // so a failed or superseded load can never leave another variant's frame on
+    // screen (and switching back re-resolves from the cleared state).
+    renderer.clearModel();
+    loadedModelRef.current = null;
+
+    const url = change.url;
+>>>>>>> 0246bd3 (add try on functionality)
     const frameWidthMm = resolvedModel?.model.config.frameWidthMm ?? 140;
     const controller = new AbortController();
     let cancelled = false;
@@ -741,6 +770,7 @@ export default function VirtualTryOnModal({
           disposeViewerObject(gltf.scene);
           throw new Error('This 3D frame doesn’t contain a viewable shape.');
         }
+<<<<<<< HEAD
         return {
           scene: gltf.scene,
           centerX: center.x,
@@ -766,6 +796,33 @@ export default function VirtualTryOnModal({
       setModelStatus(result.status);
       setModelError(result.errorMessage);
     });
+=======
+
+        applyFrameColorOverride(gltf.scene, change.frameColorOverride);
+        renderer.setModel(gltf.scene, center.x, center.y);
+        loadedModelRef.current = { url, bboxWidthUnits, frameWidthMm };
+        setModelStatus('ready');
+        setModelError(null);
+      } catch (error) {
+        if (
+          cancelled ||
+          controller.signal.aborted ||
+          (error instanceof Error && error.name === 'AbortError')
+        ) {
+          return;
+        }
+        if (rendererRef.current !== renderer) return;
+        loadedModelRef.current = null;
+        renderer.clearModel();
+        setModelStatus('error');
+        setModelError(
+          error instanceof Error && error.message
+            ? error.message
+            : 'We couldn’t load this frame right now.'
+        );
+      }
+    })();
+>>>>>>> 0246bd3 (add try on functionality)
 
     return () => {
       cancelled = true;

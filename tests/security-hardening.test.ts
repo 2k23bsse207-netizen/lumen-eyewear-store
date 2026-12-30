@@ -533,6 +533,10 @@ describe('Security Hardening Stage 1: Security headers & API Cache-Control', () 
     assert.ok(!prodCsp.includes("'unsafe-eval'"));
     assert.match(prodCsp, /'wasm-unsafe-eval'/);
     assert.match(buildContentSecurityPolicy(false), /'unsafe-eval'/);
+    // Cloudinary-hosted GLB models are fetched via fetch(), governed by connect-src.
+    const connectSrc = prodCsp.split('; ').find((d) => d.startsWith('connect-src '));
+    assert.ok(connectSrc?.includes('https://res.cloudinary.com'));
+    assert.ok(connectSrc?.includes('https://*.cloudinary.com'));
   });
 
   it('keeps production and normal dev strict while allowing verified AI Studio origins only in dev preview', () => {

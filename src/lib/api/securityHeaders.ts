@@ -32,6 +32,7 @@ export const PUSHER_CONNECT_SRC_ORIGINS = [
   'wss://*.pusher.com',
 ] as const;
 
+<<<<<<< HEAD
 export const CLOUDINARY_DEFAULT_ORIGIN = 'https://res.cloudinary.com';
 
 export const CLOUDINARY_CONNECT_SRC_ORIGINS = [
@@ -61,6 +62,15 @@ export function getCloudinaryConnectSrcOrigins(
   return Array.from(origins);
 }
 
+=======
+// Product GLB models are fetched from Cloudinary "raw" URLs by the browser
+// (3D Viewer / Virtual Try-On); fetch() is governed by connect-src.
+export const CLOUDINARY_CONNECT_SRC_ORIGINS = [
+  'https://res.cloudinary.com',
+  'https://*.cloudinary.com',
+] as const;
+
+>>>>>>> 0246bd3 (add try on functionality)
 const AI_STUDIO_DEV_APP_HOST_RE = /^ais-dev-[a-z0-9-]+\.[a-z0-9-]+\.run\.app$/;
 
 function isAiStudioDevAppUrl(rawUrl: string | undefined): boolean {
@@ -122,7 +132,11 @@ export function buildContentSecurityPolicy(
     "font-src 'self' data:",
     "style-src 'self' 'unsafe-inline'",
     scriptSrc,
+<<<<<<< HEAD
     `connect-src 'self' ${PUSHER_CONNECT_SRC_ORIGINS.join(' ')} ${cloudinaryOrigins.join(' ')}`,
+=======
+    `connect-src 'self' ${PUSHER_CONNECT_SRC_ORIGINS.join(' ')} ${CLOUDINARY_CONNECT_SRC_ORIGINS.join(' ')}`,
+>>>>>>> 0246bd3 (add try on functionality)
   ].join('; ');
 }
 
