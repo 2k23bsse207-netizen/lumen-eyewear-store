@@ -1,16 +1,17 @@
 import * as THREE from 'three';
-import type { GlassesFrameShape } from '@/lib/eyewear3d/types';
+import type { FrameFinish, GlassesFrameShape } from '@/lib/eyewear3d/types';
 
 export interface Point2 {
   x: number;
   y: number;
 }
 
-const CONTOUR_SEGMENTS = 72;
+const CONTOUR_SEGMENTS = 96;
 
 /**
  * Scales each half-axis independently so asymmetric contours (aviator,
- * cat-eye) fill [-1, 1] on both sides while staying centred on the origin.
+ * cat-eye, rectangle, square) fill [-1, 1] on both sides while staying
+ * centred on the origin.
  */
 function normalizeContour(points: Point2[]): Point2[] {
   let maxPosX = 0;
@@ -39,59 +40,255 @@ function superellipse(theta: number, exponent: number): Point2 {
   return { x: c / denom, y: s / denom };
 }
 
+/** Smoothly samples a truly periodic closed Catmull-Rom spline through CCW control points. */
+function sampleClosedSpline(controlPoints: readonly Point2[], segments: number): Point2[] {
+  const deduped = [...controlPoints];
+  if (deduped.length > 2) {
+    const first = deduped[0];
+    const last = deduped[deduped.length - 1];
+    if (Math.hypot(first.x - last.x, first.y - last.y) < 1e-6) {
+      deduped.pop();
+    }
+  }
+  const curve = new THREE.CatmullRomCurve3(
+    deduped.map((p) => new THREE.Vector3(p.x, p.y, 0)),
+    true,
+    'centripetal',
+    0.5
+  );
+  const pts: Point2[] = [];
+  for (let i = 0; i < segments; i += 1) {
+    const p = curve.getPoint(i / segments);
+    pts.push({ x: p.x, y: p.y });
+  }
+  return pts;
+}
+
+/** Ensures a closed 2D polygon has positive signed area (CCW winding). */
+function ensureCCW(points: Point2[]): Point2[] {
+  let area = 0;
+  for (let i = 0; i < points.length; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % points.length];
+    area += a.x * b.y - b.x * a.y;
+  }
+  return area >= 0 ? points : [...points].reverse();
+}
+
+/**
+ * Computes a rounded-polygon contour with controlled corner fillet radii so
+ * geometric frames (octagonal-square Atelier, wayfarer-rectangle Mercer) have
+ * crisp straight edges and smooth optical transitions matching real acetate.
+ */
+function sampleRoundedPolygon(
+  vertices: readonly Point2[],
+  cornerRadius: number,
+  segmentsPerCorner = 8
+): Point2[] {
+  const n = vertices.length;
+  const out: Point2[] = [];
+  for (let i = 0; i < n; i += 1) {
+    const prev = vertices[(i - 1 + n) % n];
+    const cur = vertices[i];
+    const next = vertices[(i + 1) % n];
+
+    const v1x = prev.x - cur.x;
+    const v1y = prev.y - cur.y;
+    const v2x = next.x - cur.x;
+    const v2y = next.y - cur.y;
+    const l1 = Math.hypot(v1x, v1y) || 1;
+    const l2 = Math.hypot(v2x, v2y) || 1;
+
+    const r = Math.min(cornerRadius, l1 * 0.44, l2 * 0.44);
+    const pStart = { x: cur.x + (v1x / l1) * r, y: cur.y + (v1y / l1) * r };
+    const pEnd = { x: cur.x + (v2x / l2) * r, y: cur.y + (v2y / l2) * r };
+
+    for (let s = 0; s <= segmentsPerCorner; s += 1) {
+      const t = s / segmentsPerCorner;
+      const omt = 1 - t;
+      out.push({
+        x: omt * omt * pStart.x + 2 * omt * t * cur.x + t * t * pEnd.x,
+        y: omt * omt * pStart.y + 2 * omt * t * cur.y + t * t * pEnd.y,
+      });
+    }
+  }
+  return out;
+}
+
+/** Resamples a closed contour to exactly `count` points by arc length. */
+function resampleClosedContour(points: readonly Point2[], count: number): Point2[] {
+  const n = points.length;
+  const cumLen: number[] = [0];
+  let total = 0;
+  for (let i = 0; i < n; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % n];
+    total += Math.hypot(b.x - a.x, b.y - a.y);
+    cumLen.push(total);
+  }
+  if (total <= 1e-9) return [...points];
+
+  const out: Point2[] = [];
+  let segIdx = 0;
+  for (let k = 0; k < count; k += 1) {
+    const target = (k / count) * total;
+    while (segIdx < n - 1 && cumLen[segIdx + 1] < target) segIdx += 1;
+    const segStart = cumLen[segIdx];
+    const segLen = Math.max(1e-9, cumLen[segIdx + 1] - segStart);
+    const t = Math.min(1, Math.max(0, (target - segStart) / segLen));
+    const a = points[segIdx];
+    const b = points[(segIdx + 1) % n];
+    out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
+  }
+  return out;
+}
+
 /**
  * Unit lens-opening contour for the right (+X) lens, counter-clockwise,
  * filling the [-1, 1] box. Mirroring produces the left lens.
+ *
+ * Each silhouette is sculpted directly against Lumen's real studio product
+ * photography so every SKU reads unmistakably distinct at any viewing angle.
  */
 export function unitLensContour(shape: GlassesFrameShape): Point2[] {
-  const points: Point2[] = [];
   const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
+  let points: Point2[];
 
-  for (let i = 0; i < CONTOUR_SEGMENTS; i += 1) {
-    const theta = (i / CONTOUR_SEGMENTS) * Math.PI * 2;
-    const c = Math.cos(theta);
-    const s = Math.sin(theta);
-    let x: number;
-    let y: number;
-
-    switch (shape) {
-      case 'round':
-        ({ x, y } = superellipse(theta, 2.1));
-        break;
-      case 'oval':
-        ({ x, y } = superellipse(theta, 1.72));
-        break;
-      case 'square':
-        ({ x, y } = superellipse(theta, 5.5));
-        break;
-      case 'rectangle':
-        ({ x, y } = superellipse(theta, 4));
-        break;
-      case 'aviator': {
-        // Teardrop: broad brow, tapered lower rim leaning slightly outward.
-        const t = clamp01(-s);
-        x = c * (1 - 0.32 * Math.pow(t, 1.2)) + 0.1 * Math.pow(t, 1.6);
-        y = s * (1 - 0.05 * Math.pow(clamp01(s), 2));
-        break;
+  switch (shape) {
+    case 'round': {
+      // Classic panto-round wire (Harbor Round): slightly softened upper brow,
+      // full generous circular lower bowl with subtle nasal balance.
+      points = [];
+      for (let i = 0; i < CONTOUR_SEGMENTS; i += 1) {
+        const theta = (i / CONTOUR_SEGMENTS) * Math.PI * 2;
+        const base = superellipse(theta, 2.08);
+        const topFlatten = clamp01(base.y);
+        points.push({
+          x: base.x * (1 - 0.03 * clamp01(-base.y)),
+          y: base.y * (1 - 0.055 * Math.pow(topFlatten, 2.2)),
+        });
       }
-      case 'cat-eye': {
-        // Ellipse with an upswept outer upper corner (outer = +X).
-        const out = clamp01(c);
-        const up = clamp01(s);
-        x = c + 0.16 * Math.pow(out, 2.2) * Math.pow(up, 1.5);
-        y = s + 0.42 * Math.pow(out, 2.0) * Math.pow(up, 1.5);
-        break;
-      }
-      default: {
-        const exhaustive: never = shape;
-        throw new Error(`Unsupported frame shape: ${String(exhaustive)}`);
-      }
+      break;
     }
-
-    points.push({ x, y });
+    case 'oval': {
+      // Delicate horizontal almond-oval (Aurelia Oval): smooth rounded lower
+      // curve with a subtle graceful lift toward the outer-upper brow crest.
+      const ctrl: Point2[] = [
+        { x: 1.0, y: 0.06 },
+        { x: 0.86, y: 0.56 },
+        { x: 0.44, y: 0.95 },
+        { x: -0.08, y: 1.0 },
+        { x: -0.62, y: 0.84 },
+        { x: -0.98, y: 0.32 },
+        { x: -0.98, y: -0.26 },
+        { x: -0.66, y: -0.78 },
+        { x: -0.08, y: -1.0 },
+        { x: 0.52, y: -0.84 },
+        { x: 0.88, y: -0.44 },
+        { x: 1.0, y: 0.06 },
+      ];
+      points = resampleClosedContour(
+        ensureCCW(sampleClosedSpline(ctrl, CONTOUR_SEGMENTS * 2)),
+        CONTOUR_SEGMENTS
+      );
+      break;
+    }
+    case 'square': {
+      // Architectural geometric octagonal-square (Atelier Square): flat brow,
+      // crisp chamfered upper-outer shoulder, slanted lower-outer taper to a
+      // narrower flat base, and a subtly angled inner nasal wall.
+      const vertices: Point2[] = [
+        { x: -0.78, y: 1.0 },
+        { x: 0.72, y: 1.0 },
+        { x: 1.0, y: 0.68 },
+        { x: 0.99, y: -0.18 },
+        { x: 0.68, y: -1.0 },
+        { x: -0.64, y: -1.0 },
+        { x: -0.99, y: -0.26 },
+        { x: -1.0, y: 0.68 },
+      ];
+      points = resampleClosedContour(
+        ensureCCW(sampleRoundedPolygon(vertices, 0.24, 8)),
+        CONTOUR_SEGMENTS
+      );
+      break;
+    }
+    case 'rectangle': {
+      // Classic softly trapezoidal wayfarer-rectangle (Mercer Rectangle):
+      // gently arched almost-flat brow, rounded corners, and slight inward
+      // taper down the outer & nasal cheeks.
+      const vertices: Point2[] = [
+        { x: -0.92, y: 0.96 },
+        { x: -0.12, y: 1.02 },
+        { x: 0.92, y: 0.94 },
+        { x: 1.02, y: 0.26 },
+        { x: 0.88, y: -0.78 },
+        { x: 0.24, y: -1.0 },
+        { x: -0.34, y: -0.98 },
+        { x: -0.84, y: -0.68 },
+        { x: -1.02, y: 0.22 },
+      ];
+      points = resampleClosedContour(
+        ensureCCW(sampleRoundedPolygon(vertices, 0.42, 8)),
+        CONTOUR_SEGMENTS
+      );
+      break;
+    }
+    case 'aviator': {
+      // Classic pilot teardrop (Meridian Aviator): broad gently arched brow,
+      // full deep lower-outer drop, and smoothly tucked lower-inner contour.
+      const ctrl: Point2[] = [
+        { x: -0.96, y: 0.46 },
+        { x: -0.62, y: 0.9 },
+        { x: 0.0, y: 1.0 },
+        { x: 0.68, y: 0.92 },
+        { x: 0.98, y: 0.44 },
+        { x: 0.96, y: -0.22 },
+        { x: 0.66, y: -0.82 },
+        { x: 0.14, y: -1.0 },
+        { x: -0.4, y: -0.82 },
+        { x: -0.74, y: -0.38 },
+        { x: -0.96, y: 0.08 },
+        { x: -0.96, y: 0.46 },
+      ];
+      points = resampleClosedContour(
+        ensureCCW(sampleClosedSpline(ctrl, CONTOUR_SEGMENTS * 2)),
+        CONTOUR_SEGMENTS
+      );
+      break;
+    }
+    case 'cat-eye': {
+      // Sculpted butterfly cat-eye lens opening (Vesper Cat-Eye): generous
+      // rounded-teardrop lower bowl, gently dropped inner nasal shoulder, and
+      // an upswept lifted outer-upper crest (+X) that pairs with the flared
+      // outer acetate wing lugs.
+      const ctrl: Point2[] = [
+        { x: -0.98, y: 0.18 },
+        { x: -0.82, y: 0.68 },
+        { x: -0.3, y: 0.88 },
+        { x: 0.24, y: 0.98 },
+        { x: 0.72, y: 1.02 },
+        { x: 0.98, y: 0.62 },
+        { x: 0.98, y: -0.02 },
+        { x: 0.76, y: -0.66 },
+        { x: 0.22, y: -1.0 },
+        { x: -0.36, y: -0.94 },
+        { x: -0.78, y: -0.56 },
+        { x: -0.98, y: 0.18 },
+      ];
+      points = resampleClosedContour(
+        ensureCCW(sampleClosedSpline(ctrl, CONTOUR_SEGMENTS * 2)),
+        CONTOUR_SEGMENTS
+      );
+      break;
+    }
+    default: {
+      const exhaustive: never = shape;
+      throw new Error(`Unsupported frame shape: ${String(exhaustive)}`);
+    }
   }
 
-  return normalizeContour(points);
+  return normalizeContour(ensureCCW(points));
 }
 
 /** Mirrors a CCW contour across the Y axis and restores CCW winding. */
@@ -143,7 +340,7 @@ export function offsetContour(points: readonly Point2[], distance: number): Poin
       by /= bl;
     }
 
-    const dot = Math.max(0.35, bx * n1x + by * n1y);
+    const dot = Math.max(0.68, bx * n1x + by * n1y);
     const miter = distance / dot;
     out.push({ x: cur.x + bx * miter, y: cur.y + by * miter });
   }
@@ -211,7 +408,8 @@ export function closedPathFromContour(points: readonly Point2[]): THREE.Path {
 
 /**
  * Rim cross-section: outer rim outline with the actual lens opening cut out as
- * a hole, extruded to the requested rim depth with a soft bevel.
+ * a hole, extruded to the requested rim depth with a silky multi-segment bevel
+ * that catches studio specular highlights cleanly.
  */
 export function buildRimGeometry(
   innerContour: readonly Point2[],
@@ -232,7 +430,7 @@ export function buildRimGeometry(
     bevelThickness: bevel,
     bevelSize: bevel,
     bevelOffset: 0,
-    bevelSegments: 3,
+    bevelSegments: 5,
     curveSegments: 1,
   });
   geometry.translate(0, 0, -coreDepth / 2);
@@ -240,35 +438,375 @@ export function buildRimGeometry(
   return geometry;
 }
 
-/** Flat lens surface matching the inner opening, in the XY plane at z = 0. */
-export function buildLensGeometry(innerContour: readonly Point2[]): THREE.ShapeGeometry {
-  const shape = closedShapeFromContour(innerContour);
-  const geometry = new THREE.ShapeGeometry(shape, 1);
+/**
+ * Gently curved convex meniscus lens matching the inner opening contour.
+ * Keeps exact XY bounds of `innerContour` while adding ~1.6 mm optical dome
+ * curvature so reflections glide naturally across the glass surface.
+ */
+export function buildLensGeometry(innerContour: readonly Point2[]): THREE.BufferGeometry {
+  const n = innerContour.length;
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const p of innerContour) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  const cx = (minX + maxX) / 2;
+  const cy = (minY + maxY) / 2;
+  const rx = Math.max(1e-3, (maxX - minX) / 2);
+  const ry = Math.max(1e-3, (maxY - minY) / 2);
+  const rings = 4;
+  const domeDepth = 1.05;
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  // Ring 0 is the single optical center vertex.
+  const zSeat = -0.45;
+  positions.push(cx, cy, zSeat + domeDepth);
+  uvs.push(0.5, 0.5);
+
+  for (let r = 1; r <= rings; r += 1) {
+    const t = r / rings;
+    // Slight spherical cap falloff toward the rim seat (z = zSeat at edge).
+    const z = zSeat + domeDepth * (1 - t * t);
+    for (let i = 0; i < n; i += 1) {
+      const p = innerContour[i];
+      const x = cx + (p.x - cx) * t;
+      const y = cy + (p.y - cy) * t;
+      positions.push(x, y, z);
+      uvs.push(0.5 + (x - cx) / (2 * rx), 0.5 + (y - cy) / (2 * ry));
+    }
+  }
+
+  // Center fan triangles (CCW looking from +Z).
+  for (let i = 0; i < n; i += 1) {
+    const a = 1 + i;
+    const b = 1 + ((i + 1) % n);
+    indices.push(0, a, b);
+  }
+
+  // Concentric quad bands.
+  for (let r = 1; r < rings; r += 1) {
+    const baseA = 1 + (r - 1) * n;
+    const baseB = 1 + r * n;
+    for (let i = 0; i < n; i += 1) {
+      const next = (i + 1) % n;
+      const a0 = baseA + i;
+      const a1 = baseA + next;
+      const b0 = baseB + i;
+      const b1 = baseB + next;
+      indices.push(a0, b0, b1);
+      indices.push(a0, b1, a1);
+    }
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * Sculpted flat-top integrated acetate saddle bridge with graceful side wings
+ * blending into the inner rims and a smooth high-arch nose cutout underneath.
+ */
+export function buildSaddleBridgeGeometry(options: {
+  halfSpan: number;
+  yCenter: number;
+  topHeight: number;
+  archHeight: number;
+  depthMm: number;
+  shape: GlassesFrameShape;
+}): THREE.ExtrudeGeometry {
+  const { halfSpan, yCenter, topHeight, archHeight, depthMm, shape } = options;
+  const w = Math.max(halfSpan, 4);
+  const topY = yCenter + topHeight;
+  const archApexY = yCenter - archHeight * 0.25;
+  const sideBottomY = yCenter - archHeight * (shape === 'cat-eye' ? 1.55 : 1.15);
+
+  const curvePts: THREE.Vector2[] = [];
+  const topSteps = 14;
+  // Slightly flat-crowned brow bar across top (cat-eye & wayfarer signature).
+  const crownLift = shape === 'rectangle' ? 0.55 : shape === 'square' ? 0.25 : 0.3;
+  for (let i = 0; i <= topSteps; i += 1) {
+    const t = i / topSteps;
+    const x = -w + 2 * w * t;
+    const arch = Math.sin(t * Math.PI);
+    curvePts.push(new THREE.Vector2(x, topY + crownLift * arch));
+  }
+
+  // Right side wraps cleanly down and connects into a rounded nose arch.
+  const botSteps = 22;
+  const shapeBot = new THREE.Shape();
+  shapeBot.moveTo(curvePts[0].x, curvePts[0].y);
+  for (let i = 1; i < curvePts.length; i += 1) {
+    shapeBot.lineTo(curvePts[i].x, curvePts[i].y);
+  }
+  shapeBot.lineTo(w, sideBottomY);
+  for (let i = 1; i < botSteps; i += 1) {
+    const t = i / botSteps; // 0 = right, 1 = left
+    const x = w - 2 * w * t;
+    // Smooth cosine arch cutout underneath the saddle bridge.
+    const u = Math.sin(t * Math.PI);
+    const archProfile = Math.pow(u, shape === 'cat-eye' ? 0.72 : 0.82);
+    const y = sideBottomY + (archApexY - sideBottomY) * archProfile;
+    shapeBot.lineTo(x, y);
+  }
+  shapeBot.lineTo(-w, sideBottomY);
+  shapeBot.closePath();
+
+  const bevel = Math.min(0.45, depthMm * 0.16);
+  const coreDepth = Math.max(0.5, depthMm - 2 * bevel);
+  const geometry = new THREE.ExtrudeGeometry(shapeBot, {
+    depth: coreDepth,
+    steps: 1,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelOffset: 0,
+    bevelSegments: 4,
+    curveSegments: 8,
+  });
+  geometry.translate(0, 0, -coreDepth / 2);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * Slender arched metal wire bridge (Harbor Round, Meridian Aviator, Aurelia Oval).
+ */
+export function buildWireBridgeGeometry(options: {
+  halfSpan: number;
+  yBridge: number;
+  arch: number;
+  radius: number;
+  zOffset?: number;
+}): THREE.TubeGeometry {
+  const { halfSpan, yBridge, arch, radius, zOffset = 0 } = options;
+  const curve = new THREE.CubicBezierCurve3(
+    new THREE.Vector3(-halfSpan, yBridge, zOffset),
+    new THREE.Vector3(-halfSpan * 0.42, yBridge + arch, zOffset + 0.3),
+    new THREE.Vector3(halfSpan * 0.42, yBridge + arch, zOffset + 0.3),
+    new THREE.Vector3(halfSpan, yBridge, zOffset)
+  );
+  const geometry = new THREE.TubeGeometry(curve, 36, radius, 16, false);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** Straight slender upper brow bar for double-bridge pilot aviators. */
+export function buildBrowBarGeometry(options: {
+  halfSpan: number;
+  yBar: number;
+  radius: number;
+  zOffset?: number;
+}): THREE.TubeGeometry {
+  const { halfSpan, yBar, radius, zOffset = 0 } = options;
+  const curve = new THREE.CubicBezierCurve3(
+    new THREE.Vector3(-halfSpan, yBar, zOffset),
+    new THREE.Vector3(-halfSpan * 0.35, yBar + 0.35, zOffset + 0.25),
+    new THREE.Vector3(halfSpan * 0.35, yBar + 0.35, zOffset + 0.25),
+    new THREE.Vector3(halfSpan, yBar, zOffset)
+  );
+  const geometry = new THREE.TubeGeometry(curve, 24, radius, 14, false);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * Sculpted outer acetate endpiece / cat-eye flared horn wing.
+ * Anchored at the outer-upper rim shoulder and mirrored cleanly for Left (-1).
+ */
+export function buildEndpieceWingGeometry(options: {
+  shape: GlassesFrameShape;
+  sideSign: -1 | 1;
+  rimDepthMm: number;
+  frameThicknessMm: number;
+  isMetal: boolean;
+}): THREE.ExtrudeGeometry {
+  const { shape, sideSign, rimDepthMm, frameThicknessMm, isMetal } = options;
+  const shape2d = new THREE.Shape();
+
+  if (shape === 'cat-eye') {
+    // Prominent swept-up acetate cat-eye horn wing matching Vesper photo:
+    // blends deeply over the upper-outer rim and flares sharply outward/upward.
+    const pts: Point2[] = [
+      { x: -7.5, y: 11.4 },
+      { x: -1.8, y: 10.6 },
+      { x: 3.4, y: 9.8 },
+      { x: 6.4, y: 9.5 },
+      { x: 7.0, y: 8.6 },
+      { x: 6.2, y: 4.1 },
+      { x: 4.8, y: -0.6 },
+      { x: 2.2, y: -6.8 },
+      { x: 0.1, y: -9.5 },
+      { x: -1.6, y: -5.2 },
+      { x: -2.2, y: 2.6 },
+      { x: -4.2, y: 7.8 },
+    ];
+    const scaled = pts.map((p) => ({ x: sideSign * p.x, y: p.y }));
+    const ccw = ensureCCW(scaled);
+    ccw.forEach((p, i) => (i === 0 ? shape2d.moveTo(p.x, p.y) : shape2d.lineTo(p.x, p.y)));
+    shape2d.closePath();
+  } else if (shape === 'rectangle') {
+    // Sculpted wayfarer outer-upper lug with slight outward flare (Mercer).
+    const pts: Point2[] = [
+      { x: -4.8, y: 4.8 },
+      { x: 1.5, y: 4.4 },
+      { x: 4.6, y: 3.8 },
+      { x: 4.9, y: 2.4 },
+      { x: 4.1, y: -1.8 },
+      { x: 1.8, y: -3.8 },
+      { x: -2.4, y: -3.2 },
+      { x: -3.4, y: 1.4 },
+    ];
+    const scaled = pts.map((p) => ({ x: sideSign * p.x, y: p.y }));
+    const ccw = ensureCCW(scaled);
+    ccw.forEach((p, i) => (i === 0 ? shape2d.moveTo(p.x, p.y) : shape2d.lineTo(p.x, p.y)));
+    shape2d.closePath();
+  } else if (shape === 'square') {
+    // Crisp beveled geometric lug matching Atelier Square.
+    const pts: Point2[] = [
+      { x: -3.4, y: 3.6 },
+      { x: 2.8, y: 3.2 },
+      { x: 4.4, y: 2.6 },
+      { x: 4.4, y: -1.8 },
+      { x: 2.4, y: -2.8 },
+      { x: -2.4, y: -2.6 },
+    ];
+    const scaled = pts.map((p) => ({ x: sideSign * p.x, y: p.y }));
+    const ccw = ensureCCW(scaled);
+    ccw.forEach((p, i) => (i === 0 ? shape2d.moveTo(p.x, p.y) : shape2d.lineTo(p.x, p.y)));
+    shape2d.closePath();
+  } else {
+    // Sleek slim metal/minimal endpiece tab (Harbor Round, Meridian Aviator, Aurelia Oval).
+    const h = isMetal ? 1.55 : Math.max(2.1, frameThicknessMm * 0.55);
+    const out = isMetal ? 3.8 : 3.2;
+    const pts: Point2[] = [
+      { x: -2.2, y: h },
+      { x: out, y: h * 0.85 },
+      { x: out, y: -h * 0.85 },
+      { x: -2.2, y: -h },
+    ];
+    const scaled = pts.map((p) => ({ x: sideSign * p.x, y: p.y }));
+    const ccw = ensureCCW(scaled);
+    ccw.forEach((p, i) => (i === 0 ? shape2d.moveTo(p.x, p.y) : shape2d.lineTo(p.x, p.y)));
+    shape2d.closePath();
+  }
+
+  const depth = isMetal ? Math.max(1.8, rimDepthMm * 0.82) : rimDepthMm;
+  const bevel = Math.min(0.4, depth * 0.16);
+  const coreDepth = Math.max(0.4, depth - 2 * bevel);
+  const geometry = new THREE.ExtrudeGeometry(shape2d, {
+    depth: coreDepth,
+    steps: 1,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: bevel,
+    bevelOffset: 0,
+    bevelSegments: 4,
+    curveSegments: 8,
+  });
+  geometry.translate(0, 0, -coreDepth / 2);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** Smooth teardrop silicone nose pad geometry for adjustable wire frames. */
+export function buildNosePadGeometry(): THREE.ExtrudeGeometry {
+  const ctrl: Point2[] = [
+    { x: 0, y: 5.2 },
+    { x: 2.3, y: 3.1 },
+    { x: 3.1, y: -0.6 },
+    { x: 2.4, y: -4.2 },
+    { x: 0, y: -5.4 },
+    { x: -2.4, y: -4.2 },
+    { x: -3.1, y: -0.6 },
+    { x: -2.3, y: 3.1 },
+    { x: 0, y: 5.2 },
+  ];
+  const pts = ensureCCW(sampleClosedSpline(ctrl, 28));
+  const shape = closedShapeFromContour(pts);
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.9,
+    steps: 1,
+    bevelEnabled: true,
+    bevelThickness: 0.45,
+    bevelSize: 0.35,
+    bevelOffset: 0,
+    bevelSegments: 3,
+    curveSegments: 4,
+  });
+  geometry.translate(0, 0, -0.45);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/** Delicate curved swan-neck nose pad arm connecting inner rim to nose pad. */
+export function buildNosePadArmGeometry(sideSign: -1 | 1): THREE.TubeGeometry {
+  // Starts at the inner rim (0,0,0), sweeps inward toward nose bridge and back (-Z).
+  const curve = new THREE.CubicBezierCurve3(
+    new THREE.Vector3(0, 0, -0.3),
+    new THREE.Vector3(-sideSign * 1.6, -1.6, -3.2),
+    new THREE.Vector3(-sideSign * 2.8, -5.2, -6.2),
+    new THREE.Vector3(-sideSign * 3.4, -6.2, -8.4)
+  );
+  const geometry = new THREE.TubeGeometry(curve, 18, 0.42, 10, false);
   geometry.computeVertexNormals();
   return geometry;
 }
 
 /**
  * Temple arm side profile in (u, v) = (length along arm, height), from the
- * hinge at u = 0 to the ear tip at u = length. The last section curves down
- * behind the ear. Extruded thickness forms the arm's X cross-section.
+ * hinge at u = 0 to the ear tip at u = length. Tapered mid-shaft flaring gently
+ * into a sculpted curved ear tip behind the ear.
  */
-export function buildTempleProfileShape(lengthMm: number, lensHeightMm: number): THREE.Shape {
-  const samples = 36;
+export function buildTempleProfileShape(
+  lengthMm: number,
+  lensHeightMm: number,
+  finish: FrameFinish = 'gloss'
+): THREE.Shape {
+  const samples = 44;
   const earStart = Math.max(
-    lengthMm * 0.55,
-    lengthMm - Math.min(32, Math.max(20, lengthMm * 0.2))
+    lengthMm * 0.62,
+    lengthMm - Math.min(34, Math.max(22, lengthMm * 0.22))
   );
   const earDrop = Math.min(20, Math.max(12, lensHeightMm * 0.36));
+  const isMetal = finish === 'metal';
 
   const top: Point2[] = [];
   const bottom: Point2[] = [];
   for (let i = 0; i <= samples; i += 1) {
     const u = (i / samples) * lengthMm;
+    const frac = u / lengthMm;
     const t = Math.min(1, Math.max(0, (u - earStart) / Math.max(1e-6, lengthMm - earStart)));
     const smooth = t * t * (3 - 2 * t);
     const centerY = -earDrop * smooth;
-    const halfHeight = 2.7 - 0.8 * (u / lengthMm);
+
+    let halfHeight: number;
+    if (isMetal) {
+      // Ultra-slim wire shaft flaring gently into a rounded paddle ear tip.
+      const shaft = 0.95 - 0.12 * frac;
+      const tipFlare = 1.15 * Math.pow(Math.max(0, (frac - 0.68) / 0.32), 1.4);
+      const tipRound = frac > 0.94 ? Math.sqrt(Math.max(0.08, 1 - Math.pow((frac - 0.94) / 0.06, 2))) : 1;
+      halfHeight = (shaft + tipFlare) * tipRound;
+    } else {
+      // Refined acetate arm: crisp shoulder at hinge, slender mid-shaft, softly flared rounded tip.
+      const shoulder = 2.65 * Math.pow(1 - Math.min(1, frac / 0.18), 1.6) * 0.35;
+      const base = 2.15 - 0.55 * Math.min(1, frac / 0.72);
+      const tipFlare = 0.75 * Math.sin(t * Math.PI * 0.78);
+      const tipRound = frac > 0.96 ? Math.sqrt(Math.max(0.12, 1 - Math.pow((frac - 0.96) / 0.04, 2))) : 1;
+      halfHeight = (base + shoulder + tipFlare) * tipRound;
+    }
+
     top.push({ x: u, y: centerY + halfHeight });
     bottom.push({ x: u, y: centerY - halfHeight });
   }
@@ -288,11 +826,13 @@ export function buildTempleProfileShape(lengthMm: number, lensHeightMm: number):
 export function buildTempleGeometry(
   lengthMm: number,
   lensHeightMm: number,
-  thicknessMm: number
+  thicknessMm: number,
+  finish: FrameFinish = 'gloss'
 ): THREE.ExtrudeGeometry {
-  const shape = buildTempleProfileShape(lengthMm, lensHeightMm);
-  const bevel = Math.min(0.35, thicknessMm * 0.15);
-  const coreDepth = Math.max(0.4, thicknessMm - 2 * bevel);
+  const effectiveThickness = finish === 'metal' ? Math.min(thicknessMm, 1.8) : thicknessMm;
+  const shape = buildTempleProfileShape(lengthMm, lensHeightMm, finish);
+  const bevel = Math.min(0.38, effectiveThickness * 0.22);
+  const coreDepth = Math.max(0.35, effectiveThickness - 2 * bevel);
 
   const geometry = new THREE.ExtrudeGeometry(shape, {
     depth: coreDepth,
@@ -301,7 +841,7 @@ export function buildTempleGeometry(
     bevelThickness: bevel,
     bevelSize: bevel,
     bevelOffset: 0,
-    bevelSegments: 2,
+    bevelSegments: 3,
     curveSegments: 1,
   });
   geometry.translate(0, 0, -coreDepth / 2);

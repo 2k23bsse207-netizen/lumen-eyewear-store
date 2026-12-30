@@ -230,6 +230,8 @@ const Model3dConfigSchema = new Schema<ResolvedGlassesConfig>(
     frameThicknessMm: { type: Number, required: true, min: 1.5, max: 8 },
     frameColor: { type: String, required: true, trim: true, match: [HEX_COLOR_REGEX, 'Frame colour must be #RRGGBB.'] },
     frameFinish: { type: String, required: true, enum: [...FRAME_FINISHES] },
+    templeColor: { type: String, required: true, trim: true, match: [HEX_COLOR_REGEX, 'Temple colour must be #RRGGBB.'] },
+    templeFinish: { type: String, required: true, enum: [...FRAME_FINISHES] },
     lensTint: { type: String, required: true, trim: true, match: [HEX_COLOR_REGEX, 'Lens tint must be #RRGGBB.'] },
     lensTransparency: { type: Number, required: true, min: 0, max: 1 },
   },

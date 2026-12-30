@@ -1134,15 +1134,18 @@ describe('Phase 4 integration: entry points, lazy loading and cleanup wiring', (
       new URL('../src/components/pdp/VirtualTryOnModal.tsx', import.meta.url),
       'utf8'
     );
-    const loadStart = modalSource.indexOf('const url = change.url;');
-    assert.ok(loadStart > 0);
-    const clearBefore = modalSource.lastIndexOf('renderer.clearModel();', loadStart);
-    const resetBefore = modalSource.lastIndexOf('loadedModelRef.current = null;', loadStart);
-    assert.ok(clearBefore > 0 && resetBefore > clearBefore);
-    const catchBlock = modalSource.slice(
-      modalSource.indexOf('} catch (error) {', loadStart)
+    const swapSource = readFileSync(
+      new URL('../src/lib/eyewear3d/tryon/modelSwap.ts', import.meta.url),
+      'utf8'
     );
-    assert.ok(/loadedModelRef\.current = null;\s*renderer\.clearModel\(\);/.test(catchBlock));
+    assert.ok(modalSource.includes('executeTryOnModelSwap'));
+    assert.ok(modalSource.includes('clearModel: clearCurrentModel'));
+    assert.ok(modalSource.includes('renderer.clearModel();'));
+    assert.ok(modalSource.includes('loadedModelRef.current = null;'));
+    const loadIdx = swapSource.indexOf('await options.loadModel(change.url)');
+    assert.ok(loadIdx > 0);
+    assert.ok(swapSource.lastIndexOf('options.clearModel();', loadIdx) > 0);
+    assert.ok(swapSource.indexOf('options.clearModel();', loadIdx) > loadIdx);
   });
 
   it('defers losing the try-on WebGL context so a remounted renderer can reuse the canvas', () => {

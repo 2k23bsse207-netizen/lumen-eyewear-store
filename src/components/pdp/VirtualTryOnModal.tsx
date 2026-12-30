@@ -140,6 +140,7 @@ export default function VirtualTryOnModal({
   const loadedModelRef = useRef<{
     url: string;
     bboxWidthUnits: number;
+    frontWidthUnits: number;
     frameWidthMm: number;
   } | null>(null);
   const sessionStopRef = useRef<(() => void) | null>(null);
@@ -425,15 +426,19 @@ export default function VirtualTryOnModal({
       lastDetectTimestamp = timestamp;
 
       let faceLandmarks: FaceLandmark[] | undefined;
+      let facialMatrix:
+        | { rows: number; columns: number; data: ArrayLike<number> }
+        | undefined;
       try {
         const result = landmarker.detectForVideo(video, timestamp);
         faceLandmarks = result.faceLandmarks?.[0] as FaceLandmark[] | undefined;
+        facialMatrix = result.facialTransformationMatrixes?.[0];
       } catch {
         failTracking();
         return;
       }
 
-      const face = computeFaceFrame(faceLandmarks, projection);
+      const face = computeFaceFrame(faceLandmarks, projection, facialMatrix);
       if (face) {
         if (!hadFace) {
           smoother.reset();
@@ -488,10 +493,12 @@ export default function VirtualTryOnModal({
                 anchor: smoothed.position,
                 quaternion: smoothed.quaternion,
                 faceWidthPx: smoothed.scale,
+                eyeDistancePx: face.eyeDistancePx,
               },
               {
                 frameWidthMm: loaded.frameWidthMm,
                 bboxWidthUnits: loaded.bboxWidthUnits,
+                frontWidthUnits: loaded.frontWidthUnits,
               },
               calibrationRef.current
             );
@@ -504,10 +511,12 @@ export default function VirtualTryOnModal({
                 anchor: face.anchor,
                 quaternion: face.quaternion,
                 faceWidthPx: face.faceWidthPx,
+                eyeDistancePx: face.eyeDistancePx,
               },
               {
                 frameWidthMm: loaded.frameWidthMm,
                 bboxWidthUnits: loaded.bboxWidthUnits,
+                frontWidthUnits: loaded.frontWidthUnits,
               },
               calibrationRef.current
             );
@@ -683,35 +692,6 @@ export default function VirtualTryOnModal({
     if (!renderer || rendererVersion === 0) return;
 
     const current = loadedModelRef.current;
-<<<<<<< HEAD
-=======
-    const change = resolveTryOnModelChange(current?.url ?? null, resolvedModel);
-    if (change.kind === 'clear') {
-      renderer.clearModel();
-      loadedModelRef.current = null;
-      setModelStatus('unavailable');
-      setModelError(null);
-      return;
-    }
-    if (change.kind === 'reuse' && current && resolvedModel) {
-      renderer.applyFrameColor(change.frameColorOverride);
-      loadedModelRef.current = {
-        ...current,
-        frameWidthMm: resolvedModel.model.config.frameWidthMm,
-      };
-      setModelStatus('ready');
-      setModelError(null);
-      return;
-    }
-
-    // A different GLB is needed: detach and dispose the previous variant first
-    // so a failed or superseded load can never leave another variant's frame on
-    // screen (and switching back re-resolves from the cleared state).
-    renderer.clearModel();
-    loadedModelRef.current = null;
-
-    const url = change.url;
->>>>>>> 0246bd3 (add try on functionality)
     const frameWidthMm = resolvedModel?.model.config.frameWidthMm ?? 140;
     const controller = new AbortController();
     let cancelled = false;
@@ -733,6 +713,7 @@ export default function VirtualTryOnModal({
       centerX: number;
       centerY: number;
       bboxWidthUnits: number;
+      frontWidthUnits: number;
     }>({
       currentUrl: current?.url ?? null,
       next: resolvedModel,
@@ -770,12 +751,42 @@ export default function VirtualTryOnModal({
           disposeViewerObject(gltf.scene);
           throw new Error('This 3D frame doesn’t contain a viewable shape.');
         }
-<<<<<<< HEAD
+
+        // Measure the FrontFrame group (excluding overhanging temple tips) for
+        // true physical sizing, and align Y on the optical lens axis so curved
+        // ear hooks do not push frames upward onto the wearer's eyebrows.
+        const frontFrame = gltf.scene.getObjectByName('FrontFrame');
+        const frontBox = frontFrame ? new THREE.Box3().setFromObject(frontFrame) : null;
+        const frontWidthUnits =
+          frontBox && !frontBox.isEmpty() && frontBox.max.x - frontBox.min.x > 0
+            ? frontBox.max.x - frontBox.min.x
+            : bboxWidthUnits;
+        const lensLeft = gltf.scene.getObjectByName('Lens_Left');
+        const lensRight = gltf.scene.getObjectByName('Lens_Right');
+        let centerY = center.y;
+        if (lensLeft && lensRight) {
+          const leftBox = new THREE.Box3().setFromObject(lensLeft);
+          const rightBox = new THREE.Box3().setFromObject(lensRight);
+          if (!leftBox.isEmpty() && !rightBox.isEmpty()) {
+            centerY =
+              (leftBox.getCenter(new THREE.Vector3()).y +
+                rightBox.getCenter(new THREE.Vector3()).y) /
+              2;
+          }
+        } else if (frontBox && !frontBox.isEmpty()) {
+          centerY = frontBox.getCenter(new THREE.Vector3()).y;
+        }
+        const centerX =
+          frontBox && !frontBox.isEmpty()
+            ? frontBox.getCenter(new THREE.Vector3()).x
+            : center.x;
+
         return {
           scene: gltf.scene,
-          centerX: center.x,
-          centerY: center.y,
+          centerX,
+          centerY,
           bboxWidthUnits,
+          frontWidthUnits,
         };
       },
       commitModel: (model, url, frameColorOverride) => {
@@ -784,6 +795,7 @@ export default function VirtualTryOnModal({
         loadedModelRef.current = {
           url,
           bboxWidthUnits: model.bboxWidthUnits,
+          frontWidthUnits: model.frontWidthUnits,
           frameWidthMm,
         };
         setLoadedUrl(url);
@@ -796,33 +808,6 @@ export default function VirtualTryOnModal({
       setModelStatus(result.status);
       setModelError(result.errorMessage);
     });
-=======
-
-        applyFrameColorOverride(gltf.scene, change.frameColorOverride);
-        renderer.setModel(gltf.scene, center.x, center.y);
-        loadedModelRef.current = { url, bboxWidthUnits, frameWidthMm };
-        setModelStatus('ready');
-        setModelError(null);
-      } catch (error) {
-        if (
-          cancelled ||
-          controller.signal.aborted ||
-          (error instanceof Error && error.name === 'AbortError')
-        ) {
-          return;
-        }
-        if (rendererRef.current !== renderer) return;
-        loadedModelRef.current = null;
-        renderer.clearModel();
-        setModelStatus('error');
-        setModelError(
-          error instanceof Error && error.message
-            ? error.message
-            : 'We couldn’t load this frame right now.'
-        );
-      }
-    })();
->>>>>>> 0246bd3 (add try on functionality)
 
     return () => {
       cancelled = true;

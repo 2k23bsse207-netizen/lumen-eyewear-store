@@ -52,12 +52,14 @@ export const model3dConfigInputSchema = z
     frameThicknessMm: boundedNumber('frameThicknessMm').optional(),
     frameColor: hexColorSchema.optional(),
     frameFinish: z.enum(FRAME_FINISHES as unknown as [string, ...string[]]).optional(),
+    templeColor: hexColorSchema.optional(),
+    templeFinish: z.enum(FRAME_FINISHES as unknown as [string, ...string[]]).optional(),
     lensTint: hexColorSchema.optional(),
     lensTransparency: boundedNumber('lensTransparency').optional(),
   })
   .strict();
 
-/** Parses raw JSON/form config into a validated, fully resolved 11-field config. */
+/** Parses raw JSON/form config into a validated, fully resolved 13-field config. */
 export function parseModel3dConfig(raw: unknown): ResolvedGlassesConfig {
   const parsed = model3dConfigInputSchema.safeParse(raw);
   if (!parsed.success) {

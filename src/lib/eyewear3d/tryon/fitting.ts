@@ -9,11 +9,17 @@ import {
 } from '@/lib/eyewear3d/tryon/math';
 
 /**
- * Typical adult face width (temple to temple) used only to translate the
- * proportional pixel fit into millimetres for calibration offsets/disclaimers.
- * It is a heuristic, not a measurement of the customer's face.
+ * Typical adult face width (bizygomatic / temple to temple) used to translate
+ * the proportional pixel fit into millimetres. Heuristic, not a prescription
+ * measurement.
  */
 export const REFERENCE_FACE_WIDTH_MM = 140;
+
+/**
+ * Typical adult interpupillary distance (IPD) used alongside cheek width to
+ * stabilize scaling across narrower/wider faces and head rotations.
+ */
+export const REFERENCE_IPD_MM = 63;
 
 export interface TryOnCalibration {
   /** Multiplier around the dimension-derived default frame width. */
@@ -49,12 +55,16 @@ export interface TryOnFitModel {
   frameWidthMm: number;
   /** Bounding-box width of the loaded GLB in its own units. */
   bboxWidthUnits: number;
+  /** Optional width of the FrontFrame sub-group (excluding hinge/temple overhang). */
+  frontWidthUnits?: number;
 }
 
 export interface TryOnFacePose {
   anchor: Vec3;
   quaternion: Quat;
   faceWidthPx: number;
+  /** Optional rotation-invariant inter-eye/iris distance (px) for hybrid scaling. */
+  eyeDistancePx?: number;
 }
 
 export interface GlassesPose {
@@ -105,32 +115,52 @@ export function clampTryOnCalibration(
  * Computes the glasses transform (stage px, display-space quaternion, model
  * scale) from the smoothed face frame and the saved model dimensions.
  *
- * Rendered frame width = faceWidthPx * frameWidthMm / REFERENCE_FACE_WIDTH_MM
- * * calibration.size, so larger saved frames render proportionally larger on
- * the same face and the glasses scale with camera distance (faceWidthPx).
+ * Uses a hybrid face-width + IPD scale estimator when eye distance is provided
+ * and prefers the FrontFrame width (excluding overhanging temple hinges) over
+ * the raw overall bounding box width.
  */
 export function computeGlassesPose(
   face: TryOnFacePose,
   model: TryOnFitModel,
   calibrationInput?: Partial<TryOnCalibration> | null
 ): GlassesPose | null {
-  const { faceWidthPx, anchor, quaternion } = face;
-  const { frameWidthMm, bboxWidthUnits } = model;
+  const { faceWidthPx, eyeDistancePx, anchor, quaternion } = face;
+  const { frameWidthMm, bboxWidthUnits, frontWidthUnits } = model;
+  const referenceUnits =
+    typeof frontWidthUnits === 'number' && Number.isFinite(frontWidthUnits) && frontWidthUnits > 0
+      ? frontWidthUnits
+      : bboxWidthUnits;
+
   if (
     !Number.isFinite(faceWidthPx) ||
     faceWidthPx <= 0 ||
     !Number.isFinite(frameWidthMm) ||
     frameWidthMm <= 0 ||
-    !Number.isFinite(bboxWidthUnits) ||
-    bboxWidthUnits <= 0 ||
+    !Number.isFinite(referenceUnits) ||
+    referenceUnits <= 0 ||
     ![...anchor, ...quaternion].every(Number.isFinite)
   ) {
     return null;
   }
 
   const calibration = clampTryOnCalibration(calibrationInput);
-  const pxPerMm = faceWidthPx / REFERENCE_FACE_WIDTH_MM;
-  const scale = pxPerMm * (frameWidthMm / bboxWidthUnits) * calibration.size;
+  let pxPerMm = faceWidthPx / REFERENCE_FACE_WIDTH_MM;
+
+  // Blend in iris/inter-eye distance when anatomically plausible relative to
+  // cheek width so narrow or wide cheekbones do not over- or under-size frames.
+  if (
+    typeof eyeDistancePx === 'number' &&
+    Number.isFinite(eyeDistancePx) &&
+    eyeDistancePx > 0
+  ) {
+    const ratio = eyeDistancePx / faceWidthPx;
+    if (ratio >= 0.34 && ratio <= 0.56) {
+      const ipdPxPerMm = eyeDistancePx / REFERENCE_IPD_MM;
+      pxPerMm = pxPerMm * 0.65 + ipdPxPerMm * 0.35;
+    }
+  }
+
+  const scale = pxPerMm * (frameWidthMm / referenceUnits) * calibration.size;
   if (!Number.isFinite(scale) || scale <= 0) return null;
 
   const localOffsetPx: Vec3 = scaleVec3(

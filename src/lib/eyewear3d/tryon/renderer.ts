@@ -12,19 +12,24 @@ import type { GlassesPose } from '@/lib/eyewear3d/tryon/fitting';
  */
 const activeRendererByCanvas = new WeakMap<HTMLCanvasElement, TryOnRenderer>();
 
+const CAMERA_FOV_DEG = 45;
+const CAMERA_HALF_FOV_TAN = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV_DEG / 2));
+
 /**
- * Transparent Three.js overlay rendered in stage pixel space. An orthographic
- * camera maps one world unit to one CSS pixel so landmark-derived positions
- * line up directly with the mirrored, object-fit: cover video underneath.
+ * Transparent Three.js overlay using a calibrated PerspectiveCamera matched to
+ * stage CSS pixels at z = 0. Front rims stay pixel-locked to eye/bridge
+ * landmarks while rear temples recede behind the ears with natural perspective
+ * foreshortening during head turns.
  */
 export class TryOnRenderer {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
-  private readonly camera: THREE.OrthographicCamera;
+  private readonly camera: THREE.PerspectiveCamera;
   private readonly pivot: THREE.Group;
   private readonly holder: THREE.Group;
   private readonly envTarget: THREE.WebGLRenderTarget;
   private currentObject: THREE.Object3D | null = null;
+  private cameraZ = 800;
   private disposed = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -45,23 +50,23 @@ export class TryOnRenderer {
     const room = new RoomEnvironment();
     this.envTarget = pmrem.fromScene(room, 0.04);
     this.scene.environment = this.envTarget.texture;
-    this.scene.environmentIntensity = 0.5;
+    this.scene.environmentIntensity = 0.55;
     (room as unknown as { dispose?: () => void }).dispose?.();
     pmrem.dispose();
 
     this.scene.add(new THREE.HemisphereLight('#ffffff', '#cfe3e7', 0.9));
-    const keyLight = new THREE.DirectionalLight('#ffffff', 2.15);
-    keyLight.position.set(180, 240, 420);
+    const keyLight = new THREE.DirectionalLight('#ffffff', 2.2);
+    keyLight.position.set(180, 240, 460);
     this.scene.add(keyLight);
-    const fillLight = new THREE.DirectionalLight('#fff3d1', 0.55);
-    fillLight.position.set(-220, -80, 300);
+    const fillLight = new THREE.DirectionalLight('#fff3d1', 0.58);
+    fillLight.position.set(-220, -80, 320);
     this.scene.add(fillLight);
-    const rimLight = new THREE.DirectionalLight('#bfe7ef', 0.7);
-    rimLight.position.set(-140, 140, -260);
+    const rimLight = new THREE.DirectionalLight('#bfe7ef', 0.78);
+    rimLight.position.set(-140, 140, -280);
     this.scene.add(rimLight);
 
-    this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 10000);
-    this.camera.position.set(0, 0, 5000);
+    this.camera = new THREE.PerspectiveCamera(CAMERA_FOV_DEG, 1, 10, 12000);
+    this.camera.position.set(0, 0, this.cameraZ);
     this.camera.lookAt(0, 0, 0);
 
     this.pivot = new THREE.Group();
@@ -82,16 +87,20 @@ export class TryOnRenderer {
     );
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(safeWidth, safeHeight, false);
-    this.camera.left = -safeWidth / 2;
-    this.camera.right = safeWidth / 2;
-    this.camera.top = safeHeight / 2;
-    this.camera.bottom = -safeHeight / 2;
+
+    // Calibrate camera distance so z = 0 maps 1 world unit == 1 CSS pixel.
+    this.cameraZ = Math.max(120, safeHeight / 2 / CAMERA_HALF_FOV_TAN);
+    this.camera.aspect = safeWidth / safeHeight;
+    this.camera.near = Math.max(10, this.cameraZ * 0.05);
+    this.camera.far = this.cameraZ * 4 + 4000;
+    this.camera.position.set(0, 0, this.cameraZ);
+    this.camera.lookAt(0, 0, 0);
     this.camera.updateProjectionMatrix();
   }
 
   /**
-   * Places the loaded GLB so its front plane is centered in X/Y on the pivot
-   * origin; temples keep extending toward -Z, matching the face depth axis.
+   * Places the loaded GLB so its front optical axis is centered in X/Y on the
+   * pivot origin; temples extend toward -Z behind the wearer's ears.
    */
   setModel(object: THREE.Object3D, centerX: number, centerY: number): void {
     if (this.disposed) {
@@ -127,14 +136,26 @@ export class TryOnRenderer {
       return;
     }
     this.pivot.visible = true;
-    this.pivot.position.set(pose.position[0], pose.position[1], pose.position[2]);
+
+    // Plane-locked perspective compensation: keeps the front rim plane exact on
+    // the 2D landmark coordinates while rear temples get authentic perspective
+    // foreshortening and recede naturally behind the ears.
+    const maxOffset = this.cameraZ * 0.45;
+    const clampedZ = Math.max(-maxOffset, Math.min(maxOffset, pose.position[2]));
+    const distFactor = Math.max(0.5, (this.cameraZ - clampedZ) / this.cameraZ);
+
+    this.pivot.position.set(
+      pose.position[0] * distFactor,
+      pose.position[1] * distFactor,
+      clampedZ
+    );
     this.pivot.quaternion.set(
       pose.quaternion[0],
       pose.quaternion[1],
       pose.quaternion[2],
       pose.quaternion[3]
     );
-    this.pivot.scale.setScalar(pose.scale);
+    this.pivot.scale.setScalar(pose.scale * distFactor);
   }
 
   render(): void {

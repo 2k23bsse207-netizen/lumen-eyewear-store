@@ -318,4 +318,111 @@ describe('computeFaceFrame alignment & orthonormal basis', () => {
     // Positive forward z refinement when noseBridge z is closer to camera (more negative).
     assert.ok(frame.anchor[2] > 0);
   });
+
+  it('converts MediaPipe facial transformation matrices into mirrored display pose and uses hybrid IPD/FrontFrame scaling', async () => {
+    const { quaternionFromFacialMatrix } = await import('@/lib/eyewear3d/tryon/landmarks');
+    const { computeGlassesPose } = await import('@/lib/eyewear3d/tryon/fitting');
+    const { quatRotateVec } = await import('@/lib/eyewear3d/tryon/math');
+
+    // Pure +20° pitch around X (looking slightly up) should stay +20° pitch in mirrored space.
+    const a = (20 * Math.PI) / 180;
+    const pitchMat = {
+      rows: 4,
+      columns: 4,
+      data: [
+        1, 0, 0, 0,
+        0, Math.cos(a), Math.sin(a), 0,
+        0, -Math.sin(a), Math.cos(a), 0,
+        0, 0, 0, 1,
+      ],
+    };
+    const pq = quaternionFromFacialMatrix(pitchMat);
+    assert.ok(pq);
+    const pz = quatRotateVec(pq, [0, 0, 1]);
+    assert.ok(Math.abs(pz[1] - -Math.sin(a)) < 1e-5);
+    assert.ok(Math.abs(pz[2] - Math.cos(a)) < 1e-5);
+
+    // Pure +25° yaw around Y should mirror its horizontal sign in display space.
+    const b = (25 * Math.PI) / 180;
+    const yawMat = {
+      rows: 4,
+      columns: 4,
+      data: [
+        Math.cos(b), 0, -Math.sin(b), 0,
+        0, 1, 0, 0,
+        Math.sin(b), 0, Math.cos(b), 0,
+        0, 0, 0, 1,
+      ],
+    };
+    const yq = quaternionFromFacialMatrix(yawMat);
+    assert.ok(yq);
+    const yz = quatRotateVec(yq, [0, 0, 1]);
+    assert.ok(Math.abs(yz[0] - -Math.sin(b)) < 1e-5);
+
+    // Reject degenerate/left-handed matrices.
+    assert.equal(
+      quaternionFromFacialMatrix({
+        rows: 4,
+        columns: 4,
+        data: [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+      }),
+      null
+    );
+
+    // FrontFrame width takes priority over wider raw bboxWidthUnits (hinge overhang).
+    const pose = computeGlassesPose(
+      { anchor: [0, 0, 0], quaternion: [0, 0, 0, 1], faceWidthPx: 140, eyeDistancePx: 63 },
+      { frameWidthMm: 140, bboxWidthUnits: 156, frontWidthUnits: 140 },
+      null
+    );
+    assert.ok(pose);
+    assert.ok(Math.abs(pose.scale - 1) < 1e-5);
+  });
+
+  it('routes benign TFLite XNNPACK INFO logs to console.info without swallowing real errors', async () => {
+    const { createFaceLandmarkerWith } = await import('@/lib/eyewear3d/tryon/tracker');
+    const origError = console.error;
+    const origInfo = console.info;
+    const capturedErrors: unknown[][] = [];
+    const capturedInfos: unknown[][] = [];
+    const spyError: typeof console.error = (...args: unknown[]) => capturedErrors.push(args);
+    console.error = spyError;
+    console.info = (...args: unknown[]) => capturedInfos.push(args);
+
+    try {
+      const landmarker = await createFaceLandmarkerWith(async () => ({
+        FilesetResolver: { forVisionTasks: async () => ({}) },
+        FaceLandmarker: {
+          createFromOptions: async () => {
+            console.error('INFO: Created TensorFlow Lite XNNPACK delegate for CPU.');
+            console.error('Real initialization error');
+            return {
+              detectForVideo: () => {
+                console.error('INFO: Created TensorFlow Lite XNNPACK delegate for CPU.');
+                return { faceLandmarks: [] };
+              },
+              close: () => {},
+            };
+          },
+        },
+      }));
+
+      // Restored after init.
+      assert.equal(console.error, spyError);
+      assert.equal(capturedInfos.length, 1);
+      assert.equal(capturedErrors.length, 1);
+      assert.equal(capturedErrors[0][0], 'Real initialization error');
+
+      // First detectForVideo call also filters benign WASM INFO then restores.
+      landmarker.detectForVideo({} as HTMLVideoElement, 16);
+      assert.equal(console.error, spyError);
+      assert.equal(capturedInfos.length, 2);
+      assert.equal(capturedErrors.length, 1);
+      landmarker.close();
+    } finally {
+      console.error = origError;
+      console.info = origInfo;
+    }
+    assert.equal(console.error, origError);
+  });
 });
