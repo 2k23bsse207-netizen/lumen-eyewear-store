@@ -426,3 +426,99 @@ describe('computeFaceFrame alignment & orthonormal basis', () => {
     assert.equal(console.error, origError);
   });
 });
+
+describe('FaceProfileAnalyzer & left/right head-turn stability', () => {
+  it('calibrates personal proportions on frontal frames and ignores strongly yawed frames', async () => {
+    const { FaceProfileAnalyzer, evaluateFrameFit } = await import(
+      '@/lib/eyewear3d/tryon/faceProfile'
+    );
+    const analyzer = new FaceProfileAnalyzer();
+
+    // Yawed frames must not pollute calibration.
+    for (let i = 0; i < 6; i += 1) {
+      analyzer.ingest({
+        faceWidthPx: 80,
+        faceHeightPx: 170,
+        eyeDistancePx: 32,
+        yawDeg: 35,
+        pitchDeg: 0,
+      });
+    }
+    assert.equal(analyzer.getProfile().ready, false);
+    assert.equal(analyzer.getProfile().sampleCount, 0);
+
+    // Feed 10 clean frontal frames.
+    for (let i = 0; i < 10; i += 1) {
+      analyzer.ingest({
+        faceWidthPx: 140,
+        faceHeightPx: 165,
+        eyeDistancePx: 63,
+        jawWidthPx: 108,
+        foreheadWidthPx: 122,
+        yawDeg: 2,
+        pitchDeg: -1,
+      });
+    }
+    const profile = analyzer.getProfile();
+    assert.equal(profile.ready, true);
+    assert.equal(profile.progress, 1);
+    assert.ok(Math.abs(profile.widthToHeightRatio - 140 / 165) < 1e-4);
+    assert.ok(profile.estimatedFaceWidthMm >= 134 && profile.estimatedFaceWidthMm <= 146);
+
+    const ideal = evaluateFrameFit(profile.estimatedFaceWidthMm, profile);
+    assert.equal(ideal.verdict, 'Ideal fit');
+    const snug = evaluateFrameFit(profile.estimatedFaceWidthMm - 10, profile);
+    assert.equal(snug.verdict, 'Snug fit');
+    const relaxed = evaluateFrameFit(profile.estimatedFaceWidthMm + 12, profile);
+    assert.equal(relaxed.verdict, 'Relaxed fit');
+  });
+
+  it('stabilizes glasses scale during left/right yaw turns when cheek width foreshortens', async () => {
+    const { computeGlassesPose } = await import('@/lib/eyewear3d/tryon/fitting');
+
+    const frontal = computeGlassesPose(
+      {
+        anchor: [0, 0, 0],
+        quaternion: [0, 0, 0, 1],
+        faceWidthPx: 140,
+        faceHeightPx: 165,
+        eyeDistancePx: 63,
+        yawDeg: 0,
+        widthToHeightRatio: 140 / 165,
+      },
+      { frameWidthMm: 140, bboxWidthUnits: 150, frontWidthUnits: 140 },
+      null
+    );
+    const turnedWithoutComp = computeGlassesPose(
+      {
+        anchor: [0, 0, 0],
+        quaternion: [0, 0, 0, 1],
+        faceWidthPx: 105, // foreshortened noisy cheek width at 40° yaw
+        eyeDistancePx: 46,
+      },
+      { frameWidthMm: 140, bboxWidthUnits: 150, frontWidthUnits: 140 },
+      null
+    );
+    const turnedWithComp = computeGlassesPose(
+      {
+        anchor: [0, 0, 0],
+        quaternion: [0, 0, 0, 1],
+        faceWidthPx: 105,
+        faceHeightPx: 165, // yaw-invariant vertical face height
+        eyeDistancePx: 46,
+        yawDeg: 40,
+        widthToHeightRatio: 140 / 165,
+      },
+      { frameWidthMm: 140, bboxWidthUnits: 150, frontWidthUnits: 140 },
+      null
+    );
+
+    assert.ok(frontal && turnedWithoutComp && turnedWithComp);
+    assert.ok(
+      Math.abs(turnedWithComp.scale - frontal.scale) <
+        Math.abs(turnedWithoutComp.scale - frontal.scale),
+      'yaw-compensated scale should stay much closer to frontal size'
+    );
+    assert.ok(turnedWithComp.scale > 0.9, `expected stable scale > 0.9, got ${turnedWithComp.scale}`);
+  });
+});

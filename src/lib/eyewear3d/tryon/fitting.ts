@@ -63,14 +63,22 @@ export interface TryOnFacePose {
   anchor: Vec3;
   quaternion: Quat;
   faceWidthPx: number;
+  /** Optional yaw-invariant forehead-to-chin height (px). */
+  faceHeightPx?: number;
   /** Optional rotation-invariant inter-eye/iris distance (px) for hybrid scaling. */
   eyeDistancePx?: number;
+  /** Optional current head yaw angle in degrees for foreshortening compensation. */
+  yawDeg?: number;
+  /** Optional locked frontal width-to-height ratio from FaceProfileAnalyzer. */
+  widthToHeightRatio?: number;
 }
 
 export interface GlassesPose {
   position: Vec3;
   quaternion: Quat;
   scale: number;
+  /** Approximate pixels per millimetre used to size the 3D head occluder. */
+  pxPerMm?: number;
 }
 
 function clampFinite(
@@ -124,7 +132,15 @@ export function computeGlassesPose(
   model: TryOnFitModel,
   calibrationInput?: Partial<TryOnCalibration> | null
 ): GlassesPose | null {
-  const { faceWidthPx, eyeDistancePx, anchor, quaternion } = face;
+  const {
+    faceWidthPx,
+    faceHeightPx,
+    eyeDistancePx,
+    yawDeg,
+    widthToHeightRatio,
+    anchor,
+    quaternion,
+  } = face;
   const { frameWidthMm, bboxWidthUnits, frontWidthUnits } = model;
   const referenceUnits =
     typeof frontWidthUnits === 'number' && Number.isFinite(frontWidthUnits) && frontWidthUnits > 0
@@ -144,19 +160,43 @@ export function computeGlassesPose(
   }
 
   const calibration = clampTryOnCalibration(calibrationInput);
-  let pxPerMm = faceWidthPx / REFERENCE_FACE_WIDTH_MM;
+
+  // During left/right head turns (|yaw| > 12°), raw cheek-to-cheek distance can
+  // become noisy when one cheek turns away. Blend smoothly toward the
+  // yaw-invariant vertical face height × locked frontal aspect ratio!
+  let effectiveFaceWidthPx = faceWidthPx;
+  const absYaw = typeof yawDeg === 'number' && Number.isFinite(yawDeg) ? Math.abs(yawDeg) : 0;
+  if (
+    absYaw > 12 &&
+    typeof faceHeightPx === 'number' &&
+    Number.isFinite(faceHeightPx) &&
+    faceHeightPx > 0 &&
+    typeof widthToHeightRatio === 'number' &&
+    Number.isFinite(widthToHeightRatio) &&
+    widthToHeightRatio > 0.5 &&
+    widthToHeightRatio < 1.3
+  ) {
+    const verticalDerivedWidth = faceHeightPx * widthToHeightRatio;
+    const yawBlend = Math.min(0.75, (absYaw - 12) / 36);
+    effectiveFaceWidthPx =
+      faceWidthPx * (1 - yawBlend) + verticalDerivedWidth * yawBlend;
+  }
+
+  let pxPerMm = effectiveFaceWidthPx / REFERENCE_FACE_WIDTH_MM;
 
   // Blend in iris/inter-eye distance when anatomically plausible relative to
-  // cheek width so narrow or wide cheekbones do not over- or under-size frames.
+  // cheek width and near frontal so narrow/wide cheekbones don't mis-size frames.
   if (
     typeof eyeDistancePx === 'number' &&
     Number.isFinite(eyeDistancePx) &&
-    eyeDistancePx > 0
+    eyeDistancePx > 0 &&
+    absYaw <= 32
   ) {
-    const ratio = eyeDistancePx / faceWidthPx;
+    const ratio = eyeDistancePx / effectiveFaceWidthPx;
     if (ratio >= 0.34 && ratio <= 0.56) {
       const ipdPxPerMm = eyeDistancePx / REFERENCE_IPD_MM;
-      pxPerMm = pxPerMm * 0.65 + ipdPxPerMm * 0.35;
+      const ipdWeight = absYaw <= 15 ? 0.35 : 0.35 * (1 - (absYaw - 15) / 17);
+      pxPerMm = pxPerMm * (1 - ipdWeight) + ipdPxPerMm * ipdWeight;
     }
   }
 
@@ -173,5 +213,5 @@ export function computeGlassesPose(
   const tilt = quatFromAxisAngleZ((calibration.tiltDeg * Math.PI) / 180);
   const rotated = quatMultiply(quaternion, tilt);
 
-  return { position, quaternion: rotated, scale };
+  return { position, quaternion: rotated, scale, pxPerMm };
 }

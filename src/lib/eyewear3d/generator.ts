@@ -3,6 +3,7 @@ import {
   boundaryXAtY,
   buildBrowBarGeometry,
   buildEndpieceWingGeometry,
+  buildIntegratedNosePadGeometry,
   buildLensGeometry,
   buildNosePadArmGeometry,
   buildNosePadGeometry,
@@ -24,7 +25,7 @@ import {
   type ResolvedGlassesConfig,
 } from '@/lib/eyewear3d/types';
 
-export const GLASSES_MODEL_VERSION = 2;
+export const GLASSES_MODEL_VERSION = 3;
 
 export type GlassesSide = 'Left' | 'Right';
 
@@ -314,7 +315,8 @@ function buildHingeAndTemple(
       config.templeLengthMm,
       config.lensHeightMm,
       templeThickness,
-      config.templeFinish ?? config.frameFinish
+      config.templeFinish ?? config.frameFinish,
+      sign
     ),
     materials.temple
   );
@@ -353,7 +355,7 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
   const rimDepthMm = isMetal
     ? THREE.MathUtils.clamp(frameThicknessMm * 0.95, 1.8, 3.0)
     : THREE.MathUtils.clamp(frameThicknessMm * 0.85, 2.6, 5.8);
-  const rimBevelMm = Math.min(0.45, rimDepthMm * 0.18);
+  const rimBevelMm = Math.min(0.48, rimDepthMm * 0.22);
   const lensOpacity = lensOpacityForTransparency(config.lensTransparency);
 
   const unitRight = unitLensContour(frameShape);
@@ -536,6 +538,24 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
       frontFrame.add(pad);
 
       nosePads[side] = { arm, pad };
+    }
+  } else {
+    // Sculpted integrated acetate nose pads molded smoothly onto the lower-inner
+    // nasal shoulders (reusing frameMaterial so default material count stays 3).
+    const padAnchorY = -lensHeightMm * 0.08;
+    const padBoundaryRel =
+      boundaryXAtY(innerRightMm, padAnchorY, 'min') ?? -lensWidthMm * 0.45;
+    const padAnchorX = lensCenterX + padBoundaryRel - frameThicknessMm * 0.35;
+    for (const { side, sign } of SIDES) {
+      const molded = new THREE.Mesh(
+        buildIntegratedNosePadGeometry(sign, rimDepthMm),
+        frameMaterial
+      );
+      molded.name = `IntegratedNosePad_${side}`;
+      molded.position.set(sign * padAnchorX, padAnchorY, -rimDepthMm * 0.32);
+      molded.rotation.z = sign * THREE.MathUtils.degToRad(14);
+      molded.rotation.y = sign * THREE.MathUtils.degToRad(16);
+      frontFrame.add(molded);
     }
   }
 

@@ -39,6 +39,12 @@ import {
 } from '@/lib/eyewear3d/tryon/fitting';
 import { PoseSmoother } from '@/lib/eyewear3d/tryon/smoothing';
 import {
+  evaluateFrameFit,
+  FaceProfileAnalyzer,
+  formatFaceShapeLabel,
+  type FaceProfile,
+} from '@/lib/eyewear3d/tryon/faceProfile';
+import {
   computeAverageLuma,
   deriveVtoGuidance,
   type VtoGuidance,
@@ -165,6 +171,17 @@ export default function VirtualTryOnModal({
   });
   const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
   const [adjustOpen, setAdjustOpen] = useState(false);
+  const faceAnalyzerRef = useRef<FaceProfileAnalyzer>(new FaceProfileAnalyzer());
+  const lastProfileKeyRef = useRef('');
+  const [faceProfile, setFaceProfile] = useState<FaceProfile>(() =>
+    faceAnalyzerRef.current.getProfile()
+  );
+
+  const handleReanalyzeFace = useCallback(() => {
+    faceAnalyzerRef.current.reset();
+    lastProfileKeyRef.current = '';
+    setFaceProfile(faceAnalyzerRef.current.getProfile());
+  }, []);
 
   // Sync calibration when the active product changes (session-scoped only).
   useEffect(() => {
@@ -448,6 +465,20 @@ export default function VirtualTryOnModal({
         faceDirty = true;
         lastFaceSeenAt = now;
         lastLuminance = null;
+        const nextProfile = faceAnalyzerRef.current.ingest({
+          faceWidthPx: face.faceWidthPx,
+          faceHeightPx: face.faceHeightPx,
+          eyeDistancePx: face.eyeDistancePx,
+          jawWidthPx: face.jawWidthPx,
+          foreheadWidthPx: face.foreheadWidthPx,
+          yawDeg: face.yawDeg,
+          pitchDeg: face.pitchDeg,
+        });
+        const profileKey = `${nextProfile.ready}|${Math.round(nextProfile.progress * 5)}|${nextProfile.faceShape}|${nextProfile.estimatedFaceWidthMm}`;
+        if (profileKey !== lastProfileKeyRef.current) {
+          lastProfileKeyRef.current = profileKey;
+          setFaceProfile(nextProfile);
+        }
         setGuidance(face);
         return;
       }
@@ -488,12 +519,18 @@ export default function VirtualTryOnModal({
               },
               now
             );
+            const activeProfile = faceAnalyzerRef.current.getProfile();
             lastSmoothedPose = computeGlassesPose(
               {
                 anchor: smoothed.position,
                 quaternion: smoothed.quaternion,
                 faceWidthPx: smoothed.scale,
+                faceHeightPx: face.faceHeightPx,
                 eyeDistancePx: face.eyeDistancePx,
+                yawDeg: face.yawDeg,
+                widthToHeightRatio: activeProfile.ready
+                  ? activeProfile.widthToHeightRatio
+                  : undefined,
               },
               {
                 frameWidthMm: loaded.frameWidthMm,
@@ -506,12 +543,18 @@ export default function VirtualTryOnModal({
           } else {
             // Recompute calibration offsets on the held pose without feeding
             // duplicate stale face frames into PoseSmoother during brief loss.
+            const activeProfile = faceAnalyzerRef.current.getProfile();
             lastSmoothedPose = computeGlassesPose(
               {
                 anchor: face.anchor,
                 quaternion: face.quaternion,
                 faceWidthPx: face.faceWidthPx,
+                faceHeightPx: face.faceHeightPx,
                 eyeDistancePx: face.eyeDistancePx,
+                yawDeg: face.yawDeg,
+                widthToHeightRatio: activeProfile.ready
+                  ? activeProfile.widthToHeightRatio
+                  : undefined,
               },
               {
                 frameWidthMm: loaded.frameWidthMm,
@@ -1109,6 +1152,59 @@ export default function VirtualTryOnModal({
               {selectedSwatch.name} · {product.brandLine}
             </p>
           </div>
+
+          {/* Live face analysis & fit readout */}
+          {isLive && (
+            <div className="rounded-xl border border-[#CBE6EE] bg-[#F7FBFC] px-3.5 py-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-[11px] font-bold text-[#054A50]">
+                  <ScanFace className="h-3.5 w-3.5" aria-hidden="true" />
+                  {faceProfile.ready ? 'Face fit analyzed' : 'Analyzing your face…'}
+                </span>
+                {faceProfile.ready && (
+                  <button
+                    type="button"
+                    onClick={handleReanalyzeFace}
+                    className={`text-[10.5px] font-semibold text-[#09737D] hover:underline ${focusRing}`}
+                  >
+                    Re-scan
+                  </button>
+                )}
+              </div>
+              {faceProfile.ready ? (
+                (() => {
+                  const frameWidthMm =
+                    resolvedModel?.model.config.frameWidthMm ?? 140;
+                  const fit = evaluateFrameFit(frameWidthMm, faceProfile);
+                  return (
+                    <div className="mt-1.5 space-y-1">
+                      <p className="text-[11px] font-semibold text-[#054A50]">
+                        {fit.verdict} · {formatFaceShapeLabel(faceProfile.faceShape)} face · ~
+                        {faceProfile.estimatedFaceWidthMm} mm
+                      </p>
+                      <p className="text-[10.5px] leading-snug text-[#284E52]/85">
+                        {fit.summary} Turn left or right to check temple fit.
+                      </p>
+                    </div>
+                  );
+                })()
+              ) : (
+                <div className="mt-1.5">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#DCEEF2]">
+                    <div
+                      className="h-full rounded-full bg-[#054A50] transition-[width] duration-200"
+                      style={{
+                        width: `${Math.max(8, Math.round(faceProfile.progress * 100))}%`,
+                      }}
+                    />
+                  </div>
+                  <p className="mt-1 text-[10.5px] text-[#284E52]/80">
+                    Look straight ahead briefly so we can tune scale and bridge alignment.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
 
           {onSelectSwatch && usableSwatches.length > 0 && (
             <div>

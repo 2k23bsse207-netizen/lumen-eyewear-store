@@ -6,7 +6,7 @@ export interface Point2 {
   y: number;
 }
 
-const CONTOUR_SEGMENTS = 96;
+const CONTOUR_SEGMENTS = 112;
 
 /**
  * Scales each half-axis independently so asymmetric contours (aviator,
@@ -194,21 +194,21 @@ export function unitLensContour(shape: GlassesFrameShape): Point2[] {
       break;
     }
     case 'square': {
-      // Architectural geometric octagonal-square (Atelier Square): flat brow,
-      // crisp chamfered upper-outer shoulder, slanted lower-outer taper to a
-      // narrower flat base, and a subtly angled inner nasal wall.
+      // Modern optical chamfered square-panto (Atelier Square / clear optical ref):
+      // wider gently arched flat brow, softly beveled upper-outer shoulder,
+      // subtle inward-tapering cheeks and smooth generous rounded base.
       const vertices: Point2[] = [
         { x: -0.78, y: 1.0 },
         { x: 0.72, y: 1.0 },
-        { x: 1.0, y: 0.68 },
-        { x: 0.99, y: -0.18 },
-        { x: 0.68, y: -1.0 },
-        { x: -0.64, y: -1.0 },
-        { x: -0.99, y: -0.26 },
+        { x: 1.0, y: 0.72 },
+        { x: 0.99, y: -0.14 },
+        { x: 0.74, y: -0.96 },
+        { x: -0.62, y: -1.0 },
+        { x: -0.96, y: -0.24 },
         { x: -1.0, y: 0.68 },
       ];
       points = resampleClosedContour(
-        ensureCCW(sampleRoundedPolygon(vertices, 0.24, 8)),
+        ensureCCW(sampleRoundedPolygon(vertices, 0.28, 10)),
         CONTOUR_SEGMENTS
       );
       break;
@@ -219,17 +219,17 @@ export function unitLensContour(shape: GlassesFrameShape): Point2[] {
       // taper down the outer & nasal cheeks.
       const vertices: Point2[] = [
         { x: -0.92, y: 0.96 },
-        { x: -0.12, y: 1.02 },
+        { x: -0.08, y: 1.01 },
         { x: 0.92, y: 0.94 },
-        { x: 1.02, y: 0.26 },
-        { x: 0.88, y: -0.78 },
-        { x: 0.24, y: -1.0 },
+        { x: 1.01, y: 0.3 },
+        { x: 0.86, y: -0.78 },
+        { x: 0.26, y: -1.0 },
         { x: -0.34, y: -0.98 },
-        { x: -0.84, y: -0.68 },
-        { x: -1.02, y: 0.22 },
+        { x: -0.82, y: -0.68 },
+        { x: -1.01, y: 0.24 },
       ];
       points = resampleClosedContour(
-        ensureCCW(sampleRoundedPolygon(vertices, 0.42, 8)),
+        ensureCCW(sampleRoundedPolygon(vertices, 0.38, 10)),
         CONTOUR_SEGMENTS
       );
       break;
@@ -238,18 +238,18 @@ export function unitLensContour(shape: GlassesFrameShape): Point2[] {
       // Classic pilot teardrop (Meridian Aviator): broad gently arched brow,
       // full deep lower-outer drop, and smoothly tucked lower-inner contour.
       const ctrl: Point2[] = [
-        { x: -0.96, y: 0.46 },
-        { x: -0.62, y: 0.9 },
+        { x: -0.96, y: 0.48 },
+        { x: -0.62, y: 0.92 },
         { x: 0.0, y: 1.0 },
         { x: 0.68, y: 0.92 },
-        { x: 0.98, y: 0.44 },
+        { x: 0.98, y: 0.46 },
         { x: 0.96, y: -0.22 },
-        { x: 0.66, y: -0.82 },
+        { x: 0.64, y: -0.84 },
         { x: 0.14, y: -1.0 },
         { x: -0.4, y: -0.82 },
         { x: -0.74, y: -0.38 },
         { x: -0.96, y: 0.08 },
-        { x: -0.96, y: 0.46 },
+        { x: -0.96, y: 0.48 },
       ];
       points = resampleClosedContour(
         ensureCCW(sampleClosedSpline(ctrl, CONTOUR_SEGMENTS * 2)),
@@ -258,23 +258,23 @@ export function unitLensContour(shape: GlassesFrameShape): Point2[] {
       break;
     }
     case 'cat-eye': {
-      // Sculpted butterfly cat-eye lens opening (Vesper Cat-Eye): generous
-      // rounded-teardrop lower bowl, gently dropped inner nasal shoulder, and
-      // an upswept lifted outer-upper crest (+X) that pairs with the flared
-      // outer acetate wing lugs.
+      // Unmistakable sculpted cat-eye (Vesper Cat-Eye): sleek dipped inner
+      // nasal brow climbing diagonally upward to a sharp lifted outer-upper
+      // corner (+X, y=+1.0), paired with a softly swept almond-cheek lower arc.
       const ctrl: Point2[] = [
-        { x: -0.98, y: 0.18 },
-        { x: -0.82, y: 0.68 },
-        { x: -0.3, y: 0.88 },
-        { x: 0.24, y: 0.98 },
-        { x: 0.72, y: 1.02 },
-        { x: 0.98, y: 0.62 },
-        { x: 0.98, y: -0.02 },
-        { x: 0.76, y: -0.66 },
-        { x: 0.22, y: -1.0 },
-        { x: -0.36, y: -0.94 },
-        { x: -0.78, y: -0.56 },
-        { x: -0.98, y: 0.18 },
+        { x: -0.98, y: 0.1 },
+        { x: -0.84, y: 0.56 },
+        { x: -0.42, y: 0.72 },
+        { x: 0.1, y: 0.8 },
+        { x: 0.58, y: 0.96 },
+        { x: 0.96, y: 1.0 },
+        { x: 1.0, y: 0.6 },
+        { x: 0.98, y: 0.04 },
+        { x: 0.72, y: -0.68 },
+        { x: 0.16, y: -1.0 },
+        { x: -0.4, y: -0.92 },
+        { x: -0.82, y: -0.52 },
+        { x: -0.98, y: 0.1 },
       ];
       points = resampleClosedContour(
         ensureCCW(sampleClosedSpline(ctrl, CONTOUR_SEGMENTS * 2)),
@@ -420,7 +420,7 @@ export function buildRimGeometry(
   const shape = closedShapeFromContour(outer);
   shape.holes.push(closedPathFromContour([...innerContour].reverse()));
 
-  const bevel = Math.min(0.45, rimDepthMm * 0.18);
+  const bevel = Math.min(0.48, rimDepthMm * 0.22);
   const coreDepth = Math.max(0.4, rimDepthMm - 2 * bevel);
 
   const geometry = new THREE.ExtrudeGeometry(shape, {
@@ -430,7 +430,7 @@ export function buildRimGeometry(
     bevelThickness: bevel,
     bevelSize: bevel,
     bevelOffset: 0,
-    bevelSegments: 5,
+    bevelSegments: 6,
     curveSegments: 1,
   });
   geometry.translate(0, 0, -coreDepth / 2);
@@ -765,9 +765,46 @@ export function buildNosePadArmGeometry(sideSign: -1 | 1): THREE.TubeGeometry {
 }
 
 /**
+ * Molded integrated acetate nose pad sculpted onto the rear-inner nasal rim
+ * shoulder of non-metal frames (clearly visible in front, side, and top views).
+ */
+export function buildIntegratedNosePadGeometry(sideSign: -1 | 1, rimDepthMm: number): THREE.ExtrudeGeometry {
+  // Elongated tear-fin hugging the nasal slope, oriented downward & slightly inward.
+  const ctrl: Point2[] = [
+    { x: 0, y: 7.4 },
+    { x: sideSign * 1.4, y: 4.5 },
+    { x: sideSign * 2.1, y: -0.5 },
+    { x: sideSign * 1.7, y: -6.2 },
+    { x: sideSign * 0.2, y: -8.6 },
+    { x: -sideSign * 1.9, y: -5.8 },
+    { x: -sideSign * 2.5, y: 0.4 },
+    { x: -sideSign * 1.3, y: 5.2 },
+    { x: 0, y: 7.4 },
+  ];
+  const pts = ensureCCW(sampleClosedSpline(ctrl, 28));
+  const shape = closedShapeFromContour(pts);
+  const padDepth = Math.min(4.8, Math.max(2.6, rimDepthMm * 0.95));
+  const bevel = Math.min(0.7, padDepth * 0.22);
+  const coreDepth = Math.max(0.4, padDepth - 2 * bevel);
+  const geometry = new THREE.ExtrudeGeometry(shape, {
+    depth: coreDepth,
+    steps: 1,
+    bevelEnabled: true,
+    bevelThickness: bevel,
+    bevelSize: 0.55,
+    bevelOffset: 0,
+    bevelSegments: 4,
+    curveSegments: 4,
+  });
+  // Extrude strictly backward (-Z) from the rear face of the rim so it never pokes forward.
+  geometry.translate(0, 0, -coreDepth - bevel);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
  * Temple arm side profile in (u, v) = (length along arm, height), from the
- * hinge at u = 0 to the ear tip at u = length. Tapered mid-shaft flaring gently
- * into a sculpted curved ear tip behind the ear.
+ * hinge at u = 0 to the ear tip at u = length. Kept for shape inspection/helpers.
  */
 export function buildTempleProfileShape(
   lengthMm: number,
@@ -793,16 +830,16 @@ export function buildTempleProfileShape(
 
     let halfHeight: number;
     if (isMetal) {
-      // Ultra-slim wire shaft flaring gently into a rounded paddle ear tip.
-      const shaft = 0.95 - 0.12 * frac;
-      const tipFlare = 1.15 * Math.pow(Math.max(0, (frac - 0.68) / 0.32), 1.4);
-      const tipRound = frac > 0.94 ? Math.sqrt(Math.max(0.08, 1 - Math.pow((frac - 0.94) / 0.06, 2))) : 1;
-      halfHeight = (shaft + tipFlare) * tipRound;
+      const blade = 1.65 * Math.pow(1 - Math.min(1, frac / 0.22), 1.4);
+      const wire = 0.72;
+      const sleeve = 0.78 * Math.min(1, Math.max(0, (frac - 0.54) / 0.06));
+      const tipFlare = 0.9 * Math.pow(Math.max(0, (frac - 0.74) / 0.26), 1.3);
+      const tipRound = frac > 0.95 ? Math.sqrt(Math.max(0.08, 1 - Math.pow((frac - 0.95) / 0.05, 2))) : 1;
+      halfHeight = (wire + blade + sleeve + tipFlare) * tipRound;
     } else {
-      // Refined acetate arm: crisp shoulder at hinge, slender mid-shaft, softly flared rounded tip.
-      const shoulder = 2.65 * Math.pow(1 - Math.min(1, frac / 0.18), 1.6) * 0.35;
-      const base = 2.15 - 0.55 * Math.min(1, frac / 0.72);
-      const tipFlare = 0.75 * Math.sin(t * Math.PI * 0.78);
+      const shoulder = 2.6 * Math.pow(1 - Math.min(1, frac / 0.18), 1.6) * 0.35;
+      const base = 2.1 - 0.5 * Math.min(1, frac / 0.7);
+      const tipFlare = 0.72 * Math.sin(t * Math.PI * 0.8);
       const tipRound = frac > 0.96 ? Math.sqrt(Math.max(0.12, 1 - Math.pow((frac - 0.96) / 0.04, 2))) : 1;
       halfHeight = (base + shoulder + tipFlare) * tipRound;
     }
@@ -820,33 +857,147 @@ export function buildTempleProfileShape(
 }
 
 /**
- * Extrudes the temple profile so that its length runs back along -Z, height
- * along Y and thickness along X (centred on X = 0).
+ * True 3D ergonomic swept optical temple extending from hinge (0, 0, 0) along -Z:
+ *  - XZ bow curve (top view): bows gently outward past the hinge for head
+ *    clearance, glides smoothly past the temple, then curves ergonomically
+ *    inward behind the ear — matching real studio eyewear photography.
+ *  - YZ ear hook (side view): sleek straight mid-shaft bending smoothly down
+ *    behind the ear into a rounded paddle ear tip.
+ *  - Rounded elliptical cross-section with 3 distinct zones on metal/hybrid
+ *    frames (stamped hinge blade -> ultra-slim wire shaft -> ear-tip sleeve).
+ *
+ * Local coordinates guarantee z runs strictly from 0 down to -lengthMm so
+ * overall bounding-box depth tracks `templeLengthMm * cos(wrap)` precisely.
  */
 export function buildTempleGeometry(
   lengthMm: number,
   lensHeightMm: number,
   thicknessMm: number,
-  finish: FrameFinish = 'gloss'
-): THREE.ExtrudeGeometry {
-  const effectiveThickness = finish === 'metal' ? Math.min(thicknessMm, 1.8) : thicknessMm;
-  const shape = buildTempleProfileShape(lengthMm, lensHeightMm, finish);
-  const bevel = Math.min(0.38, effectiveThickness * 0.22);
-  const coreDepth = Math.max(0.35, effectiveThickness - 2 * bevel);
+  finish: FrameFinish = 'gloss',
+  sideSign: -1 | 1 = 1
+): THREE.BufferGeometry {
+  const isMetal = finish === 'metal';
+  const effectiveThickness = isMetal ? Math.min(thicknessMm, 1.8) : thicknessMm;
+  const segments = 56;
+  const radial = 12;
 
-  const geometry = new THREE.ExtrudeGeometry(shape, {
-    depth: coreDepth,
-    steps: 1,
-    bevelEnabled: true,
-    bevelThickness: bevel,
-    bevelSize: bevel,
-    bevelOffset: 0,
-    bevelSegments: 3,
-    curveSegments: 1,
-  });
-  geometry.translate(0, 0, -coreDepth / 2);
-  // local X (profile length) -> world -Z, local Z (thickness) -> world +X
-  geometry.rotateY(Math.PI / 2);
+  const earStart = Math.max(
+    lengthMm * 0.62,
+    lengthMm - Math.min(42, Math.max(26, lengthMm * 0.28))
+  );
+  const earDrop = Math.min(28, Math.max(18, lensHeightMm * 0.46));
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segments; i += 1) {
+    const frac = i / segments;
+    const u = frac * lengthMm;
+
+    // Side profile (Y): smooth downward bend starting at earStart.
+    const tEar = Math.min(1, Math.max(0, (u - earStart) / Math.max(1e-6, lengthMm - earStart)));
+    const smoothEar = tEar * tEar * (3 - 2 * tEar);
+    const centerY = -earDrop * Math.pow(smoothEar, 1.15);
+
+    // Top profile (X): subtle outward bow around cheekbones/temples (+sideSign),
+    // smoothly returning and hugging inward (-sideSign) behind the ear!
+    const bowOut = Math.sin(Math.min(1, frac / 0.68) * Math.PI) * (isMetal ? 2.6 : 1.75);
+    const hookIn = Math.pow(tEar, 1.55) * (isMetal ? 8.2 : 6.4);
+    const centerX = sideSign * (bowOut - hookIn);
+
+    // Depth (Z): strictly linear back to -lengthMm for exact length specs.
+    const centerZ = -u;
+
+    // Sculpted cross-section half-width (rx) & half-height (ry).
+    let rx: number;
+    let ry: number;
+    if (isMetal) {
+      // Zone 1: flat stamped blade near hinge -> Zone 2: slim wire -> Zone 3: contoured sleeve
+      const bladeFactor = Math.pow(1 - Math.min(1, frac / 0.22), 1.4);
+      const sleeveT = Math.min(1, Math.max(0, (frac - 0.56) / 0.05));
+      const sleeveSmooth = sleeveT * sleeveT * (3 - 2 * sleeveT);
+      const tipFlare = 0.85 * Math.pow(Math.max(0, (frac - 0.78) / 0.22), 1.25);
+      const tipCap =
+        frac > 0.96 ? Math.sqrt(Math.max(0.06, 1 - Math.pow((frac - 0.96) / 0.04, 2))) : 1;
+
+      const baseWireR = Math.max(0.62, effectiveThickness * 0.42);
+      rx = (baseWireR + 0.35 * bladeFactor + 0.55 * sleeveSmooth + 0.25 * tipFlare) * tipCap;
+      ry = (baseWireR + 1.25 * bladeFactor + 0.72 * sleeveSmooth + tipFlare) * tipCap;
+    } else {
+      // Refined acetate arm: crisp shoulder, sleek mid-shaft, rounded ergonomic paddle tip.
+      const shoulder = Math.pow(1 - Math.min(1, frac / 0.2), 1.5);
+      const tipFlare = 0.85 * Math.sin(tEar * Math.PI * 0.82);
+      const tipCap =
+        frac > 0.96 ? Math.sqrt(Math.max(0.08, 1 - Math.pow((frac - 0.96) / 0.04, 2))) : 1;
+
+      rx = (effectiveThickness * (0.48 - 0.08 * Math.min(1, frac / 0.7) + 0.16 * shoulder)) * tipCap;
+      ry = (2.15 - 0.5 * Math.min(1, frac / 0.68) + 0.8 * shoulder + tipFlare) * tipCap;
+    }
+
+    // Ensure hinge attachment stays completely flush & connected at frac === 0.
+    if (i === 0) {
+      rx = Math.max(rx, effectiveThickness * 0.5);
+    }
+
+    for (let j = 0; j < radial; j += 1) {
+      const theta = (j / radial) * Math.PI * 2;
+      // Softly rounded superellipse cross-section for glossy highlights.
+      const ct = Math.cos(theta);
+      const st = Math.sin(theta);
+      const exp = isMetal ? 2.0 : 2.5;
+      const denom = Math.pow(
+        Math.pow(Math.abs(ct), exp) + Math.pow(Math.abs(st), exp),
+        1 / exp
+      );
+      const ox = (ct / denom) * rx;
+      const oy = (st / denom) * ry;
+      positions.push(centerX + ox, centerY + oy, centerZ);
+      uvs.push(frac, j / radial);
+    }
+  }
+
+  // Side surface quads.
+  for (let i = 0; i < segments; i += 1) {
+    const rowA = i * radial;
+    const rowB = (i + 1) * radial;
+    for (let j = 0; j < radial; j += 1) {
+      const next = (j + 1) % radial;
+      const a0 = rowA + j;
+      const a1 = rowA + next;
+      const b0 = rowB + j;
+      const b1 = rowB + next;
+      indices.push(a0, b0, b1);
+      indices.push(a0, b1, a1);
+    }
+  }
+
+  // Front cap (at hinge u = 0, facing +Z) & rear tip cap (at u = lengthMm, facing -Z).
+  const frontCenterIdx = positions.length / 3;
+  positions.push(0, 0, 0);
+  uvs.push(0, 0.5);
+  for (let j = 0; j < radial; j += 1) {
+    const next = (j + 1) % radial;
+    indices.push(frontCenterIdx, j, next);
+  }
+
+  const lastRow = segments * radial;
+  const backCenterIdx = positions.length / 3;
+  positions.push(
+    sideSign * (0 - Math.pow(1, 1.55) * (isMetal ? 8.2 : 6.4)),
+    -earDrop,
+    -lengthMm
+  );
+  uvs.push(1, 0.5);
+  for (let j = 0; j < radial; j += 1) {
+    const next = (j + 1) % radial;
+    indices.push(backCenterIdx, lastRow + next, lastRow + j);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
   geometry.computeVertexNormals();
   return geometry;
 }

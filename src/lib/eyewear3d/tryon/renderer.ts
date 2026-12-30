@@ -27,6 +27,10 @@ export class TryOnRenderer {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly pivot: THREE.Group;
   private readonly holder: THREE.Group;
+  private readonly occluderGroup: THREE.Group;
+  private readonly occluderMaterial: THREE.MeshBasicMaterial;
+  private readonly headOccluderGeo: THREE.SphereGeometry;
+  private readonly noseOccluderGeo: THREE.CylinderGeometry;
   private readonly envTarget: THREE.WebGLRenderTarget;
   private currentObject: THREE.Object3D | null = null;
   private cameraZ = 800;
@@ -73,6 +77,38 @@ export class TryOnRenderer {
     this.pivot.visible = false;
     this.holder = new THREE.Group();
     this.pivot.add(this.holder);
+
+    // Invisible depth-only head + temple occluder: writes strictly to the depth
+    // buffer before glasses render so the far temple hides naturally behind the
+    // user's cheek/head when turning left or right.
+    this.occluderGroup = new THREE.Group();
+    this.occluderGroup.name = 'HeadOccluder';
+    this.occluderMaterial = new THREE.MeshBasicMaterial({
+      colorWrite: false,
+      depthWrite: true,
+      depthTest: true,
+    });
+
+    // Head cranium/cheek ellipsoid (in model mm space; scaled automatically with pivot.scale!).
+    // Center sits ~82 mm behind the bridge plane, half-width ~66 mm (narrower than
+    // 138-144 mm frames so temples wrap cleanly along the outside before hooking in).
+    this.headOccluderGeo = new THREE.SphereGeometry(1, 28, 20);
+    const headMesh = new THREE.Mesh(this.headOccluderGeo, this.occluderMaterial);
+    headMesh.position.set(0, -10, -82);
+    headMesh.scale.set(65, 92, 74);
+    headMesh.renderOrder = -2;
+    this.occluderGroup.add(headMesh);
+
+    // Upper cheek / side-face mask right behind the nose bridge plane so the
+    // rear rim edge and far temple clip realistically on strong yaw turns.
+    this.noseOccluderGeo = new THREE.CylinderGeometry(8.5, 11.5, 42, 16);
+    const noseMesh = new THREE.Mesh(this.noseOccluderGeo, this.occluderMaterial);
+    noseMesh.position.set(0, -14, -9);
+    noseMesh.rotation.x = THREE.MathUtils.degToRad(16);
+    noseMesh.renderOrder = -1;
+    this.occluderGroup.add(noseMesh);
+
+    this.pivot.add(this.occluderGroup);
     this.scene.add(this.pivot);
     activeRendererByCanvas.set(canvas, this);
   }
@@ -112,7 +148,9 @@ export class TryOnRenderer {
       disposeViewerObject(this.currentObject);
     }
     this.currentObject = object;
-    this.holder.position.set(-centerX, -centerY, 0);
+    // Slight forward offset (+3.5 mm in model space) seats the rear nose bridge
+    // and pads directly against the nasal skin instead of cutting into the face.
+    this.holder.position.set(-centerX, -centerY, 3.5);
     this.holder.clear();
     this.holder.add(object);
   }
@@ -171,6 +209,9 @@ export class TryOnRenderer {
     if (this.disposed) return;
     this.disposed = true;
     this.clearModel();
+    this.headOccluderGeo.dispose();
+    this.noseOccluderGeo.dispose();
+    this.occluderMaterial.dispose();
     this.envTarget.dispose();
     this.renderer.dispose();
     const canvas = this.renderer.domElement;

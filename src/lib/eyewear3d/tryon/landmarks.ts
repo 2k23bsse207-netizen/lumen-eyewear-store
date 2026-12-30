@@ -5,6 +5,7 @@ import {
   midpointVec3,
   normalizeVec3,
   quatFromBasis,
+  quatRotateVec,
   subVec3,
   type Quat,
   type Vec3,
@@ -36,6 +37,12 @@ export const FACE_LANDMARK_INDEX = {
   noseTip: 1,
   mouthRight: 61,
   mouthLeft: 291,
+  rightTemple: 127,
+  leftTemple: 356,
+  rightJaw: 172,
+  leftJaw: 397,
+  rightForehead: 54,
+  leftForehead: 284,
 } as const;
 
 export interface StageProjection {
@@ -57,8 +64,22 @@ export interface FaceFrame {
   quaternion: Quat;
   /** Rotation-invariant (3D) cheek width in stage px. */
   faceWidthPx: number;
+  /** Yaw-invariant forehead-to-chin height in stage px. */
+  faceHeightPx: number;
   /** Rotation-invariant inter-eye distance in stage px. */
   eyeDistancePx: number;
+  /** Optional jaw width (172-397) in stage px for face shape analysis. */
+  jawWidthPx?: number;
+  /** Optional forehead width (54-284) in stage px for face shape analysis. */
+  foreheadWidthPx?: number;
+  /** Optional temple width (127-356) in stage px for occluder & temple width. */
+  templeWidthPx?: number;
+  /** Head yaw angle in degrees (positive = facing viewer's right in mirror). */
+  yawDeg: number;
+  /** Head pitch angle in degrees. */
+  pitchDeg: number;
+  /** Head roll angle in degrees. */
+  rollDeg: number;
   /** faceWidthPx / stageWidth. */
   coverage: number;
   /** Anchor position in stage-normalized [0..1] coordinates (origin top-left). */
@@ -220,21 +241,46 @@ export function computeFaceFrame(
   const eyeMidpoint = midpointVec3(rightEye, leftEye);
 
   const faceWidthPx = distanceVec3(rightCheek, leftCheek);
+  const faceHeightPx = distanceVec3(forehead, chin);
   const eyeDistancePx = hasIris
     ? distanceVec3(rightEye, leftEye)
     : distanceVec3(rightEyeFallback, leftEyeFallback);
   if (
     !Number.isFinite(faceWidthPx) ||
     faceWidthPx < projection.stageWidth * 0.05 ||
+    !Number.isFinite(faceHeightPx) ||
+    faceHeightPx < projection.stageHeight * 0.05 ||
     !Number.isFinite(eyeDistancePx) ||
     eyeDistancePx < 4
   ) {
     return null;
   }
 
-  // Refine anchor height & forward depth with the nose bridge (landmark 168)
-  // while keeping the optical center closely tied to pupil height so frames
-  // sit naturally across the nose bridge without riding up onto eyebrows.
+  // Optional width metrics for facial analysis & 3D head occluder sizing.
+  const optionalSpan = (aIdx: number, bIdx: number): number | undefined => {
+    const a = landmarks[aIdx];
+    const b = landmarks[bIdx];
+    if (!hasUsablePoint(a) || !hasUsablePoint(b)) return undefined;
+    const d = distanceVec3(p(aIdx), p(bIdx));
+    return Number.isFinite(d) && d > 8 && d < projection.stageWidth * 1.4 ? d : undefined;
+  };
+  const jawWidthPx = optionalSpan(FACE_LANDMARK_INDEX.rightJaw, FACE_LANDMARK_INDEX.leftJaw);
+  const foreheadWidthPx = optionalSpan(
+    FACE_LANDMARK_INDEX.rightForehead,
+    FACE_LANDMARK_INDEX.leftForehead
+  );
+  const templeWidthPx = optionalSpan(
+    FACE_LANDMARK_INDEX.rightTemple,
+    FACE_LANDMARK_INDEX.leftTemple
+  );
+
+  // Anchor tightly onto the nose bridge + inner eye corners plane (NOT the
+  // deep eye-center midpoint) so turning the head left/right never slides the
+  // glasses sideways off the nose!
+  const innerEyeMid = midpointVec3(
+    p(FACE_LANDMARK_INDEX.rightEyeInner),
+    p(FACE_LANDMARK_INDEX.leftEyeInner)
+  );
   let anchor: Vec3 = eyeMidpoint;
   const rawBridge = landmarks[FACE_LANDMARK_INDEX.noseBridge];
   if (hasUsablePoint(rawBridge)) {
@@ -248,9 +294,9 @@ export function computeFaceFrame(
       Math.abs(dz) <= eyeDistancePx * 0.5
     ) {
       anchor = [
-        eyeMidpoint[0] * 0.72 + bridge[0] * 0.28,
-        eyeMidpoint[1] * 0.78 + bridge[1] * 0.22,
-        eyeMidpoint[2] * 0.45 + bridge[2] * 0.55,
+        bridge[0] * 0.68 + innerEyeMid[0] * 0.32,
+        bridge[1] * 0.32 + innerEyeMid[1] * 0.3 + eyeMidpoint[1] * 0.38,
+        bridge[2] * 0.72 + innerEyeMid[2] * 0.28,
       ];
     }
   }
@@ -302,11 +348,25 @@ export function computeFaceFrame(
   const allFinite = [...anchor, ...quaternion].every(Number.isFinite);
   if (!allFinite) return null;
 
+  // Derive intuitive head angles in degrees from the orthonormal basis vectors.
+  const fwd = quatRotateVec(quaternion, [0, 0, 1]);
+  const right = quatRotateVec(quaternion, [1, 0, 0]);
+  const yawDeg = (Math.atan2(fwd[0], Math.max(1e-4, Math.abs(fwd[2]))) * 180) / Math.PI;
+  const pitchDeg = (Math.asin(Math.max(-1, Math.min(1, fwd[1]))) * 180) / Math.PI;
+  const rollDeg = (Math.atan2(right[1], right[0]) * 180) / Math.PI;
+
   return {
     anchor,
     quaternion,
     faceWidthPx,
+    faceHeightPx,
     eyeDistancePx,
+    ...(jawWidthPx !== undefined ? { jawWidthPx } : {}),
+    ...(foreheadWidthPx !== undefined ? { foreheadWidthPx } : {}),
+    ...(templeWidthPx !== undefined ? { templeWidthPx } : {}),
+    yawDeg,
+    pitchDeg,
+    rollDeg,
     coverage: faceWidthPx / projection.stageWidth,
     anchorNormalized: [
       0.5 + anchor[0] / projection.stageWidth,
