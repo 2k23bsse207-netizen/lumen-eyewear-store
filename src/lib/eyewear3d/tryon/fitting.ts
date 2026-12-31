@@ -9,11 +9,13 @@ import {
 } from '@/lib/eyewear3d/tryon/math';
 
 /**
- * Typical adult face width (bizygomatic / temple to temple) used to translate
- * the proportional pixel fit into millimetres. Heuristic, not a prescription
- * measurement.
+ * Typical adult bizygomatic (cheekbone 234-454) face width used to translate
+ * the proportional pixel fit into millimetres. A frame front sits slightly
+ * outside the cheekbones, so the ~130 mm cheekbone span (not the ~140 mm
+ * temple-to-temple head width) is the reference that keeps the frame spanning
+ * the face. Heuristic, not a prescription measurement.
  */
-export const REFERENCE_FACE_WIDTH_MM = 140;
+export const REFERENCE_FACE_WIDTH_MM = 130;
 
 /**
  * Typical adult interpupillary distance (IPD) used alongside cheek width to

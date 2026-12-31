@@ -10,6 +10,7 @@ import {
   buildRimGeometry,
   buildSaddleBridgeGeometry,
   buildTempleGeometry,
+  buildTempleTipGeometry,
   buildWireBridgeGeometry,
   mirrorContour,
   offsetContour,
@@ -36,7 +37,7 @@ export interface GlassesModelParts {
   browBar?: THREE.Mesh;
   endpieces?: Record<GlassesSide, THREE.Mesh>;
   hinges: Record<GlassesSide, { group: THREE.Group; block: THREE.Mesh; barrel: THREE.Mesh }>;
-  temples: Record<GlassesSide, { pivot: THREE.Group; arm: THREE.Mesh }>;
+  temples: Record<GlassesSide, { pivot: THREE.Group; arm: THREE.Mesh; tip?: THREE.Mesh }>;
   nosePads?: Record<GlassesSide, { arm: THREE.Mesh; pad: THREE.Mesh }>;
 }
 
@@ -80,28 +81,52 @@ const HINGE_Y_FACTOR: Record<GlassesFrameShape, number> = {
   'cat-eye': 0.3,
 };
 
-const TEMPLE_WRAP_RADIANS = THREE.MathUtils.degToRad(5);
+// The swept temple geometry already bows along the head and hooks in behind
+// the ear, so the hinge only wraps slightly inward instead of cutting into the
+// cheek halfway back.
+const TEMPLE_WRAP_RADIANS = THREE.MathUtils.degToRad(1);
 
 export function lensOpacityForTransparency(transparency: number): number {
   // transparency 1 -> 0.16 (optically clear), transparency 0 -> 0.88 (opaque tint)
   return THREE.MathUtils.clamp(0.16 + (1 - transparency) * 0.72, 0.16, 0.88);
 }
 
+/** Opacity for acetate/frame transparency: 0 = solid, 1 = crystal clear. */
+export function frameOpacityForTransparency(transparency: number): number {
+  return THREE.MathUtils.clamp(1 - 0.62 * transparency, 0.34, 1);
+}
+
+function configureFrameMaterial(
+  material: THREE.MeshPhysicalMaterial,
+  color: string,
+  finish: FrameFinish,
+  transparency: number,
+  name: string
+): void {
+  const clear = transparency > 0.001;
+  material.color.set(color);
+  material.metalness = finish === 'metal' ? 0.95 : 0;
+  material.roughness = finish === 'matte' ? 0.68 : finish === 'metal' ? 0.28 : clear ? 0.1 : 0.22;
+  material.clearcoat = finish === 'gloss' ? 1 : finish === 'metal' ? 0.25 : 0.15;
+  material.clearcoatRoughness =
+    finish === 'gloss' ? (clear ? 0.04 : 0.06) : finish === 'metal' ? 0.3 : 0.6;
+  material.reflectivity = finish === 'matte' ? 0.45 : 0.78;
+  material.envMapIntensity = finish === 'metal' ? 1.35 : clear ? 1.45 : 1.05;
+  material.transparent = clear;
+  material.opacity = clear ? frameOpacityForTransparency(transparency) : 1;
+  material.depthWrite = !clear;
+  material.name = name;
+  material.needsUpdate = true;
+}
+
 function createFrameMaterial(
   color: string,
   finish: FrameFinish,
-  namePrefix = 'Frame'
+  namePrefix = 'Frame',
+  transparency = 0
 ): THREE.MeshPhysicalMaterial {
-  const material = new THREE.MeshPhysicalMaterial({
-    color: new THREE.Color(color),
-    metalness: finish === 'metal' ? 0.95 : 0,
-    roughness: finish === 'matte' ? 0.68 : finish === 'metal' ? 0.28 : 0.22,
-    clearcoat: finish === 'gloss' ? 1 : finish === 'metal' ? 0.25 : 0.15,
-    clearcoatRoughness: finish === 'gloss' ? 0.06 : finish === 'metal' ? 0.3 : 0.6,
-    reflectivity: finish === 'matte' ? 0.45 : 0.78,
-    envMapIntensity: finish === 'metal' ? 1.35 : 1.05,
-  });
-  material.name = `${namePrefix}_${finish}`;
+  const material = new THREE.MeshPhysicalMaterial();
+  configureFrameMaterial(material, color, finish, transparency, `${namePrefix}_${finish}`);
   return material;
 }
 
@@ -252,6 +277,7 @@ function buildHingeAndTemple(
   materials: {
     frame: THREE.MeshPhysicalMaterial;
     temple: THREE.MeshPhysicalMaterial;
+    tip?: THREE.MeshPhysicalMaterial;
     hinge: THREE.MeshStandardMaterial;
   }
 ): {
@@ -260,9 +286,12 @@ function buildHingeAndTemple(
   hingeBarrel: THREE.Mesh;
   templePivot: THREE.Group;
   templeArm: THREE.Mesh;
+  templeTip?: THREE.Mesh;
 } {
   const { rimOuterWorldX, wingOverhangMm, hingeY, rimDepthMm } = metrics;
-  const isMetal = config.frameFinish === 'metal';
+  const templeFinish = config.templeFinish ?? config.frameFinish;
+  const isWireTemple = templeFinish === 'metal';
+  const isMetal = isWireTemple || config.frameFinish === 'metal';
 
   // Hinge block starts inside/against the outer rim edge and extends behind
   // the sculpted endpiece lug/wing so the rim, endpiece and hinge stay welded.
@@ -301,8 +330,8 @@ function buildHingeAndTemple(
   barrel.position.set(barrelX, hingeY, barrelZ);
   hingeGroup.add(barrel);
 
-  const templeThickness = isMetal
-    ? Math.max(1.2, config.frameThicknessMm * 0.68)
+  const templeThickness = isWireTemple
+    ? Math.max(1.2, Math.min(config.frameThicknessMm * 0.68, 1.9))
     : Math.max(2.1, config.frameThicknessMm * 0.72);
   const templePivot = new THREE.Group();
   templePivot.name = `Temple_${side}`;
@@ -310,18 +339,30 @@ function buildHingeAndTemple(
   // Wrap the arm gently inward toward the wearer's head.
   templePivot.rotation.y = sign * TEMPLE_WRAP_RADIANS;
 
+  const hasTipSleeve = Boolean(materials.tip);
   const arm = new THREE.Mesh(
     buildTempleGeometry(
       config.templeLengthMm,
       config.lensHeightMm,
       templeThickness,
-      config.templeFinish ?? config.frameFinish,
-      sign
+      templeFinish,
+      sign,
+      { sleevedTip: !hasTipSleeve }
     ),
     materials.temple
   );
   arm.name = `TempleArm_${side}`;
   templePivot.add(arm);
+
+  let templeTip: THREE.Mesh | undefined;
+  if (materials.tip) {
+    templeTip = new THREE.Mesh(
+      buildTempleTipGeometry(config.templeLengthMm, config.lensHeightMm, templeThickness, sign),
+      materials.tip
+    );
+    templeTip.name = `TempleTip_${side}`;
+    templePivot.add(templeTip);
+  }
 
   return {
     hingeGroup,
@@ -329,6 +370,7 @@ function buildHingeAndTemple(
     hingeBarrel: barrel,
     templePivot,
     templeArm: arm,
+    ...(templeTip ? { templeTip } : {}),
   };
 }
 
@@ -363,14 +405,29 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
   const innerRightMm = scaleContour(unitRight, lensWidthMm / 2, lensHeightMm / 2);
   const innerLeftMm = scaleContour(unitLeft, lensWidthMm / 2, lensHeightMm / 2);
 
-  const frameMaterial = createFrameMaterial(config.frameColor, config.frameFinish, 'Frame');
+  const frameMaterial = createFrameMaterial(
+    config.frameColor,
+    config.frameFinish,
+    'Frame',
+    config.frameTransparency
+  );
   const templeFinish = config.templeFinish ?? config.frameFinish;
   const templeColor = config.templeColor ?? config.frameColor;
   const sameTempleMaterial =
-    templeColor === config.frameColor && templeFinish === config.frameFinish;
+    templeColor === config.frameColor &&
+    templeFinish === config.frameFinish &&
+    config.frameTransparency === 0;
   const templeMaterial = sameTempleMaterial
     ? frameMaterial
     : createFrameMaterial(templeColor, templeFinish, 'FrameTemple');
+  const tipMaterial = config.templeTipColor
+    ? createFrameMaterial(
+        config.templeTipColor,
+        config.templeTipFinish ?? 'gloss',
+        'FrameTip',
+        config.templeTipTransparency
+      )
+    : undefined;
   const lensMaterial = createLensMaterial(config, lensOpacity);
   const hingeMaterial = createHingeMaterial();
 
@@ -575,7 +632,12 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
         hingeY,
         rimDepthMm,
       },
-      { frame: frameMaterial, temple: templeMaterial, hinge: hingeMaterial }
+      {
+        frame: frameMaterial,
+        temple: templeMaterial,
+        ...(tipMaterial ? { tip: tipMaterial } : {}),
+        hinge: hingeMaterial,
+      }
     );
     group.add(built.hingeGroup);
     group.add(built.templePivot);
@@ -587,6 +649,7 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
     temples[side] = {
       pivot: built.templePivot,
       arm: built.templeArm,
+      ...(built.templeTip ? { tip: built.templeTip } : {}),
     };
   }
 
@@ -654,25 +717,36 @@ export function applyGlassesAppearance(
 
   const frameMaterial = model.parts.bridge.material as THREE.MeshPhysicalMaterial;
   const finish: FrameFinish = next.frameFinish;
-  frameMaterial.color.set(next.frameColor);
-  frameMaterial.metalness = finish === 'metal' ? 0.95 : 0;
-  frameMaterial.roughness = finish === 'matte' ? 0.68 : finish === 'metal' ? 0.28 : 0.22;
-  frameMaterial.clearcoat = finish === 'gloss' ? 1 : finish === 'metal' ? 0.25 : 0.15;
-  frameMaterial.clearcoatRoughness =
-    finish === 'gloss' ? 0.06 : finish === 'metal' ? 0.3 : 0.6;
-  frameMaterial.reflectivity = finish === 'matte' ? 0.45 : 0.78;
-  frameMaterial.envMapIntensity = finish === 'metal' ? 1.35 : 1.05;
-  frameMaterial.name = `Frame_${finish}`;
-  frameMaterial.needsUpdate = true;
+  configureFrameMaterial(
+    frameMaterial,
+    next.frameColor,
+    finish,
+    next.frameTransparency,
+    `Frame_${finish}`
+  );
 
   const templeMaterial = model.parts.temples.Left.arm.material as THREE.MeshPhysicalMaterial;
   if (templeMaterial !== frameMaterial) {
     const tFinish: FrameFinish = next.templeFinish ?? finish;
-    templeMaterial.color.set(next.templeColor ?? next.frameColor);
-    templeMaterial.metalness = tFinish === 'metal' ? 0.95 : 0;
-    templeMaterial.roughness = tFinish === 'matte' ? 0.68 : tFinish === 'metal' ? 0.28 : 0.22;
-    templeMaterial.clearcoat = tFinish === 'gloss' ? 1 : tFinish === 'metal' ? 0.35 : 0.18;
-    templeMaterial.needsUpdate = true;
+    configureFrameMaterial(
+      templeMaterial,
+      next.templeColor ?? next.frameColor,
+      tFinish,
+      0,
+      `FrameTemple_${tFinish}`
+    );
+  }
+
+  const tipMesh = model.parts.temples.Left.tip ?? model.parts.temples.Right.tip;
+  if (tipMesh && next.templeTipColor) {
+    const tipFinish: FrameFinish = next.templeTipFinish ?? 'gloss';
+    configureFrameMaterial(
+      tipMesh.material as THREE.MeshPhysicalMaterial,
+      next.templeTipColor,
+      tipFinish,
+      next.templeTipTransparency,
+      `FrameTip_${tipFinish}`
+    );
   }
 
   const lensOpacity = lensOpacityForTransparency(next.lensTransparency);

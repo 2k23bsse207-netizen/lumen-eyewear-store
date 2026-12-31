@@ -21,6 +21,7 @@ import {
   computeFaceFrame,
   computeStageProjection,
   FACE_LANDMARK_INDEX,
+  FACE_OVAL_LANDMARKS,
   projectLandmarkToStage,
   type FaceLandmark,
 } from '@/lib/eyewear3d/tryon/landmarks';
@@ -262,6 +263,45 @@ describe('try-on landmarks: projection, mirroring and face frame', () => {
     );
   });
 
+  it('fits the fallback orientation to the face-oval plane when forehead/chin curve back', () => {
+    const pitch = angleDeg(-12);
+    const cosP = Math.cos(pitch);
+    const sinP = Math.sin(pitch);
+    // Face-local point rotated around X by `pitch`, plus optional recession
+    // along the face normal (negative z in face-local space).
+    const local = (lx: number, ly: number, lz = 0): Vec3 => [
+      lx,
+      ly * cosP - lz * sinP,
+      ly * sinP + lz * cosP,
+    ];
+    const points: Record<number, Vec3> = {};
+    const rx = 68;
+    const ry = 92;
+    for (let i = 0; i < FACE_OVAL_LANDMARKS.length; i += 1) {
+      const idx = FACE_OVAL_LANDMARKS[i];
+      const a = (i / FACE_OVAL_LANDMARKS.length) * Math.PI * 2;
+      // Real faces curve away at the brow and chin; keep the rest on-plane.
+      const recede = idx === FACE_LANDMARK_INDEX.foreheadTop ? 22 : idx === FACE_LANDMARK_INDEX.chinBottom ? 9 : 0;
+      points[idx] = local(rx * Math.sin(a), ry * Math.cos(a), -recede);
+    }
+    points[FACE_LANDMARK_INDEX.rightIris] = local(32, 18);
+    points[FACE_LANDMARK_INDEX.leftIris] = local(-32, 18);
+    points[FACE_LANDMARK_INDEX.rightEyeOuter] = local(42, 18);
+    points[FACE_LANDMARK_INDEX.rightEyeInner] = local(24, 18);
+    points[FACE_LANDMARK_INDEX.leftEyeInner] = local(-24, 18);
+    points[FACE_LANDMARK_INDEX.leftEyeOuter] = local(-42, 18);
+    points[FACE_LANDMARK_INDEX.mouthRight] = local(25, -48);
+    points[FACE_LANDMARK_INDEX.mouthLeft] = local(-25, -48);
+
+    const frame = computeFaceFrame(landmarksFromStage(points), SQUARE_PROJECTION);
+    assert.ok(frame);
+    const expectedPitch: Quat = [Math.sin(pitch / 2), 0, 0, Math.cos(pitch / 2)];
+    assert.ok(
+      Math.abs(Math.abs(dotQuat(frame.quaternion, expectedPitch)) - 1) < 1e-4,
+      'oval plane fit should follow the true -12deg pitch, not the 22mm-receded brow chord'
+    );
+  });
+
   it('falls back to eye corners when iris landmarks are absent and rejects degenerate faces', () => {
     const noIris = faceLandmarksFromBasis([1, 0, 0], [0, 1, 0]).slice(0, 468);
     const fallbackFrame = computeFaceFrame(noIris, SQUARE_PROJECTION);
@@ -300,7 +340,7 @@ describe('try-on fitting: scale, calibration and model dimensions', () => {
       null
     );
     assert.ok(pose);
-    almostEqual(pose.scale, 1);
+    almostEqual(pose.scale, 140 / REFERENCE_FACE_WIDTH_MM);
     almostVec(pose.position, [12, -8, 4]);
 
     const largerSavedFrame = computeGlassesPose(
@@ -317,7 +357,7 @@ describe('try-on fitting: scale, calibration and model dimensions', () => {
       null
     );
     assert.ok(closerFace);
-    almostEqual(closerFace.scale, 2);
+    almostEqual(closerFace.scale, 280 / REFERENCE_FACE_WIDTH_MM);
 
     // Rendered width in stage px follows face width * frameWidth / reference.
     const renderedWidthPx = closerFace.scale * 140;
@@ -331,9 +371,15 @@ describe('try-on fitting: scale, calibration and model dimensions', () => {
       { size: 1.1, offsetXmm: 10, offsetYmm: -4, depthMm: 15, tiltDeg: 6 }
     );
     assert.ok(pose);
-    almostEqual(pose.scale, 1.1);
+    almostEqual(pose.scale, 1.1 * (140 / REFERENCE_FACE_WIDTH_MM));
     // Face rolled +90° around Z: local +X becomes +Y, local +Y becomes -X.
-    almostVec(pose.position, [12 + 4, -8 + 10, 4 + 15], 1e-5);
+    // Offsets are millimetres converted at 140px / REFERENCE_FACE_WIDTH_MM.
+    const mmToPx = 140 / REFERENCE_FACE_WIDTH_MM;
+    almostVec(
+      pose.position,
+      [12 + 4 * mmToPx, -8 + 10 * mmToPx, 4 + 15 * mmToPx],
+      1e-5
+    );
     const tilt: Quat = quatFromAxisAngleZ(angleDeg(6));
     const expectedQuaternion = quatMultiply(
       quatFromAxisAngleZ(Math.PI / 2),

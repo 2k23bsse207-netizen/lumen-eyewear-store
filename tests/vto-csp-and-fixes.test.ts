@@ -19,7 +19,10 @@ import {
   FACE_LANDMARK_INDEX,
   type FaceLandmark,
 } from '@/lib/eyewear3d/tryon/landmarks';
-import { DEFAULT_TRYON_CALIBRATION } from '@/lib/eyewear3d/tryon/fitting';
+import {
+  DEFAULT_TRYON_CALIBRATION,
+  REFERENCE_FACE_WIDTH_MM,
+} from '@/lib/eyewear3d/tryon/fitting';
 import type { EyewearProduct, FrameSwatch } from '@/types/eyewear';
 import type { ResolvedProductViewerModel } from '@/lib/eyewear3d/viewerModel';
 
@@ -376,7 +379,9 @@ describe('computeFaceFrame alignment & orthonormal basis', () => {
       null
     );
     assert.ok(pose);
-    assert.ok(Math.abs(pose.scale - 1) < 1e-5);
+    // 65% cheekbone (140px / 130mm ref) + 35% IPD (63px / 63mm ref) = 1.05.
+    const expectedScale = (140 / REFERENCE_FACE_WIDTH_MM) * 0.65 + 1 * 0.35;
+    assert.ok(Math.abs(pose.scale - expectedScale) < 1e-5);
   });
 
   it('routes benign TFLite XNNPACK INFO logs to console.info without swallowing real errors', async () => {

@@ -218,7 +218,7 @@ describe('Model3D: studio config helpers and appearance updates', () => {
     for (const shape of GLASSES_FRAME_SHAPES) {
       const config = getStudioDefaultConfig(shape);
       assert.equal(config.frameShape, shape);
-      assert.equal(Object.keys(config).length, 13);
+      assert.equal(Object.keys(config).length, 15);
       assert.ok(config.frameWidthMm >= GLASSES_CONFIG_LIMITS.frameWidthMm.min);
       assert.ok(config.frameWidthMm <= GLASSES_CONFIG_LIMITS.frameWidthMm.max);
     }
@@ -506,7 +506,7 @@ describe('Model3D: client GLB export and reload verification', () => {
       frameColor: '#054A50',
     });
     assert.equal(resolved.frameShape, 'oval');
-    assert.equal(Object.keys(resolved).length, 13);
+    assert.equal(Object.keys(resolved).length, 15);
     assert.throws(
       () => resolveGlassesConfig({ frameShape: 'hexagon' as GlassesFrameShape }),
       /frameShape must be one of/

@@ -45,6 +45,14 @@ export interface GlassesConfig {
   templeColor?: string;
   /** Optional temple finish for mixed-material frames; defaults to frameFinish. */
   templeFinish?: FrameFinish;
+  /** Optional acetate ear-tip colour; when set a separate sleeved tip mesh is built. */
+  templeTipColor?: string;
+  /** Optional ear-tip finish; defaults to gloss. */
+  templeTipFinish?: FrameFinish;
+  /** 0 = opaque tip, 1 = crystal-clear translucent ear-tip sleeve. */
+  templeTipTransparency?: number;
+  /** 0 = opaque frame, 1 = crystal-clear translucent frame. */
+  frameTransparency?: number;
   /** Hex lens tint, e.g. `#1F2A2E`. */
   lensTint: string;
   /** 0 = fully opaque tinted lens, 1 = nearly clear lens. */
@@ -58,6 +66,12 @@ export type GlassesConfigInput = Omit<Partial<GlassesConfig>, 'frameShape'> & {
 export interface ResolvedGlassesConfig extends GlassesConfig {
   frameShape: GlassesFrameShape;
   frameWidthMm: number;
+  templeColor: string;
+  templeFinish: FrameFinish;
+  templeTipColor?: string;
+  templeTipFinish?: FrameFinish;
+  templeTipTransparency: number;
+  frameTransparency: number;
 }
 
 export const GLASSES_CONFIG_LIMITS = {
@@ -68,6 +82,8 @@ export const GLASSES_CONFIG_LIMITS = {
   frameThicknessMm: { min: 1.5, max: 8 },
   frameWidthMm: { min: 100, max: 190 },
   lensTransparency: { min: 0, max: 1 },
+  frameTransparency: { min: 0, max: 1 },
+  templeTipTransparency: { min: 0, max: 1 },
 } as const;
 
 const FRAME_WIDTH_SCALE_RANGE = { min: 0.75, max: 1.25 } as const;
@@ -99,6 +115,10 @@ export const DEFAULT_GLASSES_CONFIG: Readonly<ResolvedGlassesConfig> = Object.fr
   frameWidthMm: naturalFrontWidthMm(GLASSES_SHAPE_DEFAULTS.round),
   frameColor: FRAME_COLOR,
   frameFinish: 'gloss',
+  templeColor: FRAME_COLOR,
+  templeFinish: 'gloss',
+  templeTipTransparency: 0,
+  frameTransparency: 0,
   lensTint: LENS_TINT,
   lensTransparency: 0.85,
 });
@@ -207,6 +227,27 @@ export function resolveGlassesConfig(input: GlassesConfigInput = {}): ResolvedGl
     throw new RangeError(`templeFinish must be one of: ${FRAME_FINISHES.join(', ')}.`);
   }
 
+  const templeTipFinishRaw = input.templeTipFinish ?? 'gloss';
+  if (!isFinish(templeTipFinishRaw)) {
+    throw new RangeError(`templeTipFinish must be one of: ${FRAME_FINISHES.join(', ')}.`);
+  }
+  const hasTipColor =
+    input.templeTipColor !== undefined &&
+    input.templeTipColor !== null &&
+    !(typeof input.templeTipColor === 'string' && input.templeTipColor.trim() === '');
+
+  const frameTransparency = readNumber(
+    input.frameTransparency,
+    0,
+    'frameTransparency',
+    limits.frameTransparency
+  );
+  const templeTipTransparency = readNumber(
+    input.templeTipTransparency,
+    0,
+    'templeTipTransparency',
+    limits.templeTipTransparency
+  );
   const lensTransparency = readNumber(
     input.lensTransparency,
     0.85,
@@ -226,6 +267,14 @@ export function resolveGlassesConfig(input: GlassesConfigInput = {}): ResolvedGl
     frameFinish: finishRaw,
     templeColor: normalizeHexColor(input.templeColor, frameColor, 'templeColor'),
     templeFinish: templeFinishRaw,
+    ...(hasTipColor
+      ? {
+          templeTipColor: normalizeHexColor(input.templeTipColor, frameColor, 'templeTipColor'),
+          templeTipFinish: templeTipFinishRaw,
+        }
+      : {}),
+    templeTipTransparency,
+    frameTransparency,
     lensTint: normalizeHexColor(input.lensTint, LENS_TINT, 'lensTint'),
     lensTransparency,
   };

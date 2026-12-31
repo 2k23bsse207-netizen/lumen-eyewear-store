@@ -5,6 +5,7 @@ import {
   GLASSES_CONFIG_LIMITS,
   GLASSES_FRAME_SHAPES,
   GLASSES_SHAPE_DEFAULTS,
+  applyGlassesAppearance,
   buildGlassesModel,
   naturalFrontWidthMm,
   resolveGlassesConfig,
@@ -332,8 +333,8 @@ describe('procedural glasses generator: configuration, materials and dimensions'
     // +4mm per lens width x2 lenses, +4mm bridge = +12mm overall.
     assert.ok(Math.abs(widthOf(wider) - widthOf(base) - 12) < 0.05);
     assert.ok(heightOf(taller) > heightOf(base) + 5.5);
-    // Temples wrap inward 5 degrees, so extra length projects by cos(5 deg).
-    const wrap = Math.cos(THREE.MathUtils.degToRad(5));
+    // Temples wrap inward 1 degree at the hinge, so extra length projects by cos(1 deg).
+    const wrap = Math.cos(THREE.MathUtils.degToRad(1));
     assert.ok(Math.abs(depthOf(longer) - depthOf(base) - 15 * wrap) < 0.05);
     assert.ok(heightOf(thicker) > heightOf(base) + 3.5);
     assert.ok(
@@ -387,6 +388,76 @@ describe('procedural glasses generator: configuration, materials and dimensions'
     assert.equal(clear.parts.lenses.Left.material, clear.parts.lenses.Right.material);
 
     for (const m of [gloss, matte, metal, clear, dark]) m.dispose();
+  });
+
+  it('builds crystal acetate frames with two-tone metal temples and an ear-tip sleeve', () => {
+    const crystal = buildGlassesModel({
+      frameShape: 'square',
+      frameColor: '#f2f7f8',
+      frameFinish: 'gloss',
+      frameTransparency: 0.85,
+      templeColor: '#c9c4b6',
+      templeFinish: 'metal',
+      templeTipColor: '#aab3b8',
+      templeTipFinish: 'gloss',
+      templeTipTransparency: 0.45,
+    });
+    try {
+      const frameMat = crystal.parts.rims.Right.material as THREE.MeshPhysicalMaterial;
+      const templeMat = crystal.parts.temples.Right.arm.material as THREE.MeshPhysicalMaterial;
+      const tip = crystal.parts.temples.Right.tip;
+      assert.ok(tip, 'expected an ear-tip sleeve mesh');
+      const tipMat = tip.material as THREE.MeshPhysicalMaterial;
+
+      // Crystal frame is translucent glass-like clearcoat; hinge metal stays opaque.
+      assert.equal(frameMat.name, 'Frame_gloss');
+      assert.equal(frameMat.transparent, true);
+      assert.equal(frameMat.depthWrite, false);
+      assert.ok(frameMat.opacity < 0.7 && frameMat.opacity >= 0.34);
+      assert.equal(crystal.parts.bridge.material, frameMat);
+
+      // Wire temples and ear tips are distinct, non-transparent-frame materials.
+      assert.notEqual(templeMat, frameMat);
+      assert.equal(templeMat.name, 'FrameTemple_metal');
+      assert.equal(templeMat.metalness, 0.95);
+      assert.equal(templeMat.transparent, false);
+      assert.equal(tipMat.name, 'FrameTip_gloss');
+      assert.equal(tipMat.color.getHexString(), 'aab3b8');
+      assert.equal(tipMat.transparent, true);
+      assert.equal(tipMat, crystal.parts.temples.Left.tip!.material);
+      assert.notEqual(tip, crystal.parts.temples.Left.tip);
+
+      // Sleeve follows the rear wire: starts well behind the hinge and reaches
+      // the rear tip, wrapping (wider than) the wire it covers.
+      const armBox = worldBox(crystal.parts.temples.Right.arm);
+      const tipBox = worldBox(tip);
+      assert.ok(tipBox.max.z < armBox.max.z - 8, 'sleeve should start behind the hinge');
+      assert.ok(Math.abs(tipBox.min.z - armBox.min.z) < 2.5, 'sleeve should reach the wire tip');
+      assert.ok(tipBox.min.y < armBox.min.y, 'sleeve should hang below the wire for ear clearance');
+      const tipSize = tipBox.getSize(new THREE.Vector3());
+      const armSize = armBox.getSize(new THREE.Vector3());
+      assert.ok(tipSize.x > 9 && tipSize.y > armSize.y * 0.9);
+      assertConnectedAssembly(crystal);
+
+      // Runtime appearance changes keep the separate materials and update them.
+      applyGlassesAppearance(crystal, {
+        frameTransparency: 0.1,
+        templeTipColor: '#334455',
+        templeTipTransparency: 0.9,
+      });
+      assert.ok(frameMat.opacity > 0.8);
+      assert.equal(frameMat.transparent, true);
+      assert.equal(tipMat.color.getHexString(), '334455');
+      assert.ok(tipMat.opacity < 0.5);
+      assert.equal(templeMat.transparent, false);
+
+      applyGlassesAppearance(crystal, { frameTransparency: 0 });
+      assert.equal(frameMat.transparent, false);
+      assert.equal(frameMat.opacity, 1);
+      assert.equal(frameMat.depthWrite, true);
+    } finally {
+      crystal.dispose();
+    }
   });
 
   it('disposes every shared geometry, material and is idempotent', () => {

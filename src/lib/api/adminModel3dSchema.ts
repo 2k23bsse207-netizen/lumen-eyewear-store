@@ -54,6 +54,10 @@ export const model3dConfigInputSchema = z
     frameFinish: z.enum(FRAME_FINISHES as unknown as [string, ...string[]]).optional(),
     templeColor: hexColorSchema.optional(),
     templeFinish: z.enum(FRAME_FINISHES as unknown as [string, ...string[]]).optional(),
+    templeTipColor: hexColorSchema.optional(),
+    templeTipFinish: z.enum(FRAME_FINISHES as unknown as [string, ...string[]]).optional(),
+    templeTipTransparency: boundedNumber('templeTipTransparency').optional(),
+    frameTransparency: boundedNumber('frameTransparency').optional(),
     lensTint: hexColorSchema.optional(),
     lensTransparency: boundedNumber('lensTransparency').optional(),
   })

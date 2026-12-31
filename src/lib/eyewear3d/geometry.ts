@@ -874,9 +874,13 @@ export function buildTempleGeometry(
   lensHeightMm: number,
   thicknessMm: number,
   finish: FrameFinish = 'gloss',
-  sideSign: -1 | 1 = 1
+  sideSign: -1 | 1 = 1,
+  options: { sleevedTip?: boolean } = {}
 ): THREE.BufferGeometry {
   const isMetal = finish === 'metal';
+  // A separate sleeve mesh is built when the frame has an ear-tip colour, so
+  // the metal/hinge arm itself stays a plain wire under the sleeve.
+  const hasSleeve = options.sleevedTip !== false;
   const effectiveThickness = isMetal ? Math.min(thicknessMm, 1.8) : thicknessMm;
   const segments = 56;
   const radial = 12;
@@ -915,9 +919,9 @@ export function buildTempleGeometry(
     if (isMetal) {
       // Zone 1: flat stamped blade near hinge -> Zone 2: slim wire -> Zone 3: contoured sleeve
       const bladeFactor = Math.pow(1 - Math.min(1, frac / 0.22), 1.4);
-      const sleeveT = Math.min(1, Math.max(0, (frac - 0.56) / 0.05));
+      const sleeveT = hasSleeve ? Math.min(1, Math.max(0, (frac - 0.56) / 0.05)) : 0;
       const sleeveSmooth = sleeveT * sleeveT * (3 - 2 * sleeveT);
-      const tipFlare = 0.85 * Math.pow(Math.max(0, (frac - 0.78) / 0.22), 1.25);
+      const tipFlare = hasSleeve ? 0.85 * Math.pow(Math.max(0, (frac - 0.78) / 0.22), 1.25) : 0;
       const tipCap =
         frac > 0.96 ? Math.sqrt(Math.max(0.06, 1 - Math.pow((frac - 0.96) / 0.04, 2))) : 1;
 
@@ -992,6 +996,101 @@ export function buildTempleGeometry(
   for (let j = 0; j < radial; j += 1) {
     const next = (j + 1) % radial;
     indices.push(backCenterIdx, lastRow + next, lastRow + j);
+  }
+
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geometry.setIndex(indices);
+  geometry.computeVertexNormals();
+  return geometry;
+}
+
+/**
+ * Acetate ear-tip sleeve that slips over the last stretch of a wire temple.
+ * It shares the arm's centreline (bow, ear hook and downward drop) so it wraps
+ * the wire without intersecting it, widening and rounding off past the ear.
+ */
+export function buildTempleTipGeometry(
+  lengthMm: number,
+  lensHeightMm: number,
+  thicknessMm: number,
+  sideSign: -1 | 1 = 1,
+  startFrac = 0.68
+): THREE.BufferGeometry {
+  const start = Math.min(0.95, Math.max(0.4, startFrac));
+  const segments = 26;
+  const radial = 14;
+  const earStart = Math.max(
+    lengthMm * 0.62,
+    lengthMm - Math.min(42, Math.max(26, lengthMm * 0.28))
+  );
+  const earDrop = Math.min(28, Math.max(18, lensHeightMm * 0.46));
+  const baseRx = Math.max(1.15, Math.min(thicknessMm, 1.8) * 0.62);
+
+  const positions: number[] = [];
+  const uvs: number[] = [];
+  const indices: number[] = [];
+
+  for (let i = 0; i <= segments; i += 1) {
+    const s = i / segments;
+    const frac = start + s * (1 - start);
+    const u = frac * lengthMm;
+    const tEar = Math.min(1, Math.max(0, (u - earStart) / Math.max(1e-6, lengthMm - earStart)));
+    const smoothEar = tEar * tEar * (3 - 2 * tEar);
+    const centerY = -earDrop * Math.pow(smoothEar, 1.15);
+    const bowOut = Math.sin(Math.min(1, frac / 0.68) * Math.PI) * 2.6;
+    const hookIn = Math.pow(tEar, 1.55) * 8.2;
+    const centerX = sideSign * (bowOut - hookIn);
+    const centerZ = -u;
+
+    const rampIn = Math.min(1, s / 0.16);
+    const rampSmooth = rampIn * rampIn * (3 - 2 * rampIn);
+    const flare = Math.sin(Math.min(1, s * 1.08) * Math.PI * 0.82);
+    const cap =
+      frac > 0.955 ? Math.sqrt(Math.max(0.04, 1 - Math.pow((frac - 0.955) / 0.045, 2))) : 1;
+    const rx = (baseRx * 0.86 + 0.55 * rampSmooth + 0.35 * flare) * cap;
+    const ry = (1.45 + 0.55 * rampSmooth + 1.05 * flare) * cap;
+
+    for (let j = 0; j < radial; j += 1) {
+      const theta = (j / radial) * Math.PI * 2;
+      const ct = Math.cos(theta);
+      const st = Math.sin(theta);
+      const exp = 2.4;
+      const denom = Math.pow(
+        Math.pow(Math.abs(ct), exp) + Math.pow(Math.abs(st), exp),
+        1 / exp
+      );
+      positions.push(centerX + (ct / denom) * rx, centerY + (st / denom) * ry, centerZ);
+      uvs.push(s, j / radial);
+    }
+  }
+
+  for (let i = 0; i < segments; i += 1) {
+    const rowA = i * radial;
+    const rowB = (i + 1) * radial;
+    for (let j = 0; j < radial; j += 1) {
+      const next = (j + 1) % radial;
+      indices.push(rowA + j, rowB + j, rowB + next);
+      indices.push(rowA + j, rowB + next, rowA + next);
+    }
+  }
+
+  // Front cap (toward the hinge) & rear tip cap (rounded end).
+  const firstStart = -start * lengthMm;
+  const firstBow = Math.sin(Math.min(1, start / 0.68) * Math.PI) * 2.6;
+  const frontCenterIdx = positions.length / 3;
+  positions.push(sideSign * firstBow, 0, firstStart);
+  uvs.push(0, 0.5);
+  for (let j = 0; j < radial; j += 1) {
+    indices.push(frontCenterIdx, j, (j + 1) % radial);
+  }
+  const lastRow = segments * radial;
+  const backCenterIdx = positions.length / 3;
+  positions.push(sideSign * (0 - 8.2), -earDrop, -lengthMm);
+  uvs.push(1, 0.5);
+  for (let j = 0; j < radial; j += 1) {
+    indices.push(backCenterIdx, lastRow + ((j + 1) % radial), lastRow + j);
   }
 
   const geometry = new THREE.BufferGeometry();

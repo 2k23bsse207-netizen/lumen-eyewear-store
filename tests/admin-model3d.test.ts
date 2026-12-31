@@ -962,7 +962,7 @@ describe('Admin Model3D: save, replace, toggle & delete lifecycle', () => {
     assert.equal(model.config.frameWidthMm, 2 * 58 + 16 + 2 * 4.2);
     assert.equal(model.config.frameFinish, 'metal');
     assert.equal(model.config.lensTransparency, 0.35);
-    assert.equal(Object.keys(model.config).length, 13);
+    assert.equal(Object.keys(model.config).length, 15);
     assert.equal(model.asset.fileSize, MINIMAL_GLB.length);
     assert.equal(model.asset.mimeType, MODEL3D_MIME_TYPE);
     assert.equal(model.asset.provider, 'external');
@@ -2423,7 +2423,7 @@ describe('Admin Model3D: DTO, audit summary, storage key collection & Mongoose s
   it('validates model3d config parsing and summarises audit entries with product snapshots', async () => {
     const parsed = parseModel3dConfig({ frameShape: 'oval', frameWidthMm: 134 });
     assert.equal(parsed.frameShape, 'oval');
-    assert.equal(Object.keys(parsed).length, 13);
+    assert.equal(Object.keys(parsed).length, 15);
     assert.throws(
       () => parseModel3dConfig({ lensWidthMm: 999 }),
       (error: unknown) => error instanceof ApiError && error.status === 400

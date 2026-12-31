@@ -185,6 +185,52 @@ function hasUsablePoint(point: FaceLandmark | undefined): point is FaceLandmark 
 }
 
 /**
+ * MediaPipe face-oval loop (forehead -> temples -> cheeks -> jaw -> chin).
+ * These landmarks ring the face at roughly constant depth, so a plane fitted
+ * through them gives a stable face normal without the forehead/chin curvature
+ * bias of the 10-152 axis.
+ */
+export const FACE_OVAL_LANDMARKS: readonly number[] = [
+  10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377,
+  152, 148, 176, 149, 150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109,
+];
+
+/**
+ * Area-weighted (Newell) normal of the face-oval loop in display space, or
+ * null when the oval points are missing, collapsed onto one spot (synthetic /
+ * partial landmark sets) or nearly edge-on.
+ */
+function planeFitFaceNormal(
+  landmarks: ReadonlyArray<FaceLandmark>,
+  projection: StageProjection
+): Vec3 | null {
+  const pts: Vec3[] = [];
+  for (const index of FACE_OVAL_LANDMARKS) {
+    const point = landmarks[index];
+    if (hasUsablePoint(point)) pts.push(projectLandmarkToStage(point, projection));
+  }
+  if (pts.length < 24) return null;
+  const distinct = new Set(
+    pts.map((p) => `${Math.round(p[0] * 2)},${Math.round(p[1] * 2)},${Math.round(p[2] * 2)}`)
+  );
+  if (distinct.size < pts.length * 0.8) return null;
+
+  let nx = 0;
+  let ny = 0;
+  let nz = 0;
+  for (let i = 0; i < pts.length; i += 1) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    nx += (a[1] - b[1]) * (a[2] + b[2]);
+    ny += (a[2] - b[2]) * (a[0] + b[0]);
+    nz += (a[0] - b[0]) * (a[1] + b[1]);
+  }
+  const normal = normalizeVec3([nx, ny, nz]);
+  if (!normal || Math.abs(normal[2]) < 0.3) return null;
+  return normal[2] < 0 ? [-normal[0], -normal[1], -normal[2]] : normal;
+}
+
+/**
  * Derives the glasses anchor (eye/bridge line), face width and 3D head
  * orientation from a single MediaPipe landmark set (and optional canonical
  * 4x4 facial transformation matrix for exact rigid pitch/yaw/roll).
@@ -335,14 +381,27 @@ export function computeFaceFrame(
       yHint = normalizeVec3(subVec3(forehead, chin));
     }
 
-    if (!xHint || !yHint) return null;
-    const zAxis = normalizeVec3(crossVec3(xHint, yHint));
-    if (!zAxis) return null;
-    const xAxis = normalizeVec3(crossVec3(yHint, zAxis));
-    if (!xAxis) return null;
-    const yAxis = normalizeVec3(crossVec3(zAxis, xAxis));
-    if (!yAxis) return null;
-    quaternion = quatFromBasis(xAxis, yAxis, zAxis);
+    // Prefer the face-oval plane normal when the real perimeter is present;
+    // it keeps pitch/roll stable even when forehead and chin z curve away.
+    const planeNormal = yHint ? planeFitFaceNormal(landmarks, projection) : null;
+    if (planeNormal && yHint) {
+      const xAxis = normalizeVec3(crossVec3(yHint, planeNormal));
+      const yAxis = xAxis ? normalizeVec3(crossVec3(planeNormal, xAxis)) : null;
+      if (xAxis && yAxis) {
+        quaternion = quatFromBasis(xAxis, yAxis, planeNormal);
+      }
+    }
+
+    if (!quaternion) {
+      if (!xHint || !yHint) return null;
+      const zAxis = normalizeVec3(crossVec3(xHint, yHint));
+      if (!zAxis) return null;
+      const xAxis = normalizeVec3(crossVec3(yHint, zAxis));
+      if (!xAxis) return null;
+      const yAxis = normalizeVec3(crossVec3(zAxis, xAxis));
+      if (!yAxis) return null;
+      quaternion = quatFromBasis(xAxis, yAxis, zAxis);
+    }
   }
 
   const allFinite = [...anchor, ...quaternion].every(Number.isFinite);
