@@ -21,7 +21,7 @@ export function getStudioDefaultConfig(
     ...DEFAULT_GLASSES_CONFIG,
     ...defaults,
     frameShape: shape,
-    ...(frameColor ? { frameColor } : {}),
+    ...(frameColor ? { frameColor, templeColor: frameColor } : {}),
   });
 }
 
@@ -37,6 +37,57 @@ export function getFeasibleFrameWidthRange(parts: {
   return { naturalMm, min, max, feasible: min <= max + 1e-9 };
 }
 
+export function getStudioConfigFromSpecs(
+  shape: GlassesFrameShape,
+  specs?: {
+    frameWidthMm?: number;
+    lensWidthMm?: number;
+    lensHeightMm?: number;
+    bridgeWidthMm?: number;
+    templeLengthMm?: number;
+  } | null,
+  frameColor?: string
+): ResolvedGlassesConfig {
+  const base = getStudioDefaultConfig(shape, frameColor);
+  if (!specs) return base;
+  const patch: GlassesConfigInput = {};
+  if (typeof specs.lensWidthMm === 'number' && Number.isFinite(specs.lensWidthMm)) {
+    patch.lensWidthMm = Math.min(
+      GLASSES_CONFIG_LIMITS.lensWidthMm.max,
+      Math.max(GLASSES_CONFIG_LIMITS.lensWidthMm.min, specs.lensWidthMm)
+    );
+  }
+  if (typeof specs.lensHeightMm === 'number' && Number.isFinite(specs.lensHeightMm)) {
+    patch.lensHeightMm = Math.min(
+      GLASSES_CONFIG_LIMITS.lensHeightMm.max,
+      Math.max(GLASSES_CONFIG_LIMITS.lensHeightMm.min, specs.lensHeightMm)
+    );
+  }
+  if (typeof specs.bridgeWidthMm === 'number' && Number.isFinite(specs.bridgeWidthMm)) {
+    patch.bridgeWidthMm = Math.min(
+      GLASSES_CONFIG_LIMITS.bridgeWidthMm.max,
+      Math.max(GLASSES_CONFIG_LIMITS.bridgeWidthMm.min, specs.bridgeWidthMm)
+    );
+  }
+  if (typeof specs.templeLengthMm === 'number' && Number.isFinite(specs.templeLengthMm)) {
+    patch.templeLengthMm = Math.min(
+      GLASSES_CONFIG_LIMITS.templeLengthMm.max,
+      Math.max(GLASSES_CONFIG_LIMITS.templeLengthMm.min, specs.templeLengthMm)
+    );
+  }
+  const range = getFeasibleFrameWidthRange({
+    lensWidthMm: patch.lensWidthMm ?? base.lensWidthMm,
+    bridgeWidthMm: patch.bridgeWidthMm ?? base.bridgeWidthMm,
+    frameThicknessMm: base.frameThicknessMm,
+  });
+  if (typeof specs.frameWidthMm === 'number' && Number.isFinite(specs.frameWidthMm)) {
+    patch.frameWidthMm = Math.round(Math.min(range.max, Math.max(range.min, specs.frameWidthMm)) * 10) / 10;
+  } else {
+    patch.frameWidthMm = Math.round(Math.min(range.max, Math.max(range.min, range.naturalMm)) * 10) / 10;
+  }
+  return resolveGlassesConfig({ ...base, ...patch });
+}
+
 const GEOMETRY_KEYS = [
   'frameShape',
   'frameWidthMm',
@@ -45,10 +96,25 @@ const GEOMETRY_KEYS = [
   'bridgeWidthMm',
   'templeLengthMm',
   'frameThicknessMm',
+  'bridgeStyle',
+  'bridgeHeightRatio',
+  'bridgeArchRatio',
+  'hingeHeightRatio',
+  'templeDropMm',
+  'templeBowMm',
+  'templeHookInMm',
 ] as const;
 
 export function studioGeometrySignature(config: GlassesConfigInput): string {
-  return GEOMETRY_KEYS.map((key) => String(config[key] ?? '')).join('|');
+  const base = GEOMETRY_KEYS.map((key) => String(config[key] ?? '')).join('|');
+  const contourSig = Array.isArray(config.lensContour)
+    ? config.lensContour.map((p) => `${p.x},${p.y}`).join(';')
+    : '';
+  const hasTip = config.templeTipColor ? 'tip1' : 'tip0';
+  const finishKey = `${config.frameFinish === 'metal' ? 'metal' : 'acetate'}|${
+    config.templeFinish === 'metal' ? 'metal' : 'acetate'
+  }|${(config.frameTransparency ?? 0) > 0.001 ? 'ft1' : 'ft0'}`;
+  return `${base}#${contourSig}#${hasTip}#${finishKey}`;
 }
 
 export type StudioConfigResult =
@@ -62,7 +128,8 @@ export type StudioConfigResult =
  */
 export function applyStudioConfigPatch(
   current: ResolvedGlassesConfig,
-  patch: GlassesConfigInput
+  patch: GlassesConfigInput,
+  options?: { clearKeys?: Array<keyof GlassesConfigInput> }
 ): StudioConfigResult {
   let base: Record<string, unknown> = { ...current };
   let adjustmentNote: string | undefined;
@@ -77,10 +144,18 @@ export function applyStudioConfigPatch(
       ...GLASSES_SHAPE_DEFAULTS[shape],
       frameShape: shape,
     };
+    // Switching preset silhouette resets any previously traced custom contour
+    // unless the caller explicitly provided one in the same patch.
+    if (patch.lensContour === undefined) {
+      delete base.lensContour;
+    }
     adjustmentNote = `Switched to ${shape} proportions.`;
   }
 
   const merged: Record<string, unknown> = { ...base };
+  for (const key of options?.clearKeys ?? []) {
+    delete merged[key];
+  }
   for (const [key, value] of Object.entries(patch)) {
     if (value !== undefined) merged[key] = value;
   }

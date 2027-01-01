@@ -16,9 +16,12 @@ import { SHIPPING_METHODS } from '@/lib/checkout';
 import { sanitizeImageUrl } from '@/lib/urlSafety';
 import { OPTION_CODE_REGEX } from '@/types/customization';
 import {
+  BRIDGE_STYLES,
   FRAME_FINISHES,
   GLASSES_FRAME_SHAPES,
+  GLASSES_GENERATOR_VERSION,
   resolveGlassesConfig,
+  type ContourPoint,
   type ResolvedGlassesConfig,
 } from '@/lib/eyewear3d/types';
 import type {
@@ -219,6 +222,14 @@ export interface StoredProductModel3d extends Omit<ProductModel3d, 'asset' | 're
   updatedAt: Date;
 }
 
+const ContourPointSchema = new Schema<ContourPoint>(
+  {
+    x: { type: Number, required: true, min: -1.25, max: 1.25 },
+    y: { type: Number, required: true, min: -1.25, max: 1.25 },
+  },
+  { _id: false }
+);
+
 const Model3dConfigSchema = new Schema<ResolvedGlassesConfig>(
   {
     frameShape: { type: String, required: true, enum: [...GLASSES_FRAME_SHAPES] },
@@ -238,6 +249,14 @@ const Model3dConfigSchema = new Schema<ResolvedGlassesConfig>(
     frameTransparency: { type: Number, min: 0, max: 1, default: 0 },
     lensTint: { type: String, required: true, trim: true, match: [HEX_COLOR_REGEX, 'Lens tint must be #RRGGBB.'] },
     lensTransparency: { type: Number, required: true, min: 0, max: 1 },
+    lensContour: { type: [ContourPointSchema], default: undefined },
+    bridgeStyle: { type: String, enum: [...BRIDGE_STYLES] },
+    bridgeHeightRatio: { type: Number, min: 0, max: 0.45 },
+    bridgeArchRatio: { type: Number, min: 0.04, max: 0.32 },
+    hingeHeightRatio: { type: Number, min: -0.05, max: 0.45 },
+    templeDropMm: { type: Number, min: 8, max: 38 },
+    templeBowMm: { type: Number, min: 0, max: 7 },
+    templeHookInMm: { type: Number, min: 2, max: 15 },
   },
   { _id: false }
 );
@@ -302,7 +321,7 @@ export const ProductModel3dSchema = new Schema<StoredProductModel3d>(
     config: { type: Model3dConfigSchema, required: true },
     asset: { type: Model3dAssetSchema, required: true },
     modelVersion: { type: Number, required: true, min: 1, default: 1 },
-    generatorVersion: { type: Number, required: true, min: 1, default: 1 },
+    generatorVersion: { type: Number, required: true, min: 1, default: GLASSES_GENERATOR_VERSION },
     referenceImages: { type: [Model3dReferenceImageSchema], default: [] },
     createdAt: { type: Date, required: true, default: Date.now },
     updatedAt: { type: Date, required: true, default: Date.now },

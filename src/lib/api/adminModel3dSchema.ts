@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ApiError } from '@/lib/api/response';
 import {
+  BRIDGE_STYLES,
   FRAME_FINISHES,
   GLASSES_CONFIG_LIMITS,
   GLASSES_FRAME_SHAPES,
@@ -23,7 +24,7 @@ const optionalSwatchIdSchema = z
   .regex(MODEL3D_SWATCH_ID_REGEX, { message: 'Invalid swatch identifier.' })
   .optional();
 
-function boundedNumber(key: keyof typeof GLASSES_CONFIG_LIMITS) {
+function boundedNumber(key: Exclude<keyof typeof GLASSES_CONFIG_LIMITS, 'lensContourMinPoints' | 'lensContourMaxPoints' | 'lensContourCoordAbsMax'>) {
   const { min, max } = GLASSES_CONFIG_LIMITS[key];
   const label = key;
   return z
@@ -32,6 +33,21 @@ function boundedNumber(key: keyof typeof GLASSES_CONFIG_LIMITS) {
     .min(min, { message: `${label} must be between ${min} and ${max}.` })
     .max(max, { message: `${label} must be between ${min} and ${max}.` });
 }
+
+const contourPointSchema = z
+  .object({
+    x: z
+      .number()
+      .finite()
+      .min(-GLASSES_CONFIG_LIMITS.lensContourCoordAbsMax)
+      .max(GLASSES_CONFIG_LIMITS.lensContourCoordAbsMax),
+    y: z
+      .number()
+      .finite()
+      .min(-GLASSES_CONFIG_LIMITS.lensContourCoordAbsMax)
+      .max(GLASSES_CONFIG_LIMITS.lensContourCoordAbsMax),
+  })
+  .strict();
 
 const hexColorSchema = z
   .string()
@@ -60,10 +76,22 @@ export const model3dConfigInputSchema = z
     frameTransparency: boundedNumber('frameTransparency').optional(),
     lensTint: hexColorSchema.optional(),
     lensTransparency: boundedNumber('lensTransparency').optional(),
+    lensContour: z
+      .array(contourPointSchema)
+      .min(GLASSES_CONFIG_LIMITS.lensContourMinPoints)
+      .max(GLASSES_CONFIG_LIMITS.lensContourMaxPoints)
+      .optional(),
+    bridgeStyle: z.enum(BRIDGE_STYLES as unknown as [string, ...string[]]).optional(),
+    bridgeHeightRatio: boundedNumber('bridgeHeightRatio').optional(),
+    bridgeArchRatio: boundedNumber('bridgeArchRatio').optional(),
+    hingeHeightRatio: boundedNumber('hingeHeightRatio').optional(),
+    templeDropMm: boundedNumber('templeDropMm').optional(),
+    templeBowMm: boundedNumber('templeBowMm').optional(),
+    templeHookInMm: boundedNumber('templeHookInMm').optional(),
   })
   .strict();
 
-/** Parses raw JSON/form config into a validated, fully resolved 13-field config. */
+/** Parses raw JSON/form config into a validated, resolved glasses configuration. */
 export function parseModel3dConfig(raw: unknown): ResolvedGlassesConfig {
   const parsed = model3dConfigInputSchema.safeParse(raw);
   if (!parsed.success) {

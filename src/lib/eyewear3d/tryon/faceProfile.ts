@@ -12,6 +12,11 @@
  * Nothing is stored outside memory or transmitted anywhere.
  */
 
+import {
+  REFERENCE_FACE_WIDTH_MM,
+  REFERENCE_IPD_MM,
+} from '@/lib/eyewear3d/tryon/fitting';
+
 export type DetectedFaceShape = 'oval' | 'round' | 'square' | 'heart' | 'long';
 export type FrameFitVerdict = 'Ideal fit' | 'Snug fit' | 'Relaxed fit';
 
@@ -30,7 +35,7 @@ export interface FaceProfile {
   jawToWidthRatio: number;
   /** Locked frontal temple/forehead width / cheek width. */
   foreheadToWidthRatio: number;
-  /** Estimated approximate face width (mm, heuristic around 140 mm adult ref). */
+  /** Estimated approximate face width (mm, heuristic around REFERENCE_FACE_WIDTH_MM). */
   estimatedFaceWidthMm: number;
   /** Classified face shape for fit guidance. */
   faceShape: DetectedFaceShape;
@@ -55,7 +60,7 @@ const TARGET_FRONTAL_SAMPLES = 10;
 const MAX_FRONTAL_YAW_DEG = 18;
 const MAX_FRONTAL_PITCH_DEG = 18;
 const DEFAULT_WIDTH_TO_HEIGHT = 0.84;
-const DEFAULT_IPD_TO_WIDTH = 0.45;
+const DEFAULT_IPD_TO_WIDTH = REFERENCE_IPD_MM / REFERENCE_FACE_WIDTH_MM;
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
@@ -134,7 +139,7 @@ export class FaceProfileAnalyzer {
       ipdToWidthRatio: DEFAULT_IPD_TO_WIDTH,
       jawToWidthRatio: 0.76,
       foreheadToWidthRatio: 0.86,
-      estimatedFaceWidthMm: 140,
+      estimatedFaceWidthMm: REFERENCE_FACE_WIDTH_MM,
       faceShape: 'oval',
     };
   }
@@ -215,9 +220,9 @@ export class FaceProfileAnalyzer {
       this.foreheadCount > 0 ? this.foreheadToWidthSum / this.foreheadCount : 0.86;
 
     // Derive approximate face width (mm) by comparing personal IPD-to-cheek
-    // ratio against the 63 mm / 140 mm adult reference (clamped safely).
+    // ratio against the shared fitting reference (REFERENCE_IPD_MM / REFERENCE_FACE_WIDTH_MM).
     const estimatedFaceWidthMm = Math.round(
-      clamp(63 / Math.max(0.36, ipdToWidthRatio), 124, 158)
+      clamp(REFERENCE_IPD_MM / Math.max(0.36, ipdToWidthRatio), 116, 154)
     );
 
     const progress = clamp(this.samples / TARGET_FRONTAL_SAMPLES, 0, 1);

@@ -15,7 +15,14 @@ const GLB_HEADER_BYTES = 12;
 const CHUNK_HEADER_BYTES = 8;
 
 export type GlbValidationResult =
-  | { ok: true; byteLength: number; version: 2 }
+  | {
+      ok: true;
+      byteLength: number;
+      version: 2;
+      meshCount?: number;
+      materialCount?: number;
+      materialNames?: string[];
+    }
   | { ok: false; reason: string };
 
 function toBytes(input: ArrayBuffer | ArrayBufferView): Uint8Array {
@@ -25,7 +32,8 @@ function toBytes(input: ArrayBuffer | ArrayBufferView): Uint8Array {
 
 /**
  * Structural GLB validation: magic bytes, version 2, declared byte length,
- * length bounds, JSON first chunk and parseable JSON object root.
+ * length bounds, JSON first chunk, parseable JSON object root, and scene
+ * mesh/material sanity checks.
  */
 export function validateGlb(input: ArrayBuffer | ArrayBufferView): GlbValidationResult {
   const bytes = toBytes(input);
@@ -74,7 +82,37 @@ export function validateGlb(input: ArrayBuffer | ArrayBufferView): GlbValidation
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return { ok: false, reason: 'GLB JSON scene description must be an object.' };
   }
-  return { ok: true, byteLength: bytes.byteLength, version: 2 };
+  const doc = parsed as {
+    meshes?: Array<{ primitives?: unknown[] }>;
+    materials?: Array<{ name?: unknown }>;
+    accessors?: Array<{ min?: unknown[]; max?: unknown[] }>;
+  };
+  const meshes = Array.isArray(doc.meshes) ? doc.meshes : [];
+  const materials = Array.isArray(doc.materials) ? doc.materials : [];
+  // Reject malformed glTF docs that declare meshes with no geometry primitives.
+  if (Array.isArray(doc.meshes) && meshes.length === 0) {
+    return { ok: false, reason: 'GLB scene does not contain any 3D meshes.' };
+  }
+  for (const accessor of Array.isArray(doc.accessors) ? doc.accessors : []) {
+    if (Array.isArray(accessor.min) && accessor.min.some((v) => typeof v !== 'number' || !Number.isFinite(v))) {
+      return { ok: false, reason: 'GLB geometry contains non-finite vertex bounds.' };
+    }
+    if (Array.isArray(accessor.max) && accessor.max.some((v) => typeof v !== 'number' || !Number.isFinite(v))) {
+      return { ok: false, reason: 'GLB geometry contains non-finite vertex bounds.' };
+    }
+  }
+  const materialNames = materials
+    .map((m) => (typeof m?.name === 'string' ? m.name.trim() : ''))
+    .filter(Boolean);
+
+  return {
+    ok: true,
+    byteLength: bytes.byteLength,
+    version: 2,
+    ...(meshes.length > 0 ? { meshCount: meshes.length } : {}),
+    ...(materials.length > 0 ? { materialCount: materials.length } : {}),
+    ...(materialNames.length > 0 ? { materialNames } : {}),
+  };
 }
 
 export function isAllowedModel3dMime(value: string): boolean {

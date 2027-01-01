@@ -58,9 +58,13 @@ import { AdminConfirmDialog } from '@/components/admin/ui/AdminUI';
 import {
   apiAdminDeleteProductMedia,
   apiAdminReorderProductMedia,
+  apiAdminSaveProductModel3d,
   apiAdminUploadProductMedia,
+  apiAdminUploadProductModel3dReference,
   ApiClientError,
 } from '@/lib/api/client';
+import { MODEL3D_MIME_TYPE } from '@/lib/model3d/glb';
+import type { StagedModel3dBundle } from '@/components/admin/product-editor/Model3DStudioPanel';
 
 // Three.js + GLTFExporter stay out of the initial admin bundle; loaded only
 // when the product editor reaches the 3D studio section.
@@ -277,6 +281,7 @@ export function ProductEditorPageClient({
   const [isSaving, setIsSaving] = useState(false);
   const [savePhase, setSavePhase] = useState<'idle' | 'product' | 'uploads'>('idle');
   const [queued, setQueued] = useState<QueuedImage[]>([]);
+  const [stagedModel3d, setStagedModel3d] = useState<StagedModel3dBundle | null>(null);
   const [metaDrafts, setMetaDrafts] = useState<Record<string, MediaMetaDraft>>({});
   const [pendingPooledSwitch, setPendingPooledSwitch] = useState(false);
   const [confirmLeaveOpen, setConfirmLeaveOpen] = useState(false);
@@ -1241,12 +1246,72 @@ export function ProductEditorPageClient({
       );
     }
 
+    let modelUploadFailed = 0;
+    let modelUploaded = false;
+    let refUploaded = 0;
+    let refFailed = 0;
+
+    if (stagedModel3d && (createdThisRun || !product.model3d)) {
+      setSavePhase('uploads');
+      try {
+        const modelForm = new FormData();
+        const glbFile = new File([stagedModel3d.blob], stagedModel3d.fileName, {
+          type: MODEL3D_MIME_TYPE,
+        });
+        modelForm.append('file', glbFile);
+        modelForm.append('config', JSON.stringify(stagedModel3d.config));
+        modelForm.append('enabled', 'true');
+        const modelRes = await apiAdminSaveProductModel3d(product.id, modelForm);
+        product = modelRes.product;
+        syncProductIntoState(product);
+        modelUploaded = true;
+
+        for (const ref of stagedModel3d.referenceFiles) {
+          try {
+            const refForm = new FormData();
+            refForm.append('file', ref.file);
+            refForm.append('angle', ref.angle);
+            const refRes = await apiAdminUploadProductModel3dReference(product.id, refForm);
+            product = refRes.product;
+            syncProductIntoState(product);
+            refUploaded += 1;
+          } catch {
+            refFailed += 1;
+          }
+        }
+        setStagedModel3d(null);
+      } catch {
+        modelUploadFailed = 1;
+      }
+    }
+
+    if (modelUploadFailed > 0) {
+      setNotice(
+        'Product saved, but the staged 3D GLB could not be uploaded. Open the 3D Studio section to retry.'
+      );
+    } else if (refFailed > 0) {
+      setNotice(
+        `Product and 3D model saved (${refUploaded} reference photo${refUploaded === 1 ? '' : 's'} uploaded, ${refFailed} failed).`
+      );
+    } else if (modelUploaded && uploadFailures === 0 && metaFlushFailures === 0) {
+      showToast(
+        createdThisRun
+          ? `Saved ${product.name} with 3D model${refUploaded > 0 ? ` and ${refUploaded} reference photo${refUploaded === 1 ? '' : 's'}` : ''}`
+          : `Updated ${product.name} with 3D model`
+      );
+    }
+
     await refreshCatalog();
     setBaselineEpoch((epoch) => epoch + 1);
     setIsSaving(false);
     setSavePhase('idle');
 
-    if (createdThisRun && uploadFailures === 0 && metaFlushFailures === 0) {
+    if (
+      createdThisRun &&
+      uploadFailures === 0 &&
+      metaFlushFailures === 0 &&
+      modelUploadFailed === 0
+    ) {
       router.replace(`/admin/products/${encodeURIComponent(product.id)}`);
     }
   };
@@ -1805,6 +1870,15 @@ export function ProductEditorPageClient({
               <Model3DStudioPanel
                 product={savedProduct}
                 onProductUpdated={syncProductIntoState}
+                draftShape={shape || undefined}
+                draftSpecs={{
+                  frameWidthMm: parseOptionalNumber(frameWidthMm),
+                  lensWidthMm: parseOptionalNumber(lensWidthMm),
+                  lensHeightMm: parseOptionalNumber(lensHeightMm),
+                  bridgeWidthMm: parseOptionalNumber(bridgeWidthMm),
+                  templeLengthMm: parseOptionalNumber(templeLengthMm),
+                }}
+                onStagedExportChange={setStagedModel3d}
               />
             </EditorSectionCard>
 

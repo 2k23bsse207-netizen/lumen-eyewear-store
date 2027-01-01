@@ -13,12 +13,14 @@ import {
   buildTempleTipGeometry,
   buildWireBridgeGeometry,
   mirrorContour,
+  normalizeUnitNormals,
   offsetContour,
   scaleContour,
   unitLensContour,
   type Point2,
 } from '@/lib/eyewear3d/geometry';
 import {
+  GLASSES_GENERATOR_VERSION,
   resolveGlassesConfig,
   type FrameFinish,
   type GlassesConfigInput,
@@ -26,7 +28,7 @@ import {
   type ResolvedGlassesConfig,
 } from '@/lib/eyewear3d/types';
 
-export const GLASSES_MODEL_VERSION = 3;
+export const GLASSES_MODEL_VERSION = GLASSES_GENERATOR_VERSION;
 
 export type GlassesSide = 'Left' | 'Right';
 
@@ -86,6 +88,11 @@ const HINGE_Y_FACTOR: Record<GlassesFrameShape, number> = {
 // cheek halfway back.
 const TEMPLE_WRAP_RADIANS = THREE.MathUtils.degToRad(1);
 
+// Realistic eyewear ergonomics: 6.5° pantoscopic tilt (bottom rim angled
+// slightly closer to cheeks) and 4° face-form wrap (outer rims curving back).
+export const PANTOSCOPIC_TILT_RADIANS = THREE.MathUtils.degToRad(6.5);
+export const FRONT_WRAP_RADIANS = THREE.MathUtils.degToRad(4);
+
 export function lensOpacityForTransparency(transparency: number): number {
   // transparency 1 -> 0.16 (optically clear), transparency 0 -> 0.88 (opaque tint)
   return THREE.MathUtils.clamp(0.16 + (1 - transparency) * 0.72, 0.16, 0.88);
@@ -106,12 +113,12 @@ function configureFrameMaterial(
   const clear = transparency > 0.001;
   material.color.set(color);
   material.metalness = finish === 'metal' ? 0.95 : 0;
-  material.roughness = finish === 'matte' ? 0.68 : finish === 'metal' ? 0.28 : clear ? 0.1 : 0.22;
-  material.clearcoat = finish === 'gloss' ? 1 : finish === 'metal' ? 0.25 : 0.15;
+  material.roughness = finish === 'matte' ? 0.66 : finish === 'metal' ? 0.24 : clear ? 0.08 : 0.2;
+  material.clearcoat = finish === 'gloss' ? 1 : finish === 'metal' ? 0.3 : 0.15;
   material.clearcoatRoughness =
-    finish === 'gloss' ? (clear ? 0.04 : 0.06) : finish === 'metal' ? 0.3 : 0.6;
-  material.reflectivity = finish === 'matte' ? 0.45 : 0.78;
-  material.envMapIntensity = finish === 'metal' ? 1.35 : clear ? 1.45 : 1.05;
+    finish === 'gloss' ? (clear ? 0.03 : 0.06) : finish === 'metal' ? 0.26 : 0.58;
+  material.reflectivity = finish === 'matte' ? 0.45 : clear ? 0.86 : 0.78;
+  material.envMapIntensity = finish === 'metal' ? 1.4 : clear ? 1.5 : 1.05;
   material.transparent = clear;
   material.opacity = clear ? frameOpacityForTransparency(transparency) : 1;
   material.depthWrite = !clear;
@@ -189,10 +196,10 @@ function usesEndpieceWing(shape: GlassesFrameShape, finish: FrameFinish): boolea
 }
 
 function endpieceOverhangMm(shape: GlassesFrameShape, finish: FrameFinish): number {
-  if (finish === 'metal') return 3.2;
-  if (shape === 'cat-eye') return 6.2;
-  if (shape === 'rectangle') return 3.8;
-  if (shape === 'square') return 3.4;
+  if (finish === 'metal') return 2.4;
+  if (shape === 'cat-eye') return 3.6;
+  if (shape === 'rectangle') return 2.6;
+  if (shape === 'square') return 2.2;
   return 0;
 }
 
@@ -205,7 +212,8 @@ function buildBridgeMesh(
 ): THREE.Mesh {
   const { frameShape, frameFinish, lensWidthMm, lensHeightMm, bridgeWidthMm, frameThicknessMm } =
     config;
-  let yBridgeRel = lensHeightMm * BRIDGE_HEIGHT_FACTOR[frameShape];
+  const heightFactor = config.bridgeHeightRatio ?? BRIDGE_HEIGHT_FACTOR[frameShape];
+  let yBridgeRel = lensHeightMm * heightFactor;
   let noseBoundaryRel: number | null = null;
   for (let attempt = 0; attempt < 8 && noseBoundaryRel === null; attempt += 1) {
     noseBoundaryRel = boundaryXAtY(innerRightMm, yBridgeRel, 'min');
@@ -220,20 +228,31 @@ function buildBridgeMesh(
   const overlap = Math.min(2.8, Math.max(1.0, frameThicknessMm * 0.65));
   const halfSpan = Math.max(bridgeWidthMm * 0.28, noseEdgeX - overlap * 0.25);
 
+  const style = config.bridgeStyle ?? 'auto';
+  const useSaddle =
+    style === 'saddle' ||
+    style === 'keyhole' ||
+    (style === 'auto' && usesSaddleBridge(frameShape, frameFinish));
+
   let geometry: THREE.BufferGeometry;
-  if (usesSaddleBridge(frameShape, frameFinish)) {
+  if (useSaddle) {
+    const isKeyhole = style === 'keyhole';
     const topHeight =
       frameShape === 'rectangle'
         ? Math.max(3.6, frameThicknessMm * 1.1)
         : frameShape === 'cat-eye'
           ? Math.max(3.8, frameThicknessMm * 0.95)
           : Math.max(3.0, frameThicknessMm * 0.8);
-    const archHeight =
+    const defaultArch =
       frameShape === 'cat-eye'
         ? Math.max(7.2, lensHeightMm * 0.22)
         : frameShape === 'rectangle'
           ? Math.max(5.2, lensHeightMm * 0.16)
           : Math.max(5.6, lensHeightMm * 0.15);
+    const archHeight =
+      config.bridgeArchRatio !== undefined
+        ? Math.max(3.6, lensHeightMm * config.bridgeArchRatio)
+        : defaultArch;
     geometry = buildSaddleBridgeGeometry({
       halfSpan: Math.max(bridgeWidthMm * 0.35, noseEdgeX + frameThicknessMm * 0.4),
       yCenter: yBridgeRel,
@@ -241,12 +260,16 @@ function buildBridgeMesh(
       archHeight,
       depthMm: rimDepthMm * 0.94,
       shape: frameShape,
+      keyhole: isKeyhole,
     });
   } else {
-    const isMetal = frameFinish === 'metal';
-    const arch = isMetal
-      ? Math.max(2.0, lensHeightMm * 0.085)
-      : Math.max(1.6, lensHeightMm * 0.068);
+    const isMetal = frameFinish === 'metal' || style === 'wire' || style === 'double';
+    const arch =
+      config.bridgeArchRatio !== undefined
+        ? Math.max(1.2, lensHeightMm * config.bridgeArchRatio * 0.55)
+        : isMetal
+          ? Math.max(2.0, lensHeightMm * 0.085)
+          : Math.max(1.6, lensHeightMm * 0.068);
     const radius = isMetal
       ? Math.max(0.75, Math.min(frameThicknessMm * 0.4, 1.05))
       : Math.max(1.0, Math.min(frameThicknessMm * 0.42, 1.85));
@@ -272,6 +295,7 @@ function buildHingeAndTemple(
     rimOuterWorldX: number;
     wingOverhangMm: number;
     hingeY: number;
+    hingeZOffset: number;
     rimDepthMm: number;
   },
   materials: {
@@ -288,34 +312,35 @@ function buildHingeAndTemple(
   templeArm: THREE.Mesh;
   templeTip?: THREE.Mesh;
 } {
-  const { rimOuterWorldX, wingOverhangMm, hingeY, rimDepthMm } = metrics;
+  const { rimOuterWorldX, wingOverhangMm, hingeY, hingeZOffset, rimDepthMm } = metrics;
   const templeFinish = config.templeFinish ?? config.frameFinish;
   const isWireTemple = templeFinish === 'metal';
   const isMetal = isWireTemple || config.frameFinish === 'metal';
 
   // Hinge block starts inside/against the outer rim edge and extends behind
-  // the sculpted endpiece lug/wing so the rim, endpiece and hinge stay welded.
+  // the sculpted endpiece lug/wing so the rim, endpiece and hinge stay welded
+  // across pantoscopic tilt and face-form wrap.
   const blockHeight = isMetal ? 2.2 : 3.8;
-  const blockDepth = isMetal ? 1.8 : Math.min(2.8, rimDepthMm * 0.72);
-  const innerAnchorX = rimOuterWorldX - 0.6;
+  const blockDepth = isMetal ? 2.0 : Math.min(3.2, rimDepthMm * 0.78);
+  const innerAnchorX = rimOuterWorldX - 0.9;
   const outerAnchorX =
     wingOverhangMm > 0
-      ? rimOuterWorldX + Math.max(wingOverhangMm - 1.2, 1.0)
-      : rimOuterWorldX + (isMetal ? 1.6 : 2.0);
-  const blockWidth = Math.max(isMetal ? 2.0 : 3.0, outerAnchorX - innerAnchorX);
+      ? rimOuterWorldX + Math.max(wingOverhangMm - 0.9, 1.0)
+      : rimOuterWorldX + (isMetal ? 1.5 : 1.8);
+  const blockWidth = Math.max(isMetal ? 2.2 : 3.0, outerAnchorX - innerAnchorX);
   const blockCenterX = sign * (innerAnchorX + blockWidth / 2);
-  const blockCenterZ = -rimDepthMm / 2 + (isMetal ? 0.25 : 0.35);
+  const blockCenterZ = -rimDepthMm / 2 + hingeZOffset + (isMetal ? 0.25 : 0.35);
 
   const barrelRadius = isMetal ? 0.85 : 1.3;
   const barrelHeight = isMetal ? 2.9 : 4.4;
   const barrelX = sign * (innerAnchorX + blockWidth - (isMetal ? 0.15 : 0.35));
-  const barrelZ = -rimDepthMm / 2 - (isMetal ? 0.65 : 0.85);
+  const barrelZ = -rimDepthMm / 2 + hingeZOffset - (isMetal ? 0.65 : 0.85);
 
   const hingeGroup = new THREE.Group();
   hingeGroup.name = `Hinge_${side}`;
 
   const block = new THREE.Mesh(
-    new THREE.BoxGeometry(blockWidth, blockHeight, blockDepth),
+    normalizeUnitNormals(new THREE.BoxGeometry(blockWidth, blockHeight, blockDepth)),
     materials.hinge
   );
   block.name = `HingeBlock_${side}`;
@@ -323,7 +348,7 @@ function buildHingeAndTemple(
   hingeGroup.add(block);
 
   const barrel = new THREE.Mesh(
-    new THREE.CylinderGeometry(barrelRadius, barrelRadius, barrelHeight, 20),
+    normalizeUnitNormals(new THREE.CylinderGeometry(barrelRadius, barrelRadius, barrelHeight, 14)),
     materials.hinge
   );
   barrel.name = `HingeBarrel_${side}`;
@@ -340,6 +365,11 @@ function buildHingeAndTemple(
   templePivot.rotation.y = sign * TEMPLE_WRAP_RADIANS;
 
   const hasTipSleeve = Boolean(materials.tip);
+  const templeCurve = {
+    ...(config.templeDropMm !== undefined ? { earDropMm: config.templeDropMm } : {}),
+    ...(config.templeBowMm !== undefined ? { bowOutMm: config.templeBowMm } : {}),
+    ...(config.templeHookInMm !== undefined ? { hookInMm: config.templeHookInMm } : {}),
+  };
   const arm = new THREE.Mesh(
     buildTempleGeometry(
       config.templeLengthMm,
@@ -347,7 +377,7 @@ function buildHingeAndTemple(
       templeThickness,
       templeFinish,
       sign,
-      { sleevedTip: !hasTipSleeve }
+      { sleevedTip: !hasTipSleeve, ...templeCurve }
     ),
     materials.temple
   );
@@ -357,10 +387,18 @@ function buildHingeAndTemple(
   let templeTip: THREE.Mesh | undefined;
   if (materials.tip) {
     templeTip = new THREE.Mesh(
-      buildTempleTipGeometry(config.templeLengthMm, config.lensHeightMm, templeThickness, sign),
+      buildTempleTipGeometry(
+        config.templeLengthMm,
+        config.lensHeightMm,
+        templeThickness,
+        sign,
+        0.68,
+        templeCurve
+      ),
       materials.tip
     );
     templeTip.name = `TempleTip_${side}`;
+    templeTip.renderOrder = config.templeTipTransparency > 0.001 ? 2 : 0;
     templePivot.add(templeTip);
   }
 
@@ -400,7 +438,7 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
   const rimBevelMm = Math.min(0.48, rimDepthMm * 0.22);
   const lensOpacity = lensOpacityForTransparency(config.lensTransparency);
 
-  const unitRight = unitLensContour(frameShape);
+  const unitRight = unitLensContour(frameShape, config.lensContour);
   const unitLeft = mirrorContour(unitRight);
   const innerRightMm = scaleContour(unitRight, lensWidthMm / 2, lensHeightMm / 2);
   const innerLeftMm = scaleContour(unitLeft, lensWidthMm / 2, lensHeightMm / 2);
@@ -414,9 +452,7 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
   const templeFinish = config.templeFinish ?? config.frameFinish;
   const templeColor = config.templeColor ?? config.frameColor;
   const sameTempleMaterial =
-    templeColor === config.frameColor &&
-    templeFinish === config.frameFinish &&
-    config.frameTransparency === 0;
+    templeColor === config.frameColor && templeFinish === config.frameFinish;
   const templeMaterial = sameTempleMaterial
     ? frameMaterial
     : createFrameMaterial(templeColor, templeFinish, 'FrameTemple');
@@ -443,26 +479,35 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
   const frontFrame = new THREE.Group();
   frontFrame.name = 'FrontFrame';
   frontFrame.scale.x = frameScaleX;
+  frontFrame.rotation.x = PANTOSCOPIC_TILT_RADIANS;
   group.add(frontFrame);
 
+  const isTranslucentFrame = config.frameTransparency > 0.001;
   const rims = {} as Record<GlassesSide, THREE.Mesh>;
   const lenses = {} as Record<GlassesSide, THREE.Mesh>;
 
   for (const { side, sign } of SIDES) {
     const contour = side === 'Right' ? innerRightMm : innerLeftMm;
+    const eyeYaw = sign * FRONT_WRAP_RADIANS;
 
     const rim = new THREE.Mesh(
-      buildRimGeometry(contour, frameThicknessMm, rimDepthMm),
+      buildRimGeometry(contour, frameThicknessMm, rimDepthMm, {
+        variableThickness: !isMetal,
+        sideSign: sign,
+      }),
       frameMaterial
     );
     rim.name = `Rim_${side}`;
     rim.position.set(sign * lensCenterX, 0, 0);
+    rim.rotation.y = eyeYaw;
+    rim.renderOrder = isTranslucentFrame ? 1 : 0;
     frontFrame.add(rim);
     rims[side] = rim;
 
     const lens = new THREE.Mesh(buildLensGeometry(contour), lensMaterial);
     lens.name = `Lens_${side}`;
     lens.position.set(sign * lensCenterX, 0, 0);
+    lens.rotation.y = eyeYaw;
     lens.renderOrder = 2;
     frontFrame.add(lens);
     lenses[side] = lens;
@@ -471,9 +516,12 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
   const bridge = buildBridgeMesh(innerRightMm, config, lensCenterX, rimDepthMm, frameMaterial);
   frontFrame.add(bridge);
 
-  // Pilot aviator signature double brow bar connecting the upper inner rims.
+  // Pilot aviator / explicit double-bridge signature upper brow bar.
   let browBar: THREE.Mesh | undefined;
-  if (frameShape === 'aviator') {
+  const hasDoubleBrowBar =
+    config.bridgeStyle === 'double' ||
+    ((config.bridgeStyle === undefined || config.bridgeStyle === 'auto') && frameShape === 'aviator');
+  if (hasDoubleBrowBar) {
     const yBar = lensHeightMm * 0.44;
     const outerRightForBar = offsetContour(innerRightMm, frameThicknessMm);
     const innerTopX = boundaryXAtY(outerRightForBar, yBar, 'min');
@@ -501,7 +549,7 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
   // anchor tightly onto the outer rim boundary.
   const outerRightMm = offsetContour(innerRightMm, frameThicknessMm);
 
-  let hingeY = lensHeightMm * HINGE_Y_FACTOR[frameShape];
+  let hingeY = lensHeightMm * (config.hingeHeightRatio ?? HINGE_Y_FACTOR[frameShape]);
   let outerBoundaryRel: number | null = null;
   for (let attempt = 0; attempt < 8 && outerBoundaryRel === null; attempt += 1) {
     outerBoundaryRel = boundaryXAtY(outerRightMm, hingeY, 'max');
@@ -519,6 +567,8 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
   const endpieces = hasWing ? ({} as Record<GlassesSide, THREE.Mesh>) : undefined;
 
   if (hasWing && endpieces) {
+    const sharedRivetGeo = normalizeUnitNormals(new THREE.CylinderGeometry(0.42, 0.42, 0.45, 10));
+    const sharedPinGeo = normalizeUnitNormals(new THREE.BoxGeometry(3.8, 1.35, 0.65));
     for (const { side, sign } of SIDES) {
       const wing = new THREE.Mesh(
         buildEndpieceWingGeometry({
@@ -531,12 +581,12 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
         frameMaterial
       );
       wing.name = `Endpiece_${side}`;
-      const wingX =
-        sign *
-        (lensCenterX +
-          (frameShape === 'rectangle' || frameShape === 'square'
-            ? lensWidthMm / 2 + frameThicknessMm - 0.15
-            : outerBoundaryRel));
+      const wingRelX =
+        frameShape === 'rectangle' || frameShape === 'square'
+          ? lensWidthMm / 2 + frameThicknessMm - 0.15
+          : outerBoundaryRel;
+      const wingX = sign * (lensCenterX + wingRelX);
+      const wingZ = -wingRelX * Math.sin(FRONT_WRAP_RADIANS);
       const wingY =
         frameShape === 'cat-eye'
           ? lensHeightMm * 0.28
@@ -545,23 +595,31 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
             : frameShape === 'square'
               ? lensHeightMm * 0.2
               : hingeY;
-      wing.position.set(wingX, wingY, 0);
+      wing.position.set(wingX, wingY, wingZ);
+      wing.rotation.y = sign * FRONT_WRAP_RADIANS;
+      wing.renderOrder = isTranslucentFrame ? 1 : 0;
       frontFrame.add(wing);
       endpieces[side] = wing;
+
+      // Embedded silver hinge core pin visible through crystal/translucent lugs.
+      if (!isMetal && config.frameTransparency > 0.15) {
+        const corePin = new THREE.Mesh(sharedPinGeo, hingeMaterial);
+        corePin.name = `HingePin_${side}`;
+        corePin.position.set(wingX + sign * 1.15, hingeY, wingZ - 0.1);
+        corePin.rotation.y = sign * FRONT_WRAP_RADIANS;
+        frontFrame.add(corePin);
+      }
 
       // Subtle dual silver rivet pins on acetate wayfarer/cat-eye lugs.
       if (!isMetal && (frameShape === 'rectangle' || frameShape === 'cat-eye')) {
         for (const offset of [-0.95, 0.95]) {
-          const rivet = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.42, 0.42, 0.45, 12),
-            hingeMaterial
-          );
+          const rivet = new THREE.Mesh(sharedRivetGeo, hingeMaterial);
           rivet.rotation.x = Math.PI / 2;
           rivet.name = `Rivet_${side}_${offset < 0 ? 'A' : 'B'}`;
           rivet.position.set(
-            wingX + sign * (frameShape === 'cat-eye' ? 2.6 + offset * 0.7 : 1.7 + offset * 0.65),
-            wingY + (frameShape === 'cat-eye' ? 5.6 : 1.6),
-            rimDepthMm / 2 + 0.05
+            wingX + sign * (frameShape === 'cat-eye' ? 1.8 + offset * 0.55 : 1.35 + offset * 0.55),
+            wingY + (frameShape === 'cat-eye' ? 5.2 : 1.4),
+            wingZ + rimDepthMm / 2 + 0.06
           );
           frontFrame.add(rivet);
         }
@@ -616,7 +674,12 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
     }
   }
 
-  const rimOuterWorldX = (lensCenterX + outerBoundaryRel) * frameScaleX;
+  // Hinge Z follows both the pantoscopic tilt at hingeY and the outer-rim wrap pullback.
+  const hingeWrapZ = -outerBoundaryRel * Math.sin(FRONT_WRAP_RADIANS);
+  const hingeTiltZ = hingeY * Math.sin(PANTOSCOPIC_TILT_RADIANS);
+  const hingeZOffset = hingeWrapZ + hingeTiltZ;
+  const hingeWorldY = hingeY * Math.cos(PANTOSCOPIC_TILT_RADIANS);
+  const rimOuterWorldX = (lensCenterX + outerBoundaryRel * Math.cos(FRONT_WRAP_RADIANS)) * frameScaleX;
 
   const hinges = {} as GlassesModelParts['hinges'];
   const temples = {} as GlassesModelParts['temples'];
@@ -629,7 +692,8 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
       {
         rimOuterWorldX,
         wingOverhangMm: wingOverhangMm * frameScaleX,
-        hingeY,
+        hingeY: hingeWorldY,
+        hingeZOffset,
         rimDepthMm,
       },
       {
@@ -694,6 +758,7 @@ export function applyGlassesAppearance(
 ): GlassesModel {
   const current = model.config;
   const next = resolveGlassesConfig({
+    ...current,
     ...input,
     frameShape: input.frameShape ?? current.frameShape,
     frameWidthMm: input.frameWidthMm ?? current.frameWidthMm,
@@ -703,6 +768,8 @@ export function applyGlassesAppearance(
     templeLengthMm: input.templeLengthMm ?? current.templeLengthMm,
     frameThicknessMm: input.frameThicknessMm ?? current.frameThicknessMm,
   });
+  const contourChanged =
+    JSON.stringify(next.lensContour ?? null) !== JSON.stringify(current.lensContour ?? null);
   if (
     next.frameShape !== current.frameShape ||
     next.frameWidthMm !== current.frameWidthMm ||
@@ -710,7 +777,15 @@ export function applyGlassesAppearance(
     next.lensHeightMm !== current.lensHeightMm ||
     next.bridgeWidthMm !== current.bridgeWidthMm ||
     next.templeLengthMm !== current.templeLengthMm ||
-    next.frameThicknessMm !== current.frameThicknessMm
+    next.frameThicknessMm !== current.frameThicknessMm ||
+    next.bridgeStyle !== current.bridgeStyle ||
+    next.bridgeHeightRatio !== current.bridgeHeightRatio ||
+    next.bridgeArchRatio !== current.bridgeArchRatio ||
+    next.hingeHeightRatio !== current.hingeHeightRatio ||
+    next.templeDropMm !== current.templeDropMm ||
+    next.templeBowMm !== current.templeBowMm ||
+    next.templeHookInMm !== current.templeHookInMm ||
+    contourChanged
   ) {
     throw new Error('applyGlassesAppearance requires matching geometry; rebuild the model instead.');
   }

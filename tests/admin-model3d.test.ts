@@ -47,7 +47,7 @@ import {
   MODEL3D_MIME_TYPE,
 } from '@/lib/model3d/glb';
 import { getStudioDefaultConfig } from '@/lib/eyewear3d/studio';
-import { resolveGlassesConfig } from '@/lib/eyewear3d/types';
+import { GLASSES_GENERATOR_VERSION, resolveGlassesConfig } from '@/lib/eyewear3d/types';
 import {
   ProductModel3dSchema,
   type StoredModel3dAsset,
@@ -955,7 +955,7 @@ describe('Admin Model3D: save, replace, toggle & delete lifecycle', () => {
     assert.equal(model.enabled, true);
     assert.equal(model.shape, 'aviator');
     assert.equal(model.modelVersion, 1);
-    assert.equal(model.generatorVersion, 1);
+    assert.equal(model.generatorVersion, GLASSES_GENERATOR_VERSION);
     assert.equal(model.config.frameShape, 'aviator');
     assert.equal(model.config.frameColor, '#054a50');
     assert.equal(model.config.lensTint, '#2f5d4e');

@@ -228,10 +228,14 @@ describe('Model3D: studio config helpers and appearance updates', () => {
       studioGeometrySignature({
         ...base,
         frameColor: '#123456',
-        frameFinish: 'metal',
+        frameFinish: 'matte',
         lensTint: '#abcdef',
         lensTransparency: 0.2,
       }),
+      signature
+    );
+    assert.notEqual(
+      studioGeometrySignature({ ...base, frameFinish: 'metal' }),
       signature
     );
     assert.notEqual(
@@ -321,7 +325,7 @@ describe('Model3D: studio config helpers and appearance updates', () => {
       assert.equal(`#${frameMaterial.color.getHexString()}`, '#112233');
       assert.equal(frameMaterial.name, 'Frame_matte');
       assert.equal(frameMaterial.metalness, 0);
-      assert.equal(frameMaterial.roughness, 0.68);
+      assert.equal(frameMaterial.roughness, 0.66);
       assert.equal(frameMaterial.clearcoat, 0.15);
       assert.equal(lensMaterial.name, 'Lens_Tinted');
       assert.equal(lensMaterial.transparent, true);
@@ -341,10 +345,10 @@ describe('Model3D: studio config helpers and appearance updates', () => {
       assert.equal(`#${frameMaterial.color.getHexString()}`, '#445566');
       assert.equal(frameMaterial.name, 'Frame_metal');
       assert.equal(frameMaterial.metalness, 0.95);
-      assert.equal(frameMaterial.roughness, 0.28);
-      assert.equal(frameMaterial.clearcoat, 0.25);
+      assert.equal(frameMaterial.roughness, 0.24);
+      assert.equal(frameMaterial.clearcoat, 0.3);
       assert.ok(
-        Math.abs(frameMaterial.clearcoatRoughness - 0.3) < 1e-9
+        Math.abs(frameMaterial.clearcoatRoughness - 0.26) < 1e-9
       );
       assert.equal(`#${lensMaterial.color.getHexString()}`, '#778899');
       assert.ok(
@@ -404,11 +408,15 @@ describe('Model3D: client GLB export and reload verification', () => {
         assert.equal(view.getUint32(0, true), 0x46546c67);
         assert.equal(view.getUint32(4, true), 2);
         assert.equal(view.getUint32(8, true), exported.buffer.byteLength);
-        assert.deepEqual(validateGlb(exported.buffer), {
-          ok: true,
-          byteLength: exported.buffer.byteLength,
-          version: 2,
-        });
+        const validation = validateGlb(exported.buffer);
+        assert.equal(validation.ok, true);
+        if (validation.ok) {
+          assert.equal(validation.byteLength, exported.buffer.byteLength);
+          assert.equal(validation.version, 2);
+          assert.ok((validation.meshCount ?? 0) >= 11);
+          assert.ok((validation.materialCount ?? 0) >= 2);
+          assert.ok(validation.materialNames?.some((name) => name.startsWith('Frame_')));
+        }
 
         const first = exported.verification;
         assert.equal(first.valid, true);
@@ -422,7 +430,7 @@ describe('Model3D: client GLB export and reload verification', () => {
         if (config.frameFinish === 'metal') {
           assert.ok(Math.abs((frame!.metalness ?? 0) - 0.95) < 0.01);
         } else {
-          assert.ok(Math.abs((frame!.roughness ?? 1) - 0.22) < 0.01);
+          assert.ok(Math.abs((frame!.roughness ?? 1) - 0.2) < 0.01);
         }
         const lens = first.materials.find((m) => m.name === 'Lens_Tinted');
         assert.ok(lens, `${shape} GLB must carry the tinted lens material`);

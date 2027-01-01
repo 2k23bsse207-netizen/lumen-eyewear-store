@@ -31,10 +31,22 @@ export class TryOnRenderer {
   private readonly occluderMaterial: THREE.MeshBasicMaterial;
   private readonly headOccluderGeo: THREE.SphereGeometry;
   private readonly noseOccluderGeo: THREE.CylinderGeometry;
+  private readonly headMesh: THREE.Mesh;
+  private readonly noseMesh: THREE.Mesh;
   private readonly envTarget: THREE.WebGLRenderTarget;
   private currentObject: THREE.Object3D | null = null;
   private cameraZ = 800;
+  private contextLost = false;
   private disposed = false;
+
+  private readonly onContextLost = (event: Event) => {
+    event.preventDefault();
+    this.contextLost = true;
+  };
+
+  private readonly onContextRestored = () => {
+    this.contextLost = false;
+  };
 
   constructor(canvas: HTMLCanvasElement) {
     this.renderer = new THREE.WebGLRenderer({
@@ -92,34 +104,76 @@ export class TryOnRenderer {
     // Head cranium/cheek ellipsoid (in model mm space; scaled automatically with pivot.scale!).
     // Center sits ~82 mm behind the bridge plane, half-width ~66 mm (narrower than
     // 138-144 mm frames so temples wrap cleanly along the outside before hooking in).
-    this.headOccluderGeo = new THREE.SphereGeometry(1, 28, 20);
-    const headMesh = new THREE.Mesh(this.headOccluderGeo, this.occluderMaterial);
-    headMesh.position.set(0, -10, -82);
-    headMesh.scale.set(65, 92, 74);
-    headMesh.renderOrder = -2;
-    this.occluderGroup.add(headMesh);
+    this.headOccluderGeo = new THREE.SphereGeometry(1, 24, 16);
+    this.headMesh = new THREE.Mesh(this.headOccluderGeo, this.occluderMaterial);
+    this.headMesh.position.set(0, -10, -82);
+    this.headMesh.scale.set(65, 92, 74);
+    this.headMesh.renderOrder = -2;
+    this.occluderGroup.add(this.headMesh);
 
     // Upper cheek / side-face mask right behind the nose bridge plane so the
     // rear rim edge and far temple clip realistically on strong yaw turns.
-    this.noseOccluderGeo = new THREE.CylinderGeometry(8.5, 11.5, 42, 16);
-    const noseMesh = new THREE.Mesh(this.noseOccluderGeo, this.occluderMaterial);
-    noseMesh.position.set(0, -14, -9);
-    noseMesh.rotation.x = THREE.MathUtils.degToRad(16);
-    noseMesh.renderOrder = -1;
-    this.occluderGroup.add(noseMesh);
+    this.noseOccluderGeo = new THREE.CylinderGeometry(8.5, 11.5, 42, 14);
+    this.noseMesh = new THREE.Mesh(this.noseOccluderGeo, this.occluderMaterial);
+    this.noseMesh.position.set(0, -14, -9);
+    this.noseMesh.rotation.x = THREE.MathUtils.degToRad(16);
+    this.noseMesh.renderOrder = -1;
+    this.occluderGroup.add(this.noseMesh);
 
     this.pivot.add(this.occluderGroup);
     this.scene.add(this.pivot);
+    canvas.addEventListener('webglcontextlost', this.onContextLost);
+    canvas.addEventListener('webglcontextrestored', this.onContextRestored);
     activeRendererByCanvas.set(canvas, this);
+  }
+
+  /**
+   * Adapts the depth-only face and nose occluder ellipsoid to the wearer's
+   * measured face proportions so temples disappear behind the side of the head
+   * accurately for narrow, average, and wide faces.
+   */
+  setHeadProfile(profile: {
+    estimatedFaceWidthMm?: number;
+    widthToHeightRatio?: number;
+    jawToWidthRatio?: number;
+    foreheadToWidthRatio?: number;
+  }): void {
+    if (this.disposed) return;
+    const widthMm =
+      typeof profile.estimatedFaceWidthMm === 'number' && Number.isFinite(profile.estimatedFaceWidthMm)
+        ? Math.max(112, Math.min(160, profile.estimatedFaceWidthMm))
+        : 130;
+    const whRatio =
+      typeof profile.widthToHeightRatio === 'number' && Number.isFinite(profile.widthToHeightRatio)
+        ? Math.max(0.6, Math.min(0.95, profile.widthToHeightRatio))
+        : 0.72;
+    const jawRatio =
+      typeof profile.jawToWidthRatio === 'number' && Number.isFinite(profile.jawToWidthRatio)
+        ? Math.max(0.65, Math.min(0.95, profile.jawToWidthRatio))
+        : 0.78;
+
+    const halfWidth = widthMm * 0.5;
+    // Slightly narrower than outer cheekbone width so temple shafts glide past
+    // cleanly before tucking behind the ear.
+    const headRx = Math.max(54, Math.min(76, halfWidth * 0.96));
+    const headRy = Math.max(76, Math.min(108, headRx / whRatio));
+    const headRz = Math.max(64, Math.min(86, headRx * 1.12));
+    this.headMesh.scale.set(headRx, headRy, headRz);
+    this.headMesh.position.set(0, -10 * (headRy / 92), -82 * (headRz / 74));
+
+    const noseWidthScale = Math.max(0.84, Math.min(1.2, (widthMm / 130) * (0.9 + (jawRatio - 0.78) * 0.4)));
+    this.noseMesh.scale.set(noseWidthScale, 1, noseWidthScale);
   }
 
   resize(width: number, height: number): void {
     if (this.disposed) return;
     const safeWidth = Math.max(1, Math.round(width));
     const safeHeight = Math.max(1, Math.round(height));
+    const vw = typeof window !== 'undefined' ? window.innerWidth : safeWidth;
+    const dprCap = vw < 768 ? 1.5 : 2;
     const dpr = Math.min(
       typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
-      2
+      dprCap
     );
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(safeWidth, safeHeight, false);
@@ -148,9 +202,9 @@ export class TryOnRenderer {
       disposeViewerObject(this.currentObject);
     }
     this.currentObject = object;
-    // Slight forward offset (+3.5 mm in model space) seats the rear nose bridge
-    // and pads directly against the nasal skin instead of cutting into the face.
-    this.holder.position.set(-centerX, -centerY, 3.5);
+    // Forward offset (+4.0 mm in model space) seats the rear nose bridge
+    // and pads cleanly against the nasal skin across pantoscopic tilt.
+    this.holder.position.set(-centerX, -centerY, 4.0);
     this.holder.clear();
     this.holder.add(object);
   }
@@ -197,7 +251,7 @@ export class TryOnRenderer {
   }
 
   render(): void {
-    if (this.disposed) return;
+    if (this.disposed || this.contextLost) return;
     if (!this.pivot.visible) {
       this.renderer.clear();
       return;
@@ -213,8 +267,10 @@ export class TryOnRenderer {
     this.noseOccluderGeo.dispose();
     this.occluderMaterial.dispose();
     this.envTarget.dispose();
-    this.renderer.dispose();
     const canvas = this.renderer.domElement;
+    canvas.removeEventListener('webglcontextlost', this.onContextLost);
+    canvas.removeEventListener('webglcontextrestored', this.onContextRestored);
+    this.renderer.dispose();
     if (activeRendererByCanvas.get(canvas) === this) {
       activeRendererByCanvas.delete(canvas);
     }

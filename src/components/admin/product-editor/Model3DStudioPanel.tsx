@@ -38,8 +38,13 @@ import type {
   ProductModel3d,
 } from '@/types/eyewear';
 import {
+  BRIDGE_STYLES,
   FRAME_FINISHES,
+  GLASSES_CONFIG_LIMITS,
   GLASSES_FRAME_SHAPES,
+  GLASSES_GENERATOR_VERSION,
+  type BridgeStyle,
+  type ContourPoint,
   type FrameFinish,
   type GlassesConfigInput,
   type GlassesFrameShape,
@@ -54,10 +59,15 @@ import {
 import {
   applyStudioConfigPatch,
   getFeasibleFrameWidthRange,
+  getStudioConfigFromSpecs,
   getStudioDefaultConfig,
   studioGeometrySignature,
 } from '@/lib/eyewear3d/studio';
 import { exportGlassesGlb, type GlbReloadVerification } from '@/lib/eyewear3d/export';
+import type { MultiViewExtractionResult } from '@/lib/eyewear3d/referenceExtractor';
+import ReferenceGuidedTracer, {
+  type ReferenceSlotMap,
+} from '@/components/admin/product-editor/ReferenceGuidedTracer';
 import {
   MAX_MODEL3D_REFERENCE_IMAGES,
   MODEL3D_MIME_TYPE,
@@ -77,12 +87,30 @@ import {
   apiAdminUploadProductModel3dReference,
 } from '@/lib/api/client';
 
-type StudioView = 'front' | 'side' | 'three-quarter';
+type StudioView = 'front' | 'left' | 'right' | 'top' | 'three-quarter';
 type Scope = 'product' | string;
+
+export interface StagedModel3dBundle {
+  blob: Blob;
+  fileName: string;
+  config: ResolvedGlassesConfig;
+  referenceFiles: Array<{ file: File; angle: EyewearImageAngle }>;
+}
+
+interface DraftProductSpecs {
+  frameWidthMm?: number;
+  lensWidthMm?: number;
+  lensHeightMm?: number;
+  bridgeWidthMm?: number;
+  templeLengthMm?: number;
+}
 
 interface Model3DStudioPanelProps {
   product: EyewearProduct | null;
   onProductUpdated: (product: EyewearProduct) => void;
+  draftShape?: string;
+  draftSpecs?: DraftProductSpecs;
+  onStagedExportChange?: (bundle: StagedModel3dBundle | null) => void;
 }
 
 interface ReviewExport {
@@ -94,9 +122,19 @@ interface ReviewExport {
 
 const VIEW_OPTIONS: ReadonlyArray<{ id: StudioView; label: string }> = [
   { id: 'front', label: 'Front' },
-  { id: 'side', label: 'Side' },
-  { id: 'three-quarter', label: 'Three-quarter' },
+  { id: 'left', label: 'Left' },
+  { id: 'right', label: 'Right' },
+  { id: 'top', label: 'Top' },
+  { id: 'three-quarter', label: '3/4' },
 ];
+
+const BRIDGE_STYLE_LABELS: Record<BridgeStyle, string> = {
+  auto: 'Auto',
+  saddle: 'Saddle',
+  keyhole: 'Keyhole',
+  wire: 'Wire',
+  double: 'Double',
+};
 
 const SHAPE_LABELS: Record<GlassesFrameShape, string> = {
   round: 'Round',
@@ -195,6 +233,7 @@ interface PreviewEngine {
   controls: OrbitControls;
   ground: THREE.Mesh;
   applyView: (view: StudioView) => void;
+  requestRender: () => void;
 }
 
 interface StudioPreviewProps {
@@ -231,13 +270,20 @@ function StudioPreview({ config, view, modelRef, onError }: StudioPreviewProps) 
       return;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const getCappedDpr = () => {
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+      const cap = vw < 768 ? 1.5 : 2;
+      return Math.min(window.devicePixelRatio || 1, cap);
+    };
+
+    renderer.setPixelRatio(getCappedDpr());
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
+    renderer.shadowMap.autoUpdate = false;
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
     renderer.domElement.style.display = 'block';
@@ -263,7 +309,7 @@ function StudioPreview({ config, view, modelRef, onError }: StudioPreviewProps) 
     const keyLight = new THREE.DirectionalLight('#ffffff', 2.3);
     keyLight.position.set(110, 170, 130);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.mapSize.set(512, 512);
     keyLight.shadow.camera.near = 10;
     keyLight.shadow.camera.far = 650;
     keyLight.shadow.camera.left = -180;
@@ -301,14 +347,46 @@ function StudioPreview({ config, view, modelRef, onError }: StudioPreviewProps) 
     controls.target.set(0, -2, -55);
 
     const viewDirections: Record<StudioView, THREE.Vector3> = {
-      front: new THREE.Vector3(0, 0.06, 1).normalize(),
-      side: new THREE.Vector3(1, 0.06, 0.02).normalize(),
+      front: new THREE.Vector3(0, 0.02, 1).normalize(),
+      left: new THREE.Vector3(-1, 0.02, 0).normalize(),
+      right: new THREE.Vector3(1, 0.02, 0).normalize(),
+      top: new THREE.Vector3(0, 1, 0.04).normalize(),
       'three-quarter': new THREE.Vector3(0.58, 0.34, 0.74).normalize(),
     };
     const viewBaseDistances: Record<StudioView, number> = {
-      front: 305,
-      side: 315,
+      front: 295,
+      left: 315,
+      right: 315,
+      top: 325,
       'three-quarter': 330,
+    };
+
+    let raf = 0;
+    let renderScheduled = false;
+    let contextLost = false;
+    const prevPos = new THREE.Vector3();
+    const prevQuat = new THREE.Quaternion();
+
+    const drawFrame = () => {
+      renderScheduled = false;
+      raf = 0;
+      if (contextLost) return;
+      prevPos.copy(camera.position);
+      prevQuat.copy(camera.quaternion);
+      controls.update();
+      renderer.render(scene, camera);
+      const moved =
+        camera.position.distanceToSquared(prevPos) > 1e-6 ||
+        1 - Math.abs(camera.quaternion.dot(prevQuat)) > 1e-7;
+      if (controls.enableDamping && moved) {
+        requestRender();
+      }
+    };
+
+    const requestRender = () => {
+      if (renderScheduled || contextLost) return;
+      renderScheduled = true;
+      raf = requestAnimationFrame(drawFrame);
     };
 
     const applyView = (nextView: StudioView) => {
@@ -326,34 +404,56 @@ function StudioPreview({ config, view, modelRef, onError }: StudioPreviewProps) 
         .addScaledVector(viewDirections[nextView], distance);
       camera.lookAt(target);
       controls.update();
+      requestRender();
     };
+
+    const handleControlsChange = () => {
+      requestRender();
+    };
+    controls.addEventListener('change', handleControlsChange);
+
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      contextLost = true;
+      cancelAnimationFrame(raf);
+      raf = 0;
+      renderScheduled = false;
+      onErrorRef.current(
+        'The 3D studio graphics context was interrupted. Re-open this panel or refresh to restore.'
+      );
+    };
+    const handleContextRestored = () => {
+      contextLost = false;
+      renderer.shadowMap.needsUpdate = true;
+      requestRender();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
     const resize = () => {
       const width = container.clientWidth || 1;
       const height = container.clientHeight || 1;
+      renderer.setPixelRatio(getCappedDpr());
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
+      requestRender();
     };
     const resizeObserver = new ResizeObserver(() => {
       resize();
     });
     resizeObserver.observe(container);
     resize();
+    requestRender();
 
-    let raf = 0;
-    const renderLoop = () => {
-      controls.update();
-      renderer.render(scene, camera);
-      raf = requestAnimationFrame(renderLoop);
-    };
-    raf = requestAnimationFrame(renderLoop);
-
-    engineRef.current = { scene, camera, controls, ground, applyView };
+    engineRef.current = { scene, camera, controls, ground, applyView, requestRender };
 
     return () => {
       cancelAnimationFrame(raf);
       resizeObserver.disconnect();
+      controls.removeEventListener('change', handleControlsChange);
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       const model = currentModelRef.current;
       if (model) {
         scene.remove(model.group);
@@ -408,6 +508,7 @@ function StudioPreview({ config, view, modelRef, onError }: StudioPreviewProps) 
         applyGlassesAppearance(existing, config);
         modelRef.current = existing;
       }
+      engine.requestRender();
       setReady((prev) => (prev ? prev : true));
     } catch (error) {
       setReady(false);
@@ -423,7 +524,7 @@ function StudioPreview({ config, view, modelRef, onError }: StudioPreviewProps) 
     <div ref={containerRef} className="relative h-full w-full">
       {!ready && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-          <span className="inline-flex items-center gap-2 rounded-full bg-white/85 px-3 py-1.5 text-[11px] font-semibold text-[#054A50] shadow-sm backdrop-blur">
+          <span className="inline-flex items-center gap-2 rounded-full bg-white/95 px-3 py-1.5 text-[11px] font-semibold text-[#054A50] shadow-sm">
             <Loader2 className="h-3.5 w-3.5 animate-spin" />
             Preparing studio preview…
           </span>
@@ -529,20 +630,34 @@ function ControlGroup({
 export default function Model3DStudioPanel({
   product,
   onProductUpdated,
+  draftShape,
+  draftSpecs,
+  onStagedExportChange,
 }: Model3DStudioPanelProps) {
   const modelRef = useRef<GlassesModel | null>(null);
   const uploadInputRef = useRef<HTMLInputElement | null>(null);
   const uploadInputId = useId();
 
-  const initialShape = productStudioShape(product?.shape);
+  const initialShape = productStudioShape(product?.shape ?? draftShape);
   const [scope, setScope] = useState<Scope>('product');
   const [config, setConfig] = useState<ResolvedGlassesConfig>(() =>
-    getStudioDefaultConfig(initialShape)
+    getStudioConfigFromSpecs(initialShape, product?.specifications ?? draftSpecs)
   );
   const [view, setView] = useState<StudioView>('three-quarter');
   const [configError, setConfigError] = useState<string | null>(null);
   const [configNote, setConfigNote] = useState<string | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
+
+  // Reference-guided modelling state (works before and after saving product).
+  const [tracerSlots, setTracerSlots] = useState<ReferenceSlotMap>({});
+  const [overlayEnabled, setOverlayEnabled] = useState(false);
+  const [overlayOpacity, setOverlayOpacity] = useState(0.42);
+  const [extractedFrameBox, setExtractedFrameBox] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
 
   const [exported, setExported] = useState<ReviewExport | null>(null);
   const [exportState, setExportState] = useState<'idle' | 'exporting' | 'review' | 'saving'>(
@@ -679,11 +794,43 @@ export default function Model3DStudioPanel({
     setExportError(null);
     setExportState((prev) => (prev === 'saving' ? prev : 'idle'));
     setSaveProgress(0);
+    onStagedExportChange?.(null);
   };
 
-  const updateConfig = (patch: GlassesConfigInput) => {
+  // Notify parent editor whenever an approved GLB is ready for automatic upload on create/save.
+  useEffect(() => {
+    if (!onStagedExportChange) return;
+    if (exported && reviewCurrent && scope === 'product') {
+      const referenceFiles: Array<{ file: File; angle: EyewearImageAngle }> = [];
+      if (tracerSlots.front?.file) {
+        referenceFiles.push({ file: tracerSlots.front.file, angle: 'front' });
+      }
+      if (tracerSlots.left?.file) {
+        referenceFiles.push({ file: tracerSlots.left.file, angle: 'side' });
+      }
+      if (tracerSlots.right?.file) {
+        referenceFiles.push({ file: tracerSlots.right.file, angle: 'side' });
+      }
+      if (tracerSlots.top?.file) {
+        referenceFiles.push({ file: tracerSlots.top.file, angle: 'detail' });
+      }
+      onStagedExportChange({
+        blob: exported.blob,
+        fileName: exported.fileName,
+        config,
+        referenceFiles,
+      });
+    } else {
+      onStagedExportChange(null);
+    }
+  }, [exported, reviewCurrent, scope, config, tracerSlots, onStagedExportChange]);
+
+  const updateConfig = (
+    patch: GlassesConfigInput,
+    options?: { clearKeys?: Array<keyof GlassesConfigInput> }
+  ) => {
     if (controlsLocked) return;
-    const result = applyStudioConfigPatch(config, patch);
+    const result = applyStudioConfigPatch(config, patch, options);
     if (!result.ok) {
       setConfigError(result.error);
       return;
@@ -693,6 +840,58 @@ export default function Model3DStudioPanel({
     setConfig(result.config);
     clearReview();
     setAssetMessage(null);
+  };
+
+  const handleSyncFromSpecs = () => {
+    if (controlsLocked) return;
+    const specs = product?.specifications ?? draftSpecs;
+    const nextShape = productStudioShape(product?.shape ?? draftShape);
+    const next = getStudioConfigFromSpecs(
+      nextShape,
+      specs,
+      scopeSwatch?.hex && HEX_COLOR_PATTERN.test(scopeSwatch.hex) ? scopeSwatch.hex : config.frameColor
+    );
+    setConfig({
+      ...next,
+      ...(config.lensContour ? { lensContour: config.lensContour } : {}),
+    });
+    setConfigError(null);
+    setConfigNote('Synced dimensions and shape from product specifications.');
+    clearReview();
+  };
+
+  const handleApplyExtraction = (
+    patch: GlassesConfigInput,
+    result: MultiViewExtractionResult
+  ) => {
+    if (controlsLocked) return;
+    const next = applyStudioConfigPatch(config, patch);
+    if (!next.ok) {
+      setConfigError(next.error);
+      return;
+    }
+    setConfigError(null);
+    setConfigNote(
+      `Applied geometry from reference photos (${Math.round(result.overallConfidence * 100)}% confidence).`
+    );
+    setConfig(next.config);
+    clearReview();
+    setAssetMessage(null);
+    if (result.front?.frameBox) {
+      setExtractedFrameBox(result.front.frameBox);
+    }
+    if (result.front) setView('front');
+  };
+
+  const handleContourChange = (contour: ContourPoint[]) => {
+    if (controlsLocked) return;
+    updateConfig({ lensContour: contour });
+  };
+
+  const handleClearContour = () => {
+    if (controlsLocked) return;
+    updateConfig({}, { clearKeys: ['lensContour'] });
+    setConfigNote('Cleared custom contour; reverted to preset silhouette.');
   };
 
   const handleReset = () => {
@@ -1011,18 +1210,53 @@ export default function Model3DStudioPanel({
   const frameWidthDisplay = `${config.frameWidthMm.toFixed(1)} mm`;
   const finishLabel = FINISH_LABELS[config.frameFinish];
 
+  const activeOverlayUrl =
+    overlayEnabled && view !== 'three-quarter' ? tracerSlots[view]?.url ?? null : null;
+  const savedIsOutdated = Boolean(
+    savedModel && savedModel.generatorVersion < GLASSES_GENERATOR_VERSION
+  );
+  const matchingTemples =
+    config.templeColor === config.frameColor && config.templeFinish === config.frameFinish;
+  const hasTipSleeve = Boolean(config.templeTipColor);
+
   return (
     <div className="space-y-5">
       {!product && (
         <div className="flex items-start gap-2.5 rounded-xl border border-[#CFE1E4] bg-[#EDF5F6] px-4 py-3 text-xs leading-relaxed text-[#054A50]">
           <Info className="mt-0.5 h-4 w-4 shrink-0" />
           <span>
-            <strong className="font-semibold">Save this product first</strong> to store a 3D
-            model or reference photos. You can still design the frame, preview it, and export
-            and review the GLB right now.
+            <strong className="font-semibold">Integrated creation workflow:</strong> Load
+            reference photos below, design and export your GLB right here. When you save this
+            new product, your approved GLB and reference photos upload automatically.
           </span>
         </div>
       )}
+
+      {savedIsOutdated && (
+        <div className="flex items-start gap-2.5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs leading-relaxed text-amber-900">
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+          <span>
+            This saved model uses <strong className="font-semibold">generator v{savedModel!.generatorVersion}</strong> (latest is <strong className="font-semibold">v{GLASSES_GENERATOR_VERSION}</strong>). Export and save to safely regenerate it with product-specific contour support and upgraded geometry.
+          </span>
+        </div>
+      )}
+
+      {/* Reference-guided modelling (Front / Left / Right / Top) */}
+      <ReferenceGuidedTracer
+        slots={tracerSlots}
+        onSlotsChange={setTracerSlots}
+        galleryAssets={galleryAssets}
+        referenceFrameWidthMm={config.frameWidthMm}
+        hasCustomContour={Boolean(config.lensContour?.length)}
+        onApplyExtraction={handleApplyExtraction}
+        onContourChange={handleContourChange}
+        onClearContour={handleClearContour}
+        overlayEnabled={overlayEnabled}
+        onOverlayEnabledChange={setOverlayEnabled}
+        overlayOpacity={overlayOpacity}
+        onOverlayOpacityChange={setOverlayOpacity}
+        disabled={controlsLocked}
+      />
 
       {/* Scope selector */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -1144,7 +1378,7 @@ export default function Model3DStudioPanel({
                   {scopeLabel} · {SHAPE_LABELS[shape]}
                 </p>
               </div>
-              <div className="pointer-events-auto inline-flex rounded-xl border border-white/70 bg-white/80 p-1 shadow-sm backdrop-blur">
+              <div className="pointer-events-auto inline-flex rounded-xl border border-white/80 bg-white/95 p-1 shadow-sm">
                 {VIEW_OPTIONS.map((option) => (
                   <button
                     key={option.id}
@@ -1163,17 +1397,40 @@ export default function Model3DStudioPanel({
               </div>
             </div>
 
-            <div className="h-[350px] w-full sm:h-[430px]">
+            <div className="relative h-[350px] w-full overflow-hidden sm:h-[430px]">
               <StudioPreview
                 config={config}
                 view={view}
                 modelRef={modelRef}
                 onError={setWebglError}
               />
+              {activeOverlayUrl && (
+                <img
+                  src={activeOverlayUrl}
+                  alt={`${view} reference comparison overlay`}
+                  className="pointer-events-none absolute inset-0 h-full w-full object-contain p-4"
+                  style={
+                    view === 'front' && extractedFrameBox && extractedFrameBox.width > 0.1
+                      ? (() => {
+                          const scale = Math.min(2.4, Math.max(0.75, 0.72 / extractedFrameBox.width));
+                          const cx = extractedFrameBox.x + extractedFrameBox.width / 2;
+                          const cy = extractedFrameBox.y + extractedFrameBox.height / 2;
+                          const tx = (0.5 - cx) * 100;
+                          const ty = (0.5 - cy) * 100;
+                          return {
+                            opacity: overlayOpacity,
+                            transformOrigin: '50% 50%',
+                            transform: `scale(${scale.toFixed(3)}) translate(${tx.toFixed(2)}%, ${ty.toFixed(2)}%)`,
+                          };
+                        })()
+                      : { opacity: overlayOpacity }
+                  }
+                />
+              )}
             </div>
 
             {webglError && (
-              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[#E3F2F6]/95 px-6 text-center">
+              <div className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[#E3F2F6] px-6 text-center">
                 <AlertCircle className="h-5 w-5 text-rose-600" />
                 <p className="font-display text-sm font-semibold text-[#0B1F22]">
                   3D preview unavailable
@@ -1183,11 +1440,14 @@ export default function Model3DStudioPanel({
             )}
 
             <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex items-end justify-between gap-2 p-3">
-              <span className="rounded-full bg-white/75 px-2.5 py-1 text-[10px] font-medium text-slate-600 backdrop-blur">
-                Drag to rotate · Scroll to zoom
+              <span className="rounded-full bg-white/90 px-2.5 py-1 text-[10px] font-medium text-slate-600">
+                {activeOverlayUrl
+                  ? `Comparing ${view} overlay (${Math.round(overlayOpacity * 100)}%)`
+                  : 'Drag to rotate · Scroll to zoom'}
               </span>
-              <span className="rounded-full border border-white/70 bg-white/80 px-2.5 py-1 font-display text-[10px] font-bold tabular-nums text-[#054A50] backdrop-blur">
-                {frameWidthDisplay} front
+              <span className="rounded-full border border-[#D4E3E6] bg-white/90 px-2.5 py-1 font-display text-[10px] font-bold tabular-nums text-[#054A50]">
+                {config.lensContour ? 'Custom contour · ' : ''}
+                {frameWidthDisplay} front · v{GLASSES_GENERATOR_VERSION}
               </span>
             </div>
           </div>
@@ -1248,15 +1508,26 @@ export default function Model3DStudioPanel({
                 {config.lensTint}
               </span>
             </div>
-            <AdminButton
-              variant="secondary"
-              size="sm"
-              onClick={handleReset}
-              disabled={controlsLocked}
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset controls
-            </AdminButton>
+            <div className="flex flex-wrap items-center gap-2">
+              <AdminButton
+                variant="secondary"
+                size="sm"
+                onClick={handleSyncFromSpecs}
+                disabled={controlsLocked}
+              >
+                <Ruler className="h-3.5 w-3.5" />
+                Sync from specs
+              </AdminButton>
+              <AdminButton
+                variant="secondary"
+                size="sm"
+                onClick={handleReset}
+                disabled={controlsLocked}
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset controls
+              </AdminButton>
+            </div>
           </div>
         </div>
 
@@ -1435,6 +1706,254 @@ export default function Model3DStudioPanel({
               <p className="font-mono text-[10.5px] font-semibold uppercase tracking-wide text-slate-400">
                 Frame {config.frameColor} · {finishLabel}
               </p>
+              <RangeControl
+                label="Frame transparency (crystal acetate)"
+                value={config.frameTransparency}
+                min={0}
+                max={1}
+                step={0.05}
+                disabled={controlsLocked}
+                onChange={(value) => updateConfig({ frameTransparency: value })}
+                formatValue={(value) =>
+                  value <= 0.01 ? 'Solid opaque' : `${Math.round(value * 100)}% crystal`
+                }
+                hint="0% = opaque solid frame · 100% = clear crystal acetate"
+              />
+            </div>
+          </ControlGroup>
+
+          <ControlGroup
+            icon={<Box className="h-3.5 w-3.5" />}
+            title="Bridge, hinge & temple geometry"
+            description="Fine-tune product-specific construction extracted from Front, Left, Right & Top views."
+          >
+            <div className="space-y-3">
+              <div>
+                <p className="mb-1.5 text-xs font-semibold text-slate-700">Bridge style</p>
+                <div className="grid grid-cols-5 gap-1">
+                  {BRIDGE_STYLES.map((style) => {
+                    const active = (config.bridgeStyle ?? 'auto') === style;
+                    return (
+                      <button
+                        key={style}
+                        type="button"
+                        disabled={controlsLocked}
+                        aria-pressed={active}
+                        onClick={() => {
+                          if (style === 'auto') {
+                            updateConfig({}, { clearKeys: ['bridgeStyle'] });
+                          } else {
+                            updateConfig({ bridgeStyle: style });
+                          }
+                        }}
+                        className={`rounded-lg border px-1.5 py-1.5 text-[10.5px] font-semibold transition-colors disabled:opacity-60 ${
+                          active
+                            ? 'border-[#054A50] bg-[#054A50] text-white'
+                            : 'border-[#DCE3E3] bg-white text-slate-700 hover:border-[#054A50]'
+                        }`}
+                      >
+                        {BRIDGE_STYLE_LABELS[style]}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <RangeControl
+                  label="Bridge height"
+                  value={config.bridgeHeightRatio ?? 0.22}
+                  min={GLASSES_CONFIG_LIMITS.bridgeHeightRatio.min}
+                  max={GLASSES_CONFIG_LIMITS.bridgeHeightRatio.max}
+                  step={0.01}
+                  disabled={controlsLocked}
+                  onChange={(value) => updateConfig({ bridgeHeightRatio: value })}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                />
+                <RangeControl
+                  label="Bridge arch"
+                  value={config.bridgeArchRatio ?? 0.16}
+                  min={GLASSES_CONFIG_LIMITS.bridgeArchRatio.min}
+                  max={GLASSES_CONFIG_LIMITS.bridgeArchRatio.max}
+                  step={0.01}
+                  disabled={controlsLocked}
+                  onChange={(value) => updateConfig({ bridgeArchRatio: value })}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                />
+                <RangeControl
+                  label="Hinge height"
+                  value={config.hingeHeightRatio ?? 0.22}
+                  min={GLASSES_CONFIG_LIMITS.hingeHeightRatio.min}
+                  max={GLASSES_CONFIG_LIMITS.hingeHeightRatio.max}
+                  step={0.01}
+                  disabled={controlsLocked}
+                  onChange={(value) => updateConfig({ hingeHeightRatio: value })}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                />
+                <RangeControl
+                  label="Ear-hook drop"
+                  value={config.templeDropMm ?? 20}
+                  min={GLASSES_CONFIG_LIMITS.templeDropMm.min}
+                  max={GLASSES_CONFIG_LIMITS.templeDropMm.max}
+                  step={1}
+                  unit=" mm"
+                  disabled={controlsLocked}
+                  onChange={(value) => updateConfig({ templeDropMm: value })}
+                />
+                <RangeControl
+                  label="Temple bow (top)"
+                  value={config.templeBowMm ?? (config.templeFinish === 'metal' ? 2.6 : 1.8)}
+                  min={GLASSES_CONFIG_LIMITS.templeBowMm.min}
+                  max={GLASSES_CONFIG_LIMITS.templeBowMm.max}
+                  step={0.2}
+                  unit=" mm"
+                  disabled={controlsLocked}
+                  onChange={(value) => updateConfig({ templeBowMm: value })}
+                />
+                <RangeControl
+                  label="Ear hook-in (top)"
+                  value={config.templeHookInMm ?? (config.templeFinish === 'metal' ? 8.2 : 6.4)}
+                  min={GLASSES_CONFIG_LIMITS.templeHookInMm.min}
+                  max={GLASSES_CONFIG_LIMITS.templeHookInMm.max}
+                  step={0.2}
+                  unit=" mm"
+                  disabled={controlsLocked}
+                  onChange={(value) => updateConfig({ templeHookInMm: value })}
+                />
+              </div>
+            </div>
+          </ControlGroup>
+
+          <ControlGroup
+            icon={<Sparkles className="h-3.5 w-3.5" />}
+            title="Temples & ear-tip sleeves"
+            description="Support two-tone metal/acetate arms and contrasting ear-tip sleeves."
+          >
+            <div className="space-y-3">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={matchingTemples}
+                  disabled={controlsLocked}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      updateConfig({
+                        templeColor: config.frameColor,
+                        templeFinish: config.frameFinish,
+                      });
+                    } else {
+                      updateConfig({
+                        templeColor: config.frameColor === '#c7a76b' ? '#15191b' : '#c7a76b',
+                        templeFinish: config.frameFinish === 'metal' ? 'gloss' : 'metal',
+                      });
+                    }
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 accent-[#054A50]"
+                />
+                Match front frame colour &amp; finish
+              </label>
+
+              {!matchingTemples && (
+                <div className="space-y-2.5 rounded-lg border border-[#E5ECEE] bg-white p-2.5">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {FRAME_FINISHES.map((finish) => (
+                      <button
+                        key={finish}
+                        type="button"
+                        disabled={controlsLocked}
+                        aria-pressed={config.templeFinish === finish}
+                        onClick={() => updateConfig({ templeFinish: finish })}
+                        className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold ${
+                          config.templeFinish === finish
+                            ? 'border-[#054A50] bg-[#E3F2F6] text-[#054A50]'
+                            : 'border-[#DCE3E3] bg-white text-slate-700'
+                        }`}
+                      >
+                        {FINISH_LABELS[finish]}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] uppercase text-slate-500">
+                      Temple {config.templeColor}
+                    </span>
+                    <input
+                      type="color"
+                      value={config.templeColor}
+                      disabled={controlsLocked}
+                      aria-label="Temple arm colour"
+                      onChange={(e) => updateConfig({ templeColor: e.target.value })}
+                      className="h-6 w-8 cursor-pointer rounded border border-slate-200 bg-transparent p-0"
+                    />
+                  </div>
+                </div>
+              )}
+
+              <label className="flex cursor-pointer items-center gap-2 border-t border-[#E8EEEF] pt-2.5 text-xs font-semibold text-slate-700">
+                <input
+                  type="checkbox"
+                  checked={hasTipSleeve}
+                  disabled={controlsLocked}
+                  onChange={(e) => {
+                    if (e.target.checked) {
+                      updateConfig({
+                        templeTipColor: config.frameColor,
+                        templeTipFinish: 'gloss',
+                        templeTipTransparency: 0,
+                      });
+                    } else {
+                      updateConfig({}, { clearKeys: ['templeTipColor', 'templeTipFinish'] });
+                    }
+                  }}
+                  className="h-4 w-4 rounded border-slate-300 accent-[#054A50]"
+                />
+                Separate acetate ear-tip sleeve
+              </label>
+
+              {hasTipSleeve && config.templeTipColor && (
+                <div className="space-y-2.5 rounded-lg border border-[#E5ECEE] bg-white p-2.5">
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {FRAME_FINISHES.map((finish) => (
+                      <button
+                        key={finish}
+                        type="button"
+                        disabled={controlsLocked}
+                        aria-pressed={(config.templeTipFinish ?? 'gloss') === finish}
+                        onClick={() => updateConfig({ templeTipFinish: finish })}
+                        className={`rounded-lg border px-2 py-1.5 text-[11px] font-semibold ${
+                          (config.templeTipFinish ?? 'gloss') === finish
+                            ? 'border-[#054A50] bg-[#E3F2F6] text-[#054A50]'
+                            : 'border-[#DCE3E3] bg-white text-slate-700'
+                        }`}
+                      >
+                        {FINISH_LABELS[finish]}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="font-mono text-[11px] uppercase text-slate-500">
+                      Ear-tip {config.templeTipColor}
+                    </span>
+                    <input
+                      type="color"
+                      value={config.templeTipColor}
+                      disabled={controlsLocked}
+                      aria-label="Ear-tip sleeve colour"
+                      onChange={(e) => updateConfig({ templeTipColor: e.target.value })}
+                      className="h-6 w-8 cursor-pointer rounded border border-slate-200 bg-transparent p-0"
+                    />
+                  </div>
+                  <RangeControl
+                    label="Ear-tip transparency"
+                    value={config.templeTipTransparency}
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    disabled={controlsLocked}
+                    onChange={(value) => updateConfig({ templeTipTransparency: value })}
+                    formatValue={(v) => (v <= 0.01 ? 'Solid' : `${Math.round(v * 100)}% clear`)}
+                  />
+                </div>
+              )}
             </div>
           </ControlGroup>
 
@@ -1549,7 +2068,7 @@ export default function Model3DStudioPanel({
                   </span>
                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
                     <CheckCircle2 className="h-3.5 w-3.5" />
-                    Valid GLB 2.0 · reload verified
+                    Valid GLB 2.0 · generator v{GLASSES_GENERATOR_VERSION} · reload verified
                   </span>
                 </div>
                 <p className="mt-2 break-all font-mono text-xs font-semibold text-[#0B1F22]">
@@ -1671,8 +2190,10 @@ export default function Model3DStudioPanel({
                 <span>Download .glb</span>
               </AdminButton>
               {!product && (
-                <span className="text-[11px] font-medium text-amber-800">
-                  Save the product above before storing this model.
+                <span className="text-[11px] font-medium text-[#054A50]">
+                  {onStagedExportChange
+                    ? 'Ready — this GLB and any local reference photos will upload automatically when you save the product.'
+                    : 'Save the product above before storing this model.'}
                 </span>
               )}
             </div>

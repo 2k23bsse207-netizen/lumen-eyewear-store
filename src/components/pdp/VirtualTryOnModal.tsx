@@ -478,6 +478,9 @@ export default function VirtualTryOnModal({
         if (profileKey !== lastProfileKeyRef.current) {
           lastProfileKeyRef.current = profileKey;
           setFaceProfile(nextProfile);
+          if (nextProfile.ready) {
+            renderer.setHeadProfile(nextProfile);
+          }
         }
         setGuidance(face);
         return;
@@ -795,15 +798,26 @@ export default function VirtualTryOnModal({
           throw new Error('This 3D frame doesn’t contain a viewable shape.');
         }
 
-        // Measure the FrontFrame group (excluding overhanging temple tips) for
-        // true physical sizing, and align Y on the optical lens axis so curved
-        // ear hooks do not push frames upward onto the wearer's eyebrows.
+        // Measure true rim-to-rim optical width (Rim_Left + Rim_Right + Bridge),
+        // excluding flared Endpiece wings and curved temple tips so cat-eye horns
+        // never shrink or distort fitting scale. Align Y on the optical lens axis.
         const frontFrame = gltf.scene.getObjectByName('FrontFrame');
         const frontBox = frontFrame ? new THREE.Box3().setFromObject(frontFrame) : null;
+        const rimLeft = gltf.scene.getObjectByName('Rim_Left');
+        const rimRight = gltf.scene.getObjectByName('Rim_Right');
+        const bridge = gltf.scene.getObjectByName('Bridge');
+        const rimSpanBox = new THREE.Box3();
+        if (rimLeft) rimSpanBox.expandByObject(rimLeft);
+        if (rimRight) rimSpanBox.expandByObject(rimRight);
+        if (bridge) rimSpanBox.expandByObject(bridge);
+        const rimSpanWidth =
+          !rimSpanBox.isEmpty() ? rimSpanBox.max.x - rimSpanBox.min.x : 0;
         const frontWidthUnits =
-          frontBox && !frontBox.isEmpty() && frontBox.max.x - frontBox.min.x > 0
-            ? frontBox.max.x - frontBox.min.x
-            : bboxWidthUnits;
+          rimSpanWidth > 0
+            ? rimSpanWidth
+            : frontBox && !frontBox.isEmpty() && frontBox.max.x - frontBox.min.x > 0
+              ? frontBox.max.x - frontBox.min.x
+              : bboxWidthUnits;
         const lensLeft = gltf.scene.getObjectByName('Lens_Left');
         const lensRight = gltf.scene.getObjectByName('Lens_Right');
         let centerY = center.y;
@@ -820,9 +834,11 @@ export default function VirtualTryOnModal({
           centerY = frontBox.getCenter(new THREE.Vector3()).y;
         }
         const centerX =
-          frontBox && !frontBox.isEmpty()
-            ? frontBox.getCenter(new THREE.Vector3()).x
-            : center.x;
+          !rimSpanBox.isEmpty()
+            ? rimSpanBox.getCenter(new THREE.Vector3()).x
+            : frontBox && !frontBox.isEmpty()
+              ? frontBox.getCenter(new THREE.Vector3()).x
+              : center.x;
 
         return {
           scene: gltf.scene,

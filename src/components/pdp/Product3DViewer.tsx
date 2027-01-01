@@ -29,7 +29,7 @@ import {
   type ViewerFraming,
 } from '@/lib/eyewear3d/viewerScene';
 
-export type ViewerPreset = 'front' | 'side' | 'three-quarter';
+export type ViewerPreset = 'front' | 'side' | 'top' | 'three-quarter';
 type ViewerStatus = 'loading' | 'ready' | 'error';
 
 export interface Product3DViewerProps {
@@ -48,6 +48,7 @@ const DEFAULT_PRESET: ViewerPreset = 'three-quarter';
 const VIEW_DIRECTIONS: Record<ViewerPreset, THREE.Vector3> = {
   front: new THREE.Vector3(0, 0.06, 1).normalize(),
   side: new THREE.Vector3(1, 0.06, 0.02).normalize(),
+  top: new THREE.Vector3(0, 1, 0.04).normalize(),
   'three-quarter': new THREE.Vector3(0.58, 0.34, 0.74).normalize(),
 };
 
@@ -58,6 +59,7 @@ const PRESET_OPTIONS: ReadonlyArray<{
 }> = [
   { id: 'front', label: 'Front', ariaLabel: 'Front view' },
   { id: 'side', label: 'Side', ariaLabel: 'Side view' },
+  { id: 'top', label: 'Top', ariaLabel: 'Top view' },
   { id: 'three-quarter', label: '3/4', ariaLabel: 'Three-quarter view' },
 ];
 
@@ -71,6 +73,7 @@ interface ViewerEngine {
   rotateBy: (azimuthDelta: number, polarDelta: number) => void;
   zoomBy: (factor: number) => void;
   markShadowDirty: () => void;
+  requestRender: () => void;
 }
 
 function prefersReducedMotion(): boolean {
@@ -132,13 +135,19 @@ export default function Product3DViewer({
       return;
     }
 
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    const getCappedDpr = () => {
+      const vw = typeof window !== 'undefined' ? window.innerWidth : 1024;
+      const cap = vw < 768 ? 1.5 : 2;
+      return Math.min(window.devicePixelRatio || 1, cap);
+    };
+
+    renderer.setPixelRatio(getCappedDpr());
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.02;
     renderer.shadowMap.enabled = true;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     // Shadows only depend on the model/light, not the camera, so render once.
     renderer.shadowMap.autoUpdate = false;
     renderer.domElement.style.width = '100%';
@@ -165,7 +174,7 @@ export default function Product3DViewer({
     const keyLight = new THREE.DirectionalLight('#ffffff', 2.25);
     keyLight.position.set(120, 180, 150);
     keyLight.castShadow = true;
-    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.mapSize.set(512, 512);
     keyLight.shadow.bias = -0.0005;
     keyLight.shadow.normalBias = 0.6;
     scene.add(keyLight);
@@ -259,6 +268,35 @@ export default function Product3DViewer({
       renderer.shadowMap.needsUpdate = true;
     };
 
+    let raf = 0;
+    let renderScheduled = false;
+    let contextLost = false;
+
+    const prevPos = new THREE.Vector3();
+    const prevQuat = new THREE.Quaternion();
+
+    const drawFrame = () => {
+      renderScheduled = false;
+      raf = 0;
+      if (contextLost) return;
+      prevPos.copy(camera.position);
+      prevQuat.copy(camera.quaternion);
+      controls.update();
+      renderer.render(scene, camera);
+      const moved =
+        camera.position.distanceToSquared(prevPos) > 1e-6 ||
+        1 - Math.abs(camera.quaternion.dot(prevQuat)) > 1e-7;
+      if (controls.enableDamping && moved) {
+        requestRender();
+      }
+    };
+
+    const requestRender = () => {
+      if (renderScheduled || contextLost) return;
+      renderScheduled = true;
+      raf = requestAnimationFrame(drawFrame);
+    };
+
     const engine: ViewerEngine = {
       scene,
       camera,
@@ -270,8 +308,12 @@ export default function Product3DViewer({
         updateFraming();
         applyPreset(DEFAULT_PRESET);
         renderer.shadowMap.needsUpdate = true;
+        requestRender();
       },
-      applyView: (preset) => applyPreset(preset),
+      applyView: (preset) => {
+        applyPreset(preset);
+        requestRender();
+      },
       rotateBy: (azimuthDelta, polarDelta) => {
         if (!framing) return;
         engine.currentView = 'custom';
@@ -293,6 +335,7 @@ export default function Product3DViewer({
           .add(new THREE.Vector3().setFromSpherical(spherical));
         camera.lookAt(controls.target);
         controls.update();
+        requestRender();
       },
       zoomBy: (factor) => {
         if (!framing) return;
@@ -306,10 +349,13 @@ export default function Product3DViewer({
         camera.position.copy(controls.target).add(offset);
         camera.lookAt(controls.target);
         controls.update();
+        requestRender();
       },
       markShadowDirty: () => {
         renderer.shadowMap.needsUpdate = true;
+        requestRender();
       },
+      requestRender,
     };
 
     const handleControlsStart = () => {
@@ -317,7 +363,32 @@ export default function Product3DViewer({
       engine.currentView = 'custom';
       setActivePreset('custom');
     };
+    const handleControlsChange = () => {
+      requestRender();
+    };
     controls.addEventListener('start', handleControlsStart);
+    controls.addEventListener('change', handleControlsChange);
+
+    const handleContextLost = (event: Event) => {
+      event.preventDefault();
+      contextLost = true;
+      cancelAnimationFrame(raf);
+      raf = 0;
+      renderScheduled = false;
+      setStatus('error');
+      setErrorMessage('The 3D graphics context was interrupted. Tap Try again to restore.');
+    };
+    const handleContextRestored = () => {
+      contextLost = false;
+      renderer.shadowMap.needsUpdate = true;
+      if (loadedRef.current) {
+        setStatus('ready');
+        setErrorMessage(null);
+      }
+      requestRender();
+    };
+    renderer.domElement.addEventListener('webglcontextlost', handleContextLost);
+    renderer.domElement.addEventListener('webglcontextrestored', handleContextRestored);
 
     const motionQuery =
       typeof window.matchMedia === 'function'
@@ -337,11 +408,14 @@ export default function Product3DViewer({
       if (width === lastWidth && height === lastHeight) return;
       lastWidth = width;
       lastHeight = height;
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(getCappedDpr());
       renderer.setSize(width, height, false);
       camera.aspect = width / height;
       camera.updateProjectionMatrix();
-      if (!framing) return;
+      if (!framing) {
+        requestRender();
+        return;
+      }
       updateFraming();
       if (engine.currentView !== 'custom') {
         applyPreset(engine.currentView);
@@ -356,18 +430,12 @@ export default function Product3DViewer({
         camera.lookAt(controls.target);
         controls.update();
       }
+      requestRender();
     };
     const resizeObserver = new ResizeObserver(resize);
     resizeObserver.observe(container);
     resize();
-
-    let raf = 0;
-    const renderFrame = () => {
-      controls.update();
-      renderer.render(scene, camera);
-      raf = requestAnimationFrame(renderFrame);
-    };
-    raf = requestAnimationFrame(renderFrame);
+    requestRender();
 
     engineRef.current = engine;
     // The load effect runs right after this one on mount; only a retry needs
@@ -381,6 +449,9 @@ export default function Product3DViewer({
       resizeObserver.disconnect();
       motionQuery?.removeEventListener?.('change', updateMotionPreference);
       controls.removeEventListener('start', handleControlsStart);
+      controls.removeEventListener('change', handleControlsChange);
+      renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+      renderer.domElement.removeEventListener('webglcontextrestored', handleContextRestored);
       controls.dispose();
       const loaded = loadedRef.current;
       if (loaded) {
@@ -499,6 +570,7 @@ export default function Product3DViewer({
     const loaded = loadedRef.current;
     if (!loaded || loaded.url !== modelUrl) return;
     applyFrameColorOverride(loaded.object, frameColorOverride);
+    engineRef.current?.requestRender();
   }, [frameColorOverride, modelUrl]);
 
   const handleSelectPreset = (preset: ViewerPreset) => {
@@ -590,7 +662,7 @@ export default function Product3DViewer({
         />
 
         <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex items-start justify-between gap-2 p-3">
-          <div className="flex items-center gap-2 rounded-full border border-white/80 bg-white/85 px-2.5 py-1.5 shadow-sm backdrop-blur">
+          <div className="flex items-center gap-2 rounded-full border border-white/80 bg-white/95 px-2.5 py-1.5 shadow-sm">
             <span
               className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[#054A50] text-white"
               aria-hidden="true"
@@ -617,7 +689,7 @@ export default function Product3DViewer({
             type="button"
             onClick={onClose}
             aria-label="Back to product photos"
-            className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-white/80 bg-white/90 px-3 py-1.5 text-[11px] font-semibold text-[#054A50] shadow-sm backdrop-blur transition-colors hover:bg-white hover:text-[#03373C] motion-reduce:transition-none ${focusRing}`}
+            className={`pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-white/80 bg-white/95 px-3 py-1.5 text-[11px] font-semibold text-[#054A50] shadow-sm transition-colors hover:bg-white hover:text-[#03373C] motion-reduce:transition-none ${focusRing}`}
           >
             <ImageIcon className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Photos</span>
@@ -628,7 +700,7 @@ export default function Product3DViewer({
           id={hintId}
           className={
             status === 'ready'
-              ? 'pointer-events-none absolute inset-x-0 bottom-3 z-10 mx-auto w-fit max-w-[calc(100%-24px)] rounded-full bg-white/80 px-3 py-1 text-center text-[10.5px] font-medium text-[#284E52] shadow-sm backdrop-blur'
+              ? 'pointer-events-none absolute inset-x-0 bottom-3 z-10 mx-auto w-fit max-w-[calc(100%-24px)] rounded-full bg-white/92 px-3 py-1 text-center text-[10.5px] font-medium text-[#284E52] shadow-sm'
               : 'sr-only'
           }
         >
@@ -639,7 +711,7 @@ export default function Product3DViewer({
           <div
             role="status"
             aria-live="polite"
-            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#F3F8F9]/85 px-6 text-center backdrop-blur-[2px]"
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#F3F8F9]/95 px-6 text-center"
           >
             <span
               aria-hidden="true"
@@ -659,7 +731,7 @@ export default function Product3DViewer({
         {status === 'error' && (
           <div
             role="alert"
-            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#F3F8F9]/90 px-6 text-center backdrop-blur-[2px]"
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#F3F8F9]/95 px-6 text-center"
           >
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#054A50] shadow-sm">
               <AlertCircle className="h-5 w-5" aria-hidden="true" />

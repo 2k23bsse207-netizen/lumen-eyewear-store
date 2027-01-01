@@ -6,7 +6,105 @@ export interface Point2 {
   y: number;
 }
 
-const CONTOUR_SEGMENTS = 112;
+const CONTOUR_SEGMENTS = 72;
+
+/**
+ * Guarantees every normal attribute vector is finite and unit-length so
+ * GLTFExporter never emits non-normalized normal warnings.
+ */
+export function normalizeUnitNormals(geometry: THREE.BufferGeometry): THREE.BufferGeometry {
+  if (!geometry.getAttribute('normal')) {
+    geometry.computeVertexNormals();
+  }
+  const normal = geometry.getAttribute('normal');
+  if (!normal) return geometry;
+  const arr = normal.array as Float32Array;
+  for (let i = 0; i < arr.length; i += 3) {
+    const nx = arr[i];
+    const ny = arr[i + 1];
+    const nz = arr[i + 2];
+    const lenSq = nx * nx + ny * ny + nz * nz;
+    if (!Number.isFinite(lenSq) || lenSq < 1e-12) {
+      arr[i] = 0;
+      arr[i + 1] = 0;
+      arr[i + 2] = 1;
+    } else if (Math.abs(lenSq - 1) > 1e-6) {
+      const inv = 1 / Math.sqrt(lenSq);
+      arr[i] = nx * inv;
+      arr[i + 1] = ny * inv;
+      arr[i + 2] = nz * inv;
+    }
+  }
+  normal.needsUpdate = true;
+  return geometry;
+}
+
+/**
+ * Welds duplicate vertices (matching quantized position AND normal direction so
+ * hard bevel edges stay sharp while curved surfaces share vertices), builds a
+ * compact Uint16/Uint32 index buffer, and normalizes all normals.
+ */
+export function indexAndNormalizeGeometry(
+  geometry: THREE.BufferGeometry,
+  posTolerance = 1e-3,
+  normalStep = 0.16
+): THREE.BufferGeometry {
+  if (!geometry.getAttribute('normal')) {
+    geometry.computeVertexNormals();
+  }
+  normalizeUnitNormals(geometry);
+
+  const posAttr = geometry.getAttribute('position');
+  if (!posAttr || posAttr.count === 0) return geometry;
+  const normAttr = geometry.getAttribute('normal');
+  const uvAttr = geometry.getAttribute('uv');
+  const srcIndex = geometry.getIndex();
+  const vertexCount = srcIndex ? srcIndex.count : posAttr.count;
+
+  const invPos = 1 / posTolerance;
+  const invNorm = 1 / normalStep;
+  const keyToNew = new Map<string, number>();
+
+  const outPos: number[] = [];
+  const outNorm: number[] = [];
+  const outUv: number[] = [];
+  const outIdx: number[] = [];
+
+  for (let k = 0; k < vertexCount; k += 1) {
+    const i = srcIndex ? srcIndex.getX(k) : k;
+    const x = posAttr.getX(i);
+    const y = posAttr.getY(i);
+    const z = posAttr.getZ(i);
+    const nx = normAttr.getX(i);
+    const ny = normAttr.getY(i);
+    const nz = normAttr.getZ(i);
+
+    const key = `${Math.round(x * invPos)}_${Math.round(y * invPos)}_${Math.round(z * invPos)}_${Math.round(nx * invNorm)}_${Math.round(ny * invNorm)}_${Math.round(nz * invNorm)}`;
+    let nextIdx = keyToNew.get(key);
+    if (nextIdx === undefined) {
+      nextIdx = outPos.length / 3;
+      keyToNew.set(key, nextIdx);
+      outPos.push(x, y, z);
+      outNorm.push(nx, ny, nz);
+      if (uvAttr) outUv.push(uvAttr.getX(i), uvAttr.getY(i));
+    } else {
+      const base = nextIdx * 3;
+      outNorm[base] += nx;
+      outNorm[base + 1] += ny;
+      outNorm[base + 2] += nz;
+    }
+    outIdx.push(nextIdx);
+  }
+
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
+  out.setAttribute('normal', new THREE.Float32BufferAttribute(outNorm, 3));
+  if (uvAttr && outUv.length > 0) {
+    out.setAttribute('uv', new THREE.Float32BufferAttribute(outUv, 2));
+  }
+  out.setIndex(outIdx);
+  return normalizeUnitNormals(out);
+}
 
 /**
  * Scales each half-axis independently so asymmetric contours (aviator,
@@ -150,9 +248,20 @@ function resampleClosedContour(points: readonly Point2[], count: number): Point2
  * Each silhouette is sculpted directly against Lumen's real studio product
  * photography so every SKU reads unmistakably distinct at any viewing angle.
  */
-export function unitLensContour(shape: GlassesFrameShape): Point2[] {
+export function unitLensContour(
+  shape: GlassesFrameShape,
+  customContour?: readonly Point2[]
+): Point2[] {
   const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
   let points: Point2[];
+
+  if (Array.isArray(customContour) && customContour.length >= 8) {
+    points = resampleClosedContour(
+      ensureCCW(sampleClosedSpline(customContour, CONTOUR_SEGMENTS * 2)),
+      CONTOUR_SEGMENTS
+    );
+    return normalizeContour(ensureCCW(points));
+  }
 
   switch (shape) {
     case 'round': {
@@ -305,10 +414,13 @@ export function scaleContour(
 }
 
 /**
- * Offsets a CCW polygon outward by `distance` using averaged edge normals and
- * a miter limit so corners stay clean.
+ * Offsets a CCW polygon outward by a per-vertex distance (or uniform distance)
+ * using averaged edge normals and a miter limit so corners stay clean.
  */
-export function offsetContour(points: readonly Point2[], distance: number): Point2[] {
+export function offsetContour(
+  points: readonly Point2[],
+  distance: number | ((point: Point2, index: number) => number)
+): Point2[] {
   const n = points.length;
   const out: Point2[] = [];
   for (let i = 0; i < n; i += 1) {
@@ -340,8 +452,9 @@ export function offsetContour(points: readonly Point2[], distance: number): Poin
       by /= bl;
     }
 
+    const d = typeof distance === 'function' ? distance(cur, i) : distance;
     const dot = Math.max(0.68, bx * n1x + by * n1y);
-    const miter = distance / dot;
+    const miter = d / dot;
     out.push({ x: cur.x + bx * miter, y: cur.y + by * miter });
   }
   return out;
@@ -408,34 +521,63 @@ export function closedPathFromContour(points: readonly Point2[]): THREE.Path {
 
 /**
  * Rim cross-section: outer rim outline with the actual lens opening cut out as
- * a hole, extruded to the requested rim depth with a silky multi-segment bevel
- * that catches studio specular highlights cleanly.
+ * a hole, extruded to the requested rim depth with a smooth beveled profile
+ * and optional variable brow/cheek acetate sculpting.
  */
 export function buildRimGeometry(
   innerContour: readonly Point2[],
   frameThicknessMm: number,
-  rimDepthMm: number
-): THREE.ExtrudeGeometry {
-  const outer = offsetContour(innerContour, frameThicknessMm);
+  rimDepthMm: number,
+  options?: { variableThickness?: boolean; sideSign?: -1 | 1 }
+): THREE.BufferGeometry {
+  let maxY = -Infinity;
+  let minY = Infinity;
+  let maxAbsX = 1;
+  for (const p of innerContour) {
+    if (p.y > maxY) maxY = p.y;
+    if (p.y < minY) minY = p.y;
+    const ax = Math.abs(p.x);
+    if (ax > maxAbsX) maxAbsX = ax;
+  }
+  const yMid = (maxY + minY) / 2;
+  const halfY = Math.max(1, (maxY - minY) / 2);
+  const sideSign = options?.sideSign ?? 1;
+
+  // Variable acetate rim thickness: keeps cardinal extreme bounds virtually
+  // exact while adding subtle fullness at the upper-outer brow shoulder and
+  // gracefully tapering the lower inner cheek rim.
+  const outer = options?.variableThickness
+    ? offsetContour(innerContour, (p) => {
+        const ny = (p.y - yMid) / halfY; // -1 bottom .. +1 top
+        const outerBias = THREE.MathUtils.clamp((p.x * sideSign) / maxAbsX, -1, 1); // +1 outer temple side
+        // Peaks around the upper-outer shoulder (~45 deg) without inflating exact ±1 extremes.
+        const shoulderWeight =
+          Math.max(0, ny) * Math.max(0, outerBias) * 0.14 -
+          Math.max(0, -ny) * Math.max(0, -outerBias) * 0.08;
+        return frameThicknessMm * (1 + shoulderWeight);
+      })
+    : offsetContour(innerContour, frameThicknessMm);
+
   const shape = closedShapeFromContour(outer);
   shape.holes.push(closedPathFromContour([...innerContour].reverse()));
 
   const bevel = Math.min(0.48, rimDepthMm * 0.22);
   const coreDepth = Math.max(0.4, rimDepthMm - 2 * bevel);
 
-  const geometry = new THREE.ExtrudeGeometry(shape, {
+  const raw = new THREE.ExtrudeGeometry(shape, {
     depth: coreDepth,
     steps: 1,
     bevelEnabled: true,
     bevelThickness: bevel,
     bevelSize: bevel,
     bevelOffset: 0,
-    bevelSegments: 6,
+    bevelSegments: 3,
     curveSegments: 1,
   });
-  geometry.translate(0, 0, -coreDepth / 2);
-  geometry.computeVertexNormals();
-  return geometry;
+  raw.translate(0, 0, -coreDepth / 2);
+  const indexed = indexAndNormalizeGeometry(raw);
+  raw.dispose();
+  return indexed;
 }
 
 /**
@@ -510,8 +652,7 @@ export function buildLensGeometry(innerContour: readonly Point2[]): THREE.Buffer
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
+  return normalizeUnitNormals(geometry);
 }
 
 /**
@@ -525,17 +666,18 @@ export function buildSaddleBridgeGeometry(options: {
   archHeight: number;
   depthMm: number;
   shape: GlassesFrameShape;
-}): THREE.ExtrudeGeometry {
-  const { halfSpan, yCenter, topHeight, archHeight, depthMm, shape } = options;
+  keyhole?: boolean;
+}): THREE.BufferGeometry {
+  const { halfSpan, yCenter, topHeight, archHeight, depthMm, shape, keyhole = false } = options;
   const w = Math.max(halfSpan, 4);
   const topY = yCenter + topHeight;
-  const archApexY = yCenter - archHeight * 0.25;
-  const sideBottomY = yCenter - archHeight * (shape === 'cat-eye' ? 1.55 : 1.15);
+  const archApexY = keyhole ? yCenter + topHeight * 0.1 : yCenter - archHeight * 0.25;
+  const sideBottomY = yCenter - archHeight * (keyhole ? 1.7 : shape === 'cat-eye' ? 1.55 : 1.15);
 
   const curvePts: THREE.Vector2[] = [];
-  const topSteps = 14;
+  const topSteps = 10;
   // Slightly flat-crowned brow bar across top (cat-eye & wayfarer signature).
-  const crownLift = shape === 'rectangle' ? 0.55 : shape === 'square' ? 0.25 : 0.3;
+  const crownLift = keyhole ? 0.15 : shape === 'rectangle' ? 0.55 : shape === 'square' ? 0.25 : 0.3;
   for (let i = 0; i <= topSteps; i += 1) {
     const t = i / topSteps;
     const x = -w + 2 * w * t;
@@ -543,8 +685,8 @@ export function buildSaddleBridgeGeometry(options: {
     curvePts.push(new THREE.Vector2(x, topY + crownLift * arch));
   }
 
-  // Right side wraps cleanly down and connects into a rounded nose arch.
-  const botSteps = 22;
+  // Right side wraps cleanly down and connects into a rounded nose arch (or keyhole slot).
+  const botSteps = keyhole ? 20 : 16;
   const shapeBot = new THREE.Shape();
   shapeBot.moveTo(curvePts[0].x, curvePts[0].y);
   for (let i = 1; i < curvePts.length; i += 1) {
@@ -554,30 +696,42 @@ export function buildSaddleBridgeGeometry(options: {
   for (let i = 1; i < botSteps; i += 1) {
     const t = i / botSteps; // 0 = right, 1 = left
     const x = w - 2 * w * t;
-    // Smooth cosine arch cutout underneath the saddle bridge.
-    const u = Math.sin(t * Math.PI);
-    const archProfile = Math.pow(u, shape === 'cat-eye' ? 0.72 : 0.82);
-    const y = sideBottomY + (archApexY - sideBottomY) * archProfile;
-    shapeBot.lineTo(x, y);
+    if (keyhole) {
+      // Classic pinched keyhole neck widening smoothly into a circular upper arch.
+      const dist = Math.abs(t - 0.5) * 2; // 0 at center, 1 at sides
+      const keyholeProfile =
+        dist < 0.38
+          ? Math.pow(Math.cos((dist / 0.38) * (Math.PI / 2)), 0.55)
+          : Math.max(0, 1 - Math.pow((dist - 0.38) / 0.62, 0.7) * 1.15);
+      const y = sideBottomY + (archApexY - sideBottomY) * Math.max(0, keyholeProfile);
+      shapeBot.lineTo(x, y);
+    } else {
+      // Smooth cosine arch cutout underneath the saddle bridge.
+      const u = Math.sin(t * Math.PI);
+      const archProfile = Math.pow(u, shape === 'cat-eye' ? 0.72 : 0.82);
+      const y = sideBottomY + (archApexY - sideBottomY) * archProfile;
+      shapeBot.lineTo(x, y);
+    }
   }
   shapeBot.lineTo(-w, sideBottomY);
   shapeBot.closePath();
 
   const bevel = Math.min(0.45, depthMm * 0.16);
   const coreDepth = Math.max(0.5, depthMm - 2 * bevel);
-  const geometry = new THREE.ExtrudeGeometry(shapeBot, {
+  const raw = new THREE.ExtrudeGeometry(shapeBot, {
     depth: coreDepth,
     steps: 1,
     bevelEnabled: true,
     bevelThickness: bevel,
     bevelSize: bevel,
     bevelOffset: 0,
-    bevelSegments: 4,
-    curveSegments: 8,
+    bevelSegments: 2,
+    curveSegments: 4,
   });
-  geometry.translate(0, 0, -coreDepth / 2);
-  geometry.computeVertexNormals();
-  return geometry;
+  raw.translate(0, 0, -coreDepth / 2);
+  const indexed = indexAndNormalizeGeometry(raw);
+  raw.dispose();
+  return indexed;
 }
 
 /**
@@ -597,9 +751,8 @@ export function buildWireBridgeGeometry(options: {
     new THREE.Vector3(halfSpan * 0.42, yBridge + arch, zOffset + 0.3),
     new THREE.Vector3(halfSpan, yBridge, zOffset)
   );
-  const geometry = new THREE.TubeGeometry(curve, 36, radius, 16, false);
-  geometry.computeVertexNormals();
-  return geometry;
+  const geometry = new THREE.TubeGeometry(curve, 24, radius, 10, false);
+  return normalizeUnitNormals(geometry) as THREE.TubeGeometry;
 }
 
 /** Straight slender upper brow bar for double-bridge pilot aviators. */
@@ -616,9 +769,8 @@ export function buildBrowBarGeometry(options: {
     new THREE.Vector3(halfSpan * 0.35, yBar + 0.35, zOffset + 0.25),
     new THREE.Vector3(halfSpan, yBar, zOffset)
   );
-  const geometry = new THREE.TubeGeometry(curve, 24, radius, 14, false);
-  geometry.computeVertexNormals();
-  return geometry;
+  const geometry = new THREE.TubeGeometry(curve, 18, radius, 10, false);
+  return normalizeUnitNormals(geometry) as THREE.TubeGeometry;
 }
 
 /**
@@ -631,26 +783,26 @@ export function buildEndpieceWingGeometry(options: {
   rimDepthMm: number;
   frameThicknessMm: number;
   isMetal: boolean;
-}): THREE.ExtrudeGeometry {
+}): THREE.BufferGeometry {
   const { shape, sideSign, rimDepthMm, frameThicknessMm, isMetal } = options;
   const shape2d = new THREE.Shape();
 
   if (shape === 'cat-eye') {
-    // Prominent swept-up acetate cat-eye horn wing matching Vesper photo:
-    // blends deeply over the upper-outer rim and flares sharply outward/upward.
+    // Swept-up acetate cat-eye horn wing sized realistically so a 144 mm frame
+    // stays close to spec instead of flaring out to 160 mm.
     const pts: Point2[] = [
-      { x: -7.5, y: 11.4 },
-      { x: -1.8, y: 10.6 },
-      { x: 3.4, y: 9.8 },
-      { x: 6.4, y: 9.5 },
-      { x: 7.0, y: 8.6 },
-      { x: 6.2, y: 4.1 },
-      { x: 4.8, y: -0.6 },
-      { x: 2.2, y: -6.8 },
-      { x: 0.1, y: -9.5 },
-      { x: -1.6, y: -5.2 },
-      { x: -2.2, y: 2.6 },
-      { x: -4.2, y: 7.8 },
+      { x: -7.2, y: 10.6 },
+      { x: -1.8, y: 9.8 },
+      { x: 2.2, y: 9.0 },
+      { x: 4.1, y: 8.6 },
+      { x: 4.5, y: 7.7 },
+      { x: 3.9, y: 3.4 },
+      { x: 2.9, y: -0.9 },
+      { x: 1.4, y: -6.0 },
+      { x: 0.0, y: -8.6 },
+      { x: -1.5, y: -4.8 },
+      { x: -2.0, y: 2.4 },
+      { x: -4.0, y: 7.4 },
     ];
     const scaled = pts.map((p) => ({ x: sideSign * p.x, y: p.y }));
     const ccw = ensureCCW(scaled);
@@ -659,14 +811,14 @@ export function buildEndpieceWingGeometry(options: {
   } else if (shape === 'rectangle') {
     // Sculpted wayfarer outer-upper lug with slight outward flare (Mercer).
     const pts: Point2[] = [
-      { x: -4.8, y: 4.8 },
-      { x: 1.5, y: 4.4 },
-      { x: 4.6, y: 3.8 },
-      { x: 4.9, y: 2.4 },
-      { x: 4.1, y: -1.8 },
-      { x: 1.8, y: -3.8 },
-      { x: -2.4, y: -3.2 },
-      { x: -3.4, y: 1.4 },
+      { x: -4.4, y: 4.6 },
+      { x: 1.2, y: 4.2 },
+      { x: 3.2, y: 3.6 },
+      { x: 3.4, y: 2.2 },
+      { x: 2.8, y: -1.6 },
+      { x: 1.4, y: -3.6 },
+      { x: -2.2, y: -3.0 },
+      { x: -3.1, y: 1.4 },
     ];
     const scaled = pts.map((p) => ({ x: sideSign * p.x, y: p.y }));
     const ccw = ensureCCW(scaled);
@@ -675,12 +827,12 @@ export function buildEndpieceWingGeometry(options: {
   } else if (shape === 'square') {
     // Crisp beveled geometric lug matching Atelier Square.
     const pts: Point2[] = [
-      { x: -3.4, y: 3.6 },
-      { x: 2.8, y: 3.2 },
-      { x: 4.4, y: 2.6 },
-      { x: 4.4, y: -1.8 },
-      { x: 2.4, y: -2.8 },
-      { x: -2.4, y: -2.6 },
+      { x: -3.2, y: 3.4 },
+      { x: 1.9, y: 3.0 },
+      { x: 2.8, y: 2.4 },
+      { x: 2.8, y: -1.6 },
+      { x: 1.6, y: -2.6 },
+      { x: -2.2, y: -2.4 },
     ];
     const scaled = pts.map((p) => ({ x: sideSign * p.x, y: p.y }));
     const ccw = ensureCCW(scaled);
@@ -688,13 +840,13 @@ export function buildEndpieceWingGeometry(options: {
     shape2d.closePath();
   } else {
     // Sleek slim metal/minimal endpiece tab (Harbor Round, Meridian Aviator, Aurelia Oval).
-    const h = isMetal ? 1.55 : Math.max(2.1, frameThicknessMm * 0.55);
-    const out = isMetal ? 3.8 : 3.2;
+    const h = isMetal ? 1.5 : Math.max(2.0, frameThicknessMm * 0.52);
+    const out = isMetal ? 2.8 : 2.5;
     const pts: Point2[] = [
-      { x: -2.2, y: h },
+      { x: -2.0, y: h },
       { x: out, y: h * 0.85 },
       { x: out, y: -h * 0.85 },
-      { x: -2.2, y: -h },
+      { x: -2.0, y: -h },
     ];
     const scaled = pts.map((p) => ({ x: sideSign * p.x, y: p.y }));
     const ccw = ensureCCW(scaled);
@@ -705,23 +857,24 @@ export function buildEndpieceWingGeometry(options: {
   const depth = isMetal ? Math.max(1.8, rimDepthMm * 0.82) : rimDepthMm;
   const bevel = Math.min(0.4, depth * 0.16);
   const coreDepth = Math.max(0.4, depth - 2 * bevel);
-  const geometry = new THREE.ExtrudeGeometry(shape2d, {
+  const raw = new THREE.ExtrudeGeometry(shape2d, {
     depth: coreDepth,
     steps: 1,
     bevelEnabled: true,
     bevelThickness: bevel,
     bevelSize: bevel,
     bevelOffset: 0,
-    bevelSegments: 4,
-    curveSegments: 8,
+    bevelSegments: 2,
+    curveSegments: 4,
   });
-  geometry.translate(0, 0, -coreDepth / 2);
-  geometry.computeVertexNormals();
-  return geometry;
+  raw.translate(0, 0, -coreDepth / 2);
+  const indexed = indexAndNormalizeGeometry(raw);
+  raw.dispose();
+  return indexed;
 }
 
 /** Smooth teardrop silicone nose pad geometry for adjustable wire frames. */
-export function buildNosePadGeometry(): THREE.ExtrudeGeometry {
+export function buildNosePadGeometry(): THREE.BufferGeometry {
   const ctrl: Point2[] = [
     { x: 0, y: 5.2 },
     { x: 2.3, y: 3.1 },
@@ -733,21 +886,22 @@ export function buildNosePadGeometry(): THREE.ExtrudeGeometry {
     { x: -2.3, y: 3.1 },
     { x: 0, y: 5.2 },
   ];
-  const pts = ensureCCW(sampleClosedSpline(ctrl, 28));
+  const pts = ensureCCW(sampleClosedSpline(ctrl, 20));
   const shape = closedShapeFromContour(pts);
-  const geometry = new THREE.ExtrudeGeometry(shape, {
+  const raw = new THREE.ExtrudeGeometry(shape, {
     depth: 0.9,
     steps: 1,
     bevelEnabled: true,
     bevelThickness: 0.45,
     bevelSize: 0.35,
     bevelOffset: 0,
-    bevelSegments: 3,
-    curveSegments: 4,
+    bevelSegments: 2,
+    curveSegments: 2,
   });
-  geometry.translate(0, 0, -0.45);
-  geometry.computeVertexNormals();
-  return geometry;
+  raw.translate(0, 0, -0.45);
+  const indexed = indexAndNormalizeGeometry(raw);
+  raw.dispose();
+  return indexed;
 }
 
 /** Delicate curved swan-neck nose pad arm connecting inner rim to nose pad. */
@@ -759,16 +913,15 @@ export function buildNosePadArmGeometry(sideSign: -1 | 1): THREE.TubeGeometry {
     new THREE.Vector3(-sideSign * 2.8, -5.2, -6.2),
     new THREE.Vector3(-sideSign * 3.4, -6.2, -8.4)
   );
-  const geometry = new THREE.TubeGeometry(curve, 18, 0.42, 10, false);
-  geometry.computeVertexNormals();
-  return geometry;
+  const geometry = new THREE.TubeGeometry(curve, 14, 0.42, 8, false);
+  return normalizeUnitNormals(geometry) as THREE.TubeGeometry;
 }
 
 /**
  * Molded integrated acetate nose pad sculpted onto the rear-inner nasal rim
  * shoulder of non-metal frames (clearly visible in front, side, and top views).
  */
-export function buildIntegratedNosePadGeometry(sideSign: -1 | 1, rimDepthMm: number): THREE.ExtrudeGeometry {
+export function buildIntegratedNosePadGeometry(sideSign: -1 | 1, rimDepthMm: number): THREE.BufferGeometry {
   // Elongated tear-fin hugging the nasal slope, oriented downward & slightly inward.
   const ctrl: Point2[] = [
     { x: 0, y: 7.4 },
@@ -781,25 +934,26 @@ export function buildIntegratedNosePadGeometry(sideSign: -1 | 1, rimDepthMm: num
     { x: -sideSign * 1.3, y: 5.2 },
     { x: 0, y: 7.4 },
   ];
-  const pts = ensureCCW(sampleClosedSpline(ctrl, 28));
+  const pts = ensureCCW(sampleClosedSpline(ctrl, 20));
   const shape = closedShapeFromContour(pts);
   const padDepth = Math.min(4.8, Math.max(2.6, rimDepthMm * 0.95));
   const bevel = Math.min(0.7, padDepth * 0.22);
   const coreDepth = Math.max(0.4, padDepth - 2 * bevel);
-  const geometry = new THREE.ExtrudeGeometry(shape, {
+  const raw = new THREE.ExtrudeGeometry(shape, {
     depth: coreDepth,
     steps: 1,
     bevelEnabled: true,
     bevelThickness: bevel,
     bevelSize: 0.55,
     bevelOffset: 0,
-    bevelSegments: 4,
-    curveSegments: 4,
+    bevelSegments: 2,
+    curveSegments: 2,
   });
   // Extrude strictly backward (-Z) from the rear face of the rim so it never pokes forward.
-  geometry.translate(0, 0, -coreDepth - bevel);
-  geometry.computeVertexNormals();
-  return geometry;
+  raw.translate(0, 0, -coreDepth - bevel);
+  const indexed = indexAndNormalizeGeometry(raw);
+  raw.dispose();
+  return indexed;
 }
 
 /**
@@ -875,21 +1029,41 @@ export function buildTempleGeometry(
   thicknessMm: number,
   finish: FrameFinish = 'gloss',
   sideSign: -1 | 1 = 1,
-  options: { sleevedTip?: boolean } = {}
+  options: {
+    sleevedTip?: boolean;
+    earDropMm?: number;
+    bowOutMm?: number;
+    hookInMm?: number;
+  } = {}
 ): THREE.BufferGeometry {
   const isMetal = finish === 'metal';
   // A separate sleeve mesh is built when the frame has an ear-tip colour, so
   // the metal/hinge arm itself stays a plain wire under the sleeve.
   const hasSleeve = options.sleevedTip !== false;
   const effectiveThickness = isMetal ? Math.min(thicknessMm, 1.8) : thicknessMm;
-  const segments = 56;
-  const radial = 12;
+  const segments = 36;
+  const radial = 10;
 
   const earStart = Math.max(
     lengthMm * 0.62,
     lengthMm - Math.min(42, Math.max(26, lengthMm * 0.28))
   );
-  const earDrop = Math.min(28, Math.max(18, lensHeightMm * 0.46));
+  const earDrop =
+    typeof options.earDropMm === 'number' && Number.isFinite(options.earDropMm)
+      ? options.earDropMm
+      : Math.min(28, Math.max(18, lensHeightMm * 0.46));
+  const bowOutMax =
+    typeof options.bowOutMm === 'number' && Number.isFinite(options.bowOutMm)
+      ? options.bowOutMm
+      : isMetal
+        ? 2.6
+        : 1.75;
+  const hookInMax =
+    typeof options.hookInMm === 'number' && Number.isFinite(options.hookInMm)
+      ? options.hookInMm
+      : isMetal
+        ? 8.2
+        : 6.4;
 
   const positions: number[] = [];
   const uvs: number[] = [];
@@ -906,8 +1080,8 @@ export function buildTempleGeometry(
 
     // Top profile (X): subtle outward bow around cheekbones/temples (+sideSign),
     // smoothly returning and hugging inward (-sideSign) behind the ear!
-    const bowOut = Math.sin(Math.min(1, frac / 0.68) * Math.PI) * (isMetal ? 2.6 : 1.75);
-    const hookIn = Math.pow(tEar, 1.55) * (isMetal ? 8.2 : 6.4);
+    const bowOut = Math.sin(Math.min(1, frac / 0.68) * Math.PI) * bowOutMax;
+    const hookIn = Math.pow(tEar, 1.55) * hookInMax;
     const centerX = sideSign * (bowOut - hookIn);
 
     // Depth (Z): strictly linear back to -lengthMm for exact length specs.
@@ -988,7 +1162,7 @@ export function buildTempleGeometry(
   const lastRow = segments * radial;
   const backCenterIdx = positions.length / 3;
   positions.push(
-    sideSign * (0 - Math.pow(1, 1.55) * (isMetal ? 8.2 : 6.4)),
+    sideSign * (0 - hookInMax),
     -earDrop,
     -lengthMm
   );
@@ -1002,8 +1176,7 @@ export function buildTempleGeometry(
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
+  return normalizeUnitNormals(geometry);
 }
 
 /**
@@ -1016,16 +1189,28 @@ export function buildTempleTipGeometry(
   lensHeightMm: number,
   thicknessMm: number,
   sideSign: -1 | 1 = 1,
-  startFrac = 0.68
+  startFrac = 0.68,
+  curve?: { earDropMm?: number; bowOutMm?: number; hookInMm?: number }
 ): THREE.BufferGeometry {
   const start = Math.min(0.95, Math.max(0.4, startFrac));
-  const segments = 26;
-  const radial = 14;
+  const segments = 20;
+  const radial = 10;
   const earStart = Math.max(
     lengthMm * 0.62,
     lengthMm - Math.min(42, Math.max(26, lengthMm * 0.28))
   );
-  const earDrop = Math.min(28, Math.max(18, lensHeightMm * 0.46));
+  const earDrop =
+    typeof curve?.earDropMm === 'number' && Number.isFinite(curve.earDropMm)
+      ? curve.earDropMm
+      : Math.min(28, Math.max(18, lensHeightMm * 0.46));
+  const bowOutMax =
+    typeof curve?.bowOutMm === 'number' && Number.isFinite(curve.bowOutMm)
+      ? curve.bowOutMm
+      : 2.6;
+  const hookInMax =
+    typeof curve?.hookInMm === 'number' && Number.isFinite(curve.hookInMm)
+      ? curve.hookInMm
+      : 8.2;
   const baseRx = Math.max(1.15, Math.min(thicknessMm, 1.8) * 0.62);
 
   const positions: number[] = [];
@@ -1039,8 +1224,8 @@ export function buildTempleTipGeometry(
     const tEar = Math.min(1, Math.max(0, (u - earStart) / Math.max(1e-6, lengthMm - earStart)));
     const smoothEar = tEar * tEar * (3 - 2 * tEar);
     const centerY = -earDrop * Math.pow(smoothEar, 1.15);
-    const bowOut = Math.sin(Math.min(1, frac / 0.68) * Math.PI) * 2.6;
-    const hookIn = Math.pow(tEar, 1.55) * 8.2;
+    const bowOut = Math.sin(Math.min(1, frac / 0.68) * Math.PI) * bowOutMax;
+    const hookIn = Math.pow(tEar, 1.55) * hookInMax;
     const centerX = sideSign * (bowOut - hookIn);
     const centerZ = -u;
 
@@ -1078,7 +1263,7 @@ export function buildTempleTipGeometry(
 
   // Front cap (toward the hinge) & rear tip cap (rounded end).
   const firstStart = -start * lengthMm;
-  const firstBow = Math.sin(Math.min(1, start / 0.68) * Math.PI) * 2.6;
+  const firstBow = Math.sin(Math.min(1, start / 0.68) * Math.PI) * bowOutMax;
   const frontCenterIdx = positions.length / 3;
   positions.push(sideSign * firstBow, 0, firstStart);
   uvs.push(0, 0.5);
@@ -1087,7 +1272,7 @@ export function buildTempleTipGeometry(
   }
   const lastRow = segments * radial;
   const backCenterIdx = positions.length / 3;
-  positions.push(sideSign * (0 - 8.2), -earDrop, -lengthMm);
+  positions.push(sideSign * (0 - hookInMax), -earDrop, -lengthMm);
   uvs.push(1, 0.5);
   for (let j = 0; j < radial; j += 1) {
     indices.push(backCenterIdx, lastRow + ((j + 1) % radial), lastRow + j);
@@ -1097,6 +1282,5 @@ export function buildTempleTipGeometry(
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
-  geometry.computeVertexNormals();
-  return geometry;
+  return normalizeUnitNormals(geometry);
 }

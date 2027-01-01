@@ -19,8 +19,17 @@ export const FRAME_FINISHES = ['gloss', 'matte', 'metal'] as const;
 export type FrameFinish = (typeof FRAME_FINISHES)[number];
 
 /** Server-safe generator/model version markers (no Three.js imports). */
-export const GLASSES_GENERATOR_VERSION = 1;
-export const GLASSES_MODEL_FORMAT_VERSION = 'procedural-glb-v1';
+export const GLASSES_GENERATOR_VERSION = 4;
+export const GLASSES_MODEL_FORMAT_VERSION = 'procedural-glb-v4';
+
+export const BRIDGE_STYLES = ['auto', 'saddle', 'keyhole', 'wire', 'double'] as const;
+export type BridgeStyle = (typeof BRIDGE_STYLES)[number];
+
+/** Normalized right-lens (+X) opening control point in approximately [-1.25, 1.25]. */
+export interface ContourPoint {
+  x: number;
+  y: number;
+}
 
 export interface GlassesConfig {
   frameShape: GlassesFrameShape;
@@ -57,6 +66,26 @@ export interface GlassesConfig {
   lensTint: string;
   /** 0 = fully opaque tinted lens, 1 = nearly clear lens. */
   lensTransparency: number;
+  /**
+   * Optional product-specific right-lens (+X) opening contour traced or refined
+   * from a front reference photograph. When present, overrides the built-in
+   * preset silhouette while keeping left lens symmetrically mirrored.
+   */
+  lensContour?: ContourPoint[];
+  /** Explicit bridge construction override; defaults to 'auto' (derived from shape & finish). */
+  bridgeStyle?: BridgeStyle;
+  /** Vertical bridge anchor ratio relative to lensHeightMm (0–0.45). */
+  bridgeHeightRatio?: number;
+  /** Bridge arch lift / nose cutout ratio relative to lensHeightMm (0.04–0.32). */
+  bridgeArchRatio?: number;
+  /** Vertical hinge & endpiece anchor ratio relative to lensHeightMm (-0.05–0.45). */
+  hingeHeightRatio?: number;
+  /** Downward ear-hook drop measured from side reference views (mm). */
+  templeDropMm?: number;
+  /** Outward temple bow clearance measured from top reference views (mm). */
+  templeBowMm?: number;
+  /** Inward rear ear hook measured from top reference views (mm). */
+  templeHookInMm?: number;
 }
 
 export type GlassesConfigInput = Omit<Partial<GlassesConfig>, 'frameShape'> & {
@@ -84,6 +113,15 @@ export const GLASSES_CONFIG_LIMITS = {
   lensTransparency: { min: 0, max: 1 },
   frameTransparency: { min: 0, max: 1 },
   templeTipTransparency: { min: 0, max: 1 },
+  bridgeHeightRatio: { min: 0, max: 0.45 },
+  bridgeArchRatio: { min: 0.04, max: 0.32 },
+  hingeHeightRatio: { min: -0.05, max: 0.45 },
+  templeDropMm: { min: 8, max: 38 },
+  templeBowMm: { min: 0, max: 7 },
+  templeHookInMm: { min: 2, max: 15 },
+  lensContourMinPoints: 8,
+  lensContourMaxPoints: 64,
+  lensContourCoordAbsMax: 1.25,
 } as const;
 
 const FRAME_WIDTH_SCALE_RANGE = { min: 0.75, max: 1.25 } as const;
@@ -255,6 +293,98 @@ export function resolveGlassesConfig(input: GlassesConfigInput = {}): ResolvedGl
     limits.lensTransparency
   );
 
+  let bridgeStyle: BridgeStyle | undefined;
+  if (input.bridgeStyle !== undefined && input.bridgeStyle !== null) {
+    if (
+      typeof input.bridgeStyle !== 'string' ||
+      !(BRIDGE_STYLES as readonly string[]).includes(input.bridgeStyle)
+    ) {
+      throw new RangeError(`bridgeStyle must be one of: ${BRIDGE_STYLES.join(', ')}.`);
+    }
+    if (input.bridgeStyle !== 'auto') {
+      bridgeStyle = input.bridgeStyle as BridgeStyle;
+    }
+  }
+
+  let lensContour: ContourPoint[] | undefined;
+  if (input.lensContour !== undefined && input.lensContour !== null) {
+    if (!Array.isArray(input.lensContour)) {
+      throw new RangeError('lensContour must be an array of { x, y } points.');
+    }
+    if (
+      input.lensContour.length < limits.lensContourMinPoints ||
+      input.lensContour.length > limits.lensContourMaxPoints
+    ) {
+      throw new RangeError(
+        `lensContour must contain between ${limits.lensContourMinPoints} and ${limits.lensContourMaxPoints} points.`
+      );
+    }
+    lensContour = input.lensContour.map((pt, index) => {
+      if (
+        !pt ||
+        typeof pt !== 'object' ||
+        typeof pt.x !== 'number' ||
+        typeof pt.y !== 'number' ||
+        !Number.isFinite(pt.x) ||
+        !Number.isFinite(pt.y)
+      ) {
+        throw new RangeError(`lensContour point ${index} must have finite x and y numbers.`);
+      }
+      if (
+        Math.abs(pt.x) > limits.lensContourCoordAbsMax ||
+        Math.abs(pt.y) > limits.lensContourCoordAbsMax
+      ) {
+        throw new RangeError(
+          `lensContour point ${index} must lie within [-${limits.lensContourCoordAbsMax}, ${limits.lensContourCoordAbsMax}].`
+        );
+      }
+      return {
+        x: Math.round(pt.x * 10000) / 10000,
+        y: Math.round(pt.y * 10000) / 10000,
+      };
+    });
+  }
+
+  const readOptionalNumber = (
+    raw: unknown,
+    label: string,
+    range: { min: number; max: number }
+  ): number | undefined => {
+    if (raw === undefined || raw === null) return undefined;
+    return readNumber(raw, range.min, label, range);
+  };
+
+  const bridgeHeightRatio = readOptionalNumber(
+    input.bridgeHeightRatio,
+    'bridgeHeightRatio',
+    limits.bridgeHeightRatio
+  );
+  const bridgeArchRatio = readOptionalNumber(
+    input.bridgeArchRatio,
+    'bridgeArchRatio',
+    limits.bridgeArchRatio
+  );
+  const hingeHeightRatio = readOptionalNumber(
+    input.hingeHeightRatio,
+    'hingeHeightRatio',
+    limits.hingeHeightRatio
+  );
+  const templeDropMm = readOptionalNumber(
+    input.templeDropMm,
+    'templeDropMm',
+    limits.templeDropMm
+  );
+  const templeBowMm = readOptionalNumber(
+    input.templeBowMm,
+    'templeBowMm',
+    limits.templeBowMm
+  );
+  const templeHookInMm = readOptionalNumber(
+    input.templeHookInMm,
+    'templeHookInMm',
+    limits.templeHookInMm
+  );
+
   return {
     frameShape: shape,
     frameWidthMm,
@@ -277,5 +407,13 @@ export function resolveGlassesConfig(input: GlassesConfigInput = {}): ResolvedGl
     frameTransparency,
     lensTint: normalizeHexColor(input.lensTint, LENS_TINT, 'lensTint'),
     lensTransparency,
+    ...(lensContour ? { lensContour } : {}),
+    ...(bridgeStyle ? { bridgeStyle } : {}),
+    ...(bridgeHeightRatio !== undefined ? { bridgeHeightRatio } : {}),
+    ...(bridgeArchRatio !== undefined ? { bridgeArchRatio } : {}),
+    ...(hingeHeightRatio !== undefined ? { hingeHeightRatio } : {}),
+    ...(templeDropMm !== undefined ? { templeDropMm } : {}),
+    ...(templeBowMm !== undefined ? { templeBowMm } : {}),
+    ...(templeHookInMm !== undefined ? { templeHookInMm } : {}),
   };
 }
