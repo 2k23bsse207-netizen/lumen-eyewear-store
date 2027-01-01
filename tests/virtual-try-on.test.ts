@@ -215,7 +215,7 @@ describe('try-on landmarks: projection, mirroring and face frame', () => {
     assert.ok(frame);
     almostVec(frame.anchor, [0, 0, 0]);
     almostEqual(frame.faceWidthPx, 140);
-    almostEqual(frame.eyeDistancePx, 64);
+    almostEqual(frame.eyeDistancePx, 66); // rigid eye-corner midpoint spacing
     almostEqual(frame.coverage, 0.14);
     almostEqual(angleBetweenQuats(frame.quaternion, IDENTITY), 0, 1e-6);
   });
@@ -229,10 +229,26 @@ describe('try-on landmarks: projection, mirroring and face frame', () => {
     );
     assert.ok(frame);
     almostEqual(frame.faceWidthPx, 140, 1e-4);
-    // Projected x span shrank, but 3D depth restores true scale.
-    assert.ok(frame.eyeDistancePx - 63.9 < 0.2 || frame.eyeDistancePx <= 64);
+    // Projected x span shrank, but 3D depth restores true rigid corner-midpoint scale.
+    almostEqual(frame.eyeDistancePx, 66, 1e-4);
     const expected: Quat = [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)];
     assert.ok(Math.abs(Math.abs(dotQuat(frame.quaternion, expected)) - 1) < 1e-5);
+  });
+
+  it('anchors on rigid bony nasal-saddle landmarks and ignores eye glancing', () => {
+    const makeGaze = (irisShiftX: number, irisShiftY: number): FaceLandmark[] => {
+      const pts = faceLandmarksFromBasis([1, 0, 0], [0, 1, 0]);
+      pts[FACE_LANDMARK_INDEX.noseBridge] = { x: 0.5, y: 0.486, z: -0.008 };
+      pts[FACE_LANDMARK_INDEX.nasalSaddle] = { x: 0.5, y: 0.494, z: -0.01 };
+      pts[FACE_LANDMARK_INDEX.lowerBridge] = { x: 0.5, y: 0.506, z: -0.012 };
+      pts[FACE_LANDMARK_INDEX.rightIris] = { x: 1 - (532 + irisShiftX) / 1000, y: (500 - irisShiftY) / 1000, z: 0 };
+      pts[FACE_LANDMARK_INDEX.leftIris] = { x: 1 - (468 + irisShiftX) / 1000, y: (500 - irisShiftY) / 1000, z: 0 };
+      return pts;
+    };
+    const center = computeFaceFrame(makeGaze(0, 0), SQUARE_PROJECTION)!;
+    const glancing = computeFaceFrame(makeGaze(6, 4), SQUARE_PROJECTION)!;
+    almostVec(center.anchor, glancing.anchor, 1e-6);
+    almostEqual(center.eyeDistancePx, glancing.eyeDistancePx, 1e-6);
   });
 
   it('extracts roll and pitch head orientations used for glasses rotation', () => {
@@ -428,6 +444,34 @@ describe('try-on fitting: scale, calibration and model dimensions', () => {
       null
     );
   });
+
+  it('applies per-frame bridge seating offset and stabilizes scale under yaw+pitch turns', () => {
+    const seated = computeGlassesPose(
+      face,
+      { frameWidthMm: 140, bboxWidthUnits: 140, bridgeYOffsetMm: -3 },
+      null
+    )!;
+    const mmToPx = 140 / REFERENCE_FACE_WIDTH_MM;
+    almostEqual(seated.position[1], -8 - 3 * mmToPx, 1e-5);
+
+    // Combined yaw=40° and pitch=25° with slightly distorted raw cheek width
+    // stays much closer to true frontal width than raw faceWidthPx alone.
+    const frontal = computeGlassesPose(
+      { ...face, faceWidthPx: 140, faceHeightPx: 175, yawDeg: 0, pitchDeg: 0, widthToHeightRatio: 0.8 },
+      { frameWidthMm: 140, bboxWidthUnits: 140 },
+      null
+    )!;
+    const turned = computeGlassesPose(
+      { ...face, faceWidthPx: 118, faceHeightPx: 175, yawDeg: 40, pitchDeg: 25, widthToHeightRatio: 0.8 },
+      { frameWidthMm: 140, bboxWidthUnits: 140 },
+      null
+    )!;
+    assert.ok(
+      Math.abs(turned.scale - frontal.scale) <
+        Math.abs((118 / REFERENCE_FACE_WIDTH_MM) - frontal.scale),
+      'yaw+pitch compensation should pull scale back toward frontal width'
+    );
+  });
 });
 
 describe('try-on smoothing and guidance', () => {
@@ -496,6 +540,26 @@ describe('try-on smoothing and guidance', () => {
       16
     );
     assert.ok(angleBetweenQuats(IDENTITY, next.quaternion) < angleDeg(20));
+  });
+
+  it('damps implausible single-frame hand-occlusion spikes without snapping', () => {
+    const smoother = new PoseSmoother();
+    smoother.update(
+      { position: [0, 0, 0], quaternion: IDENTITY, scale: 140 },
+      0
+    );
+    // Simulate a sudden 1-frame hand swipe teleporting anchor by 300px and scale by 2x
+    const glitch = smoother.update(
+      {
+        position: [300, -180, 0],
+        quaternion: quatFromAxisAngleZ(angleDeg(75)),
+        scale: 280,
+      },
+      33
+    );
+    assert.ok(Math.hypot(glitch.position[0], glitch.position[1]) < 62);
+    assert.ok(glitch.scale < 175);
+    assert.ok(angleBetweenQuats(IDENTITY, glitch.quaternion) < angleDeg(25));
   });
 
   it('derives clear no-face, low-light, distance, centering and live guidance', () => {

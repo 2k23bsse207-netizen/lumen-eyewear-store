@@ -101,22 +101,24 @@ export class PoseSmoother {
   private readonly rotationBeta: number;
   private currentQuaternion: Quat | null = null;
   private previousTargetQuaternion: Quat | null = null;
+  private lastPosition: Vec3 | null = null;
+  private lastScale: number | null = null;
   private lastTime: number | null = null;
 
   constructor(options: PoseSmootherOptions = {}) {
     const position = options.position ?? {};
     this.positionFilters = [
-      new OneEuroFilter({ minCutoff: 1.7, beta: 0.006, ...position }),
-      new OneEuroFilter({ minCutoff: 1.7, beta: 0.006, ...position }),
-      new OneEuroFilter({ minCutoff: 1.7, beta: 0.006, ...position }),
+      new OneEuroFilter({ minCutoff: 1.2, beta: 0.03, ...position }),
+      new OneEuroFilter({ minCutoff: 1.2, beta: 0.03, ...position }),
+      new OneEuroFilter({ minCutoff: 1.0, beta: 0.02, ...position }),
     ];
     this.scaleFilter = new OneEuroFilter({
-      minCutoff: 1.3,
-      beta: 0.03,
+      minCutoff: 0.85,
+      beta: 0.025,
       ...(options.scale ?? {}),
     });
-    this.rotationMinCutoff = options.rotation?.minCutoff ?? 1.4;
-    this.rotationBeta = options.rotation?.beta ?? 0.35;
+    this.rotationMinCutoff = options.rotation?.minCutoff ?? 1.1;
+    this.rotationBeta = options.rotation?.beta ?? 0.55;
   }
 
   reset(): void {
@@ -124,13 +126,15 @@ export class PoseSmoother {
     this.scaleFilter.reset();
     this.currentQuaternion = null;
     this.previousTargetQuaternion = null;
+    this.lastPosition = null;
+    this.lastScale = null;
     this.lastTime = null;
   }
 
   update(target: PoseTarget, timestampMs: number): SmoothedPose {
     const quaternion = normalizeQuat(target.quaternion);
     const scale = Number.isFinite(target.scale) ? target.scale : 0;
-    const position: Vec3 = [
+    const rawPosition: Vec3 = [
       Number.isFinite(target.position[0]) ? target.position[0] : 0,
       Number.isFinite(target.position[1]) ? target.position[1] : 0,
       Number.isFinite(target.position[2]) ? target.position[2] : 0,
@@ -140,44 +144,81 @@ export class PoseSmoother {
       this.lastTime === null ||
       this.currentQuaternion === null ||
       this.previousTargetQuaternion === null ||
+      this.lastPosition === null ||
+      this.lastScale === null ||
       timestampMs - this.lastTime > 250 ||
       timestampMs < this.lastTime
     ) {
       const snapped: SmoothedPose = {
-        position,
+        position: rawPosition,
         quaternion,
         scale,
       };
       this.lastTime = timestampMs;
       this.currentQuaternion = quaternion;
       this.previousTargetQuaternion = quaternion;
-      this.positionFilters[0].filter(position[0], timestampMs);
-      this.positionFilters[1].filter(position[1], timestampMs);
-      this.positionFilters[2].filter(position[2], timestampMs);
+      this.lastPosition = [...rawPosition] as Vec3;
+      this.lastScale = scale;
+      this.positionFilters[0].filter(rawPosition[0], timestampMs);
+      this.positionFilters[1].filter(rawPosition[1], timestampMs);
+      this.positionFilters[2].filter(rawPosition[2], timestampMs);
       this.scaleFilter.filter(scale, timestampMs);
       return snapped;
     }
 
     const dtSeconds = Math.min(0.25, Math.max(0.001, (timestampMs - this.lastTime) / 1000));
+
+    // Softly damp implausible single-frame teleports (e.g., hand swiping across
+    // one eye for a frame) while keeping fast genuine head turns responsive.
+    const position: Vec3 = [...rawPosition] as Vec3;
+    const maxStepPx = Math.max(22, this.lastScale * 0.42) * Math.max(1, dtSeconds / 0.033);
+    const jumpDist = Math.hypot(
+      rawPosition[0] - this.lastPosition[0],
+      rawPosition[1] - this.lastPosition[1]
+    );
+    if (dtSeconds <= 0.12 && jumpDist > maxStepPx) {
+      const k = maxStepPx / jumpDist;
+      position[0] = this.lastPosition[0] + (rawPosition[0] - this.lastPosition[0]) * k;
+      position[1] = this.lastPosition[1] + (rawPosition[1] - this.lastPosition[1]) * k;
+      position[2] = this.lastPosition[2] + (rawPosition[2] - this.lastPosition[2]) * k;
+    }
+
     const filteredPosition: Vec3 = [
       this.positionFilters[0].filter(position[0], timestampMs),
       this.positionFilters[1].filter(position[1], timestampMs),
       this.positionFilters[2].filter(position[2], timestampMs),
     ];
-    const filteredScale = this.scaleFilter.filter(scale, timestampMs);
+
+    let clampedScale = scale;
+    if (dtSeconds <= 0.12 && this.lastScale > 0) {
+      const maxScaleRatio = 1 + 0.18 * Math.max(1, dtSeconds / 0.033);
+      clampedScale = Math.min(
+        this.lastScale * maxScaleRatio,
+        Math.max(this.lastScale / maxScaleRatio, scale)
+      );
+    }
+    const filteredScale = this.scaleFilter.filter(clampedScale, timestampMs);
 
     const angularDelta = angleBetweenQuats(
       this.previousTargetQuaternion,
       quaternion
     );
-    const angularSpeed = angularDelta / dtSeconds;
+    const maxFrameRad = 0.4 * Math.max(1, dtSeconds / 0.033);
+    const safeTargetQuat =
+      dtSeconds <= 0.12 && angularDelta > maxFrameRad
+        ? slerpQuat(this.previousTargetQuaternion, quaternion, maxFrameRad / angularDelta)
+        : quaternion;
+
+    const angularSpeed = angleBetweenQuats(this.previousTargetQuaternion, safeTargetQuat) / dtSeconds;
     const cutoff = this.rotationMinCutoff + this.rotationBeta * angularSpeed;
     const alpha = Math.min(
       1,
-      Math.max(0.02, 1 - Math.exp(-2 * Math.PI * cutoff * dtSeconds))
+      Math.max(0.03, 1 - Math.exp(-2 * Math.PI * cutoff * dtSeconds))
     );
-    this.currentQuaternion = slerpQuat(this.currentQuaternion, quaternion, alpha);
-    this.previousTargetQuaternion = quaternion;
+    this.currentQuaternion = slerpQuat(this.currentQuaternion, safeTargetQuat, alpha);
+    this.previousTargetQuaternion = safeTargetQuat;
+    this.lastPosition = filteredPosition;
+    this.lastScale = filteredScale;
     this.lastTime = timestampMs;
 
     return {

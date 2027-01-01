@@ -10,12 +10,12 @@ import {
 
 /**
  * Typical adult bizygomatic (cheekbone 234-454) face width used to translate
- * the proportional pixel fit into millimetres. A frame front sits slightly
- * outside the cheekbones, so the ~130 mm cheekbone span (not the ~140 mm
- * temple-to-temple head width) is the reference that keeps the frame spanning
- * the face. Heuristic, not a prescription measurement.
+ * the proportional pixel fit into millimetres. MediaPipe landmarks 234/454 sit
+ * on the outer lateral cheek contour (~136-140 mm on typical adults), so 137 mm
+ * keeps frames sitting flush with the temples instead of rendering oversized.
+ * Heuristic, not a prescription measurement.
  */
-export const REFERENCE_FACE_WIDTH_MM = 130;
+export const REFERENCE_FACE_WIDTH_MM = 137;
 
 /**
  * Typical adult interpupillary distance (IPD) used alongside cheek width to
@@ -59,6 +59,8 @@ export interface TryOnFitModel {
   bboxWidthUnits: number;
   /** Optional width of the FrontFrame sub-group (excluding hinge/temple overhang). */
   frontWidthUnits?: number;
+  /** Optional subtle vertical seating adjustment (mm in face-local Y) so pupils sit in the upper-middle of each lens across high/low-bridge shapes. */
+  bridgeYOffsetMm?: number;
 }
 
 export interface TryOnFacePose {
@@ -67,12 +69,16 @@ export interface TryOnFacePose {
   faceWidthPx: number;
   /** Optional yaw-invariant forehead-to-chin height (px). */
   faceHeightPx?: number;
-  /** Optional rotation-invariant inter-eye/iris distance (px) for hybrid scaling. */
+  /** Optional rotation-invariant inter-eye distance (px) for hybrid scaling. */
   eyeDistancePx?: number;
   /** Optional current head yaw angle in degrees for foreshortening compensation. */
   yawDeg?: number;
+  /** Optional current head pitch angle in degrees to guard height-derived width during combined yaw+pitch turns. */
+  pitchDeg?: number;
   /** Optional locked frontal width-to-height ratio from FaceProfileAnalyzer. */
   widthToHeightRatio?: number;
+  /** Optional locked frontal IPD-to-cheek ratio from FaceProfileAnalyzer to prevent scale jumps as IPD fades on strong turns. */
+  ipdToWidthRatio?: number;
 }
 
 export interface GlassesPose {
@@ -139,11 +145,12 @@ export function computeGlassesPose(
     faceHeightPx,
     eyeDistancePx,
     yawDeg,
+    pitchDeg,
     widthToHeightRatio,
     anchor,
     quaternion,
   } = face;
-  const { frameWidthMm, bboxWidthUnits, frontWidthUnits } = model;
+  const { frameWidthMm, bboxWidthUnits, frontWidthUnits, bridgeYOffsetMm } = model;
   const referenceUnits =
     typeof frontWidthUnits === 'number' && Number.isFinite(frontWidthUnits) && frontWidthUnits > 0
       ? frontWidthUnits
@@ -163,13 +170,16 @@ export function computeGlassesPose(
 
   const calibration = clampTryOnCalibration(calibrationInput);
 
-  // During left/right head turns (|yaw| > 12°), raw cheek-to-cheek distance can
-  // become noisy when one cheek turns away. Blend smoothly toward the
-  // yaw-invariant vertical face height × locked frontal aspect ratio!
+  // During left/right head turns (|yaw| > 10°), raw cheek-to-cheek distance can
+  // compress or overshoot due to weak-perspective z noise on the far cheek.
+  // Blend smoothly toward yaw-invariant face height × locked frontal aspect
+  // ratio, softened whenever strong pitch also distorts forehead-chin depth.
   let effectiveFaceWidthPx = faceWidthPx;
   const absYaw = typeof yawDeg === 'number' && Number.isFinite(yawDeg) ? Math.abs(yawDeg) : 0;
+  const absPitch =
+    typeof pitchDeg === 'number' && Number.isFinite(pitchDeg) ? Math.abs(pitchDeg) : 0;
   if (
-    absYaw > 12 &&
+    absYaw > 10 &&
     typeof faceHeightPx === 'number' &&
     Number.isFinite(faceHeightPx) &&
     faceHeightPx > 0 &&
@@ -179,34 +189,53 @@ export function computeGlassesPose(
     widthToHeightRatio < 1.3
   ) {
     const verticalDerivedWidth = faceHeightPx * widthToHeightRatio;
-    const yawBlend = Math.min(0.75, (absYaw - 12) / 36);
+    const pitchAttenuation =
+      absPitch > 12 ? Math.max(0.35, 1 - (absPitch - 12) / 35) : 1;
+    const yawBlend = Math.min(0.8, (absYaw - 10) / 32) * pitchAttenuation;
     effectiveFaceWidthPx =
       faceWidthPx * (1 - yawBlend) + verticalDerivedWidth * yawBlend;
   }
 
   let pxPerMm = effectiveFaceWidthPx / REFERENCE_FACE_WIDTH_MM;
 
-  // Blend in iris/inter-eye distance when anatomically plausible relative to
+  // Blend in rigid inter-eye distance when anatomically plausible relative to
   // cheek width and near frontal so narrow/wide cheekbones don't mis-size frames.
+  // Normalize against the wearer's locked frontal ipdToWidthRatio when known so
+  // tapering ipdWeight on 16°-34° yaw turns never causes visible frame swelling.
+  const frontalRatio =
+    typeof face.ipdToWidthRatio === 'number' &&
+    Number.isFinite(face.ipdToWidthRatio) &&
+    face.ipdToWidthRatio >= 0.34 &&
+    face.ipdToWidthRatio <= 0.58
+      ? face.ipdToWidthRatio
+      : null;
   if (
     typeof eyeDistancePx === 'number' &&
     Number.isFinite(eyeDistancePx) &&
     eyeDistancePx > 0 &&
-    absYaw <= 32
+    absYaw <= 34
   ) {
     const ratio = eyeDistancePx / effectiveFaceWidthPx;
-    if (ratio >= 0.34 && ratio <= 0.56) {
+    if (ratio >= 0.34 && ratio <= 0.58) {
       const ipdPxPerMm = eyeDistancePx / REFERENCE_IPD_MM;
-      const ipdWeight = absYaw <= 15 ? 0.35 : 0.35 * (1 - (absYaw - 15) / 17);
+      const ipdWeight = absYaw <= 16 ? 0.35 : 0.35 * (1 - (absYaw - 16) / 18);
       pxPerMm = pxPerMm * (1 - ipdWeight) + ipdPxPerMm * ipdWeight;
     }
+  } else if (frontalRatio !== null && absYaw > 34) {
+    // Keep the exact same 65/35 calibrated scale blend at extreme yaw turns.
+    const calibratedIpdPerMm = (effectiveFaceWidthPx * frontalRatio) / REFERENCE_IPD_MM;
+    pxPerMm = pxPerMm * 0.65 + calibratedIpdPerMm * 0.35;
   }
 
   const scale = pxPerMm * (frameWidthMm / referenceUnits) * calibration.size;
   if (!Number.isFinite(scale) || scale <= 0) return null;
 
+  const autoYOffsetMm =
+    typeof bridgeYOffsetMm === 'number' && Number.isFinite(bridgeYOffsetMm)
+      ? Math.max(-5, Math.min(3, bridgeYOffsetMm))
+      : 0;
   const localOffsetPx: Vec3 = scaleVec3(
-    [calibration.offsetXmm, calibration.offsetYmm, calibration.depthMm],
+    [calibration.offsetXmm, calibration.offsetYmm + autoYOffsetMm, calibration.depthMm],
     pxPerMm
   );
   const rotatedOffset = quatRotateVec(quaternion, localOffsetPx);

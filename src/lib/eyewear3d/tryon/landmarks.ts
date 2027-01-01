@@ -34,6 +34,8 @@ export const FACE_LANDMARK_INDEX = {
   rightIris: 468,
   leftIris: 473,
   noseBridge: 168,
+  nasalSaddle: 6,
+  lowerBridge: 197,
   noseTip: 1,
   mouthRight: 61,
   mouthLeft: 291,
@@ -66,7 +68,7 @@ export interface FaceFrame {
   faceWidthPx: number;
   /** Yaw-invariant forehead-to-chin height in stage px. */
   faceHeightPx: number;
-  /** Rotation-invariant inter-eye distance in stage px. */
+  /** Rotation-invariant inter-eye distance in stage px (prefers rigid eye corners over movable irises). */
   eyeDistancePx: number;
   /** Optional jaw width (172-397) in stage px for face shape analysis. */
   jawWidthPx?: number;
@@ -286,11 +288,18 @@ export function computeFaceFrame(
   const leftEye = hasIris ? p(FACE_LANDMARK_INDEX.leftIris) : leftEyeFallback;
   const eyeMidpoint = midpointVec3(rightEye, leftEye);
 
+  const eyeMidFallback = midpointVec3(rightEyeFallback, leftEyeFallback);
+  const eyeCornerDistancePx = distanceVec3(rightEyeFallback, leftEyeFallback);
   const faceWidthPx = distanceVec3(rightCheek, leftCheek);
   const faceHeightPx = distanceVec3(forehead, chin);
-  const eyeDistancePx = hasIris
-    ? distanceVec3(rightEye, leftEye)
-    : distanceVec3(rightEyeFallback, leftEyeFallback);
+  // Prefer rigid eye-corner midpoint spacing over movable irises so glancing
+  // sideways never shifts the estimated face scale.
+  const eyeDistancePx =
+    Number.isFinite(eyeCornerDistancePx) && eyeCornerDistancePx >= 4
+      ? eyeCornerDistancePx
+      : hasIris
+        ? distanceVec3(rightEye, leftEye)
+        : eyeCornerDistancePx;
   if (
     !Number.isFinite(faceWidthPx) ||
     faceWidthPx < projection.stageWidth * 0.05 ||
@@ -320,31 +329,74 @@ export function computeFaceFrame(
     FACE_LANDMARK_INDEX.leftTemple
   );
 
-  // Anchor tightly onto the nose bridge + inner eye corners plane (NOT the
-  // deep eye-center midpoint) so turning the head left/right never slides the
-  // glasses sideways off the nose!
+  // Anchor onto immobile bony landmarks: medial canthi (133, 362) + nasal
+  // saddle (6) / nasion (168) / lower bridge (197). Avoids using movable irises
+  // so glancing left/right keeps the frame rock-solid on the nose bridge, and
+  // places the optical center accurately without riding up onto the eyebrows.
   const innerEyeMid = midpointVec3(
     p(FACE_LANDMARK_INDEX.rightEyeInner),
     p(FACE_LANDMARK_INDEX.leftEyeInner)
   );
-  let anchor: Vec3 = eyeMidpoint;
+  const isNearEyeCenter = (pt: Vec3): boolean => {
+    const dx = Math.abs(pt[0] - eyeMidFallback[0]);
+    const dy = Math.abs(pt[1] - eyeMidFallback[1]);
+    const dz = Math.abs(pt[2] - eyeMidFallback[2]);
+    return (
+      dx <= eyeDistancePx * 0.48 &&
+      dy <= eyeDistancePx * 0.42 &&
+      dz <= eyeDistancePx * 0.65
+    );
+  };
+
+  let anchor: Vec3 = eyeMidFallback;
   const rawBridge = landmarks[FACE_LANDMARK_INDEX.noseBridge];
-  if (hasUsablePoint(rawBridge)) {
-    const bridge = p(FACE_LANDMARK_INDEX.noseBridge);
-    const dx = Math.abs(bridge[0] - eyeMidpoint[0]);
-    const dy = Math.abs(bridge[1] - eyeMidpoint[1]);
-    const dz = bridge[2] - eyeMidpoint[2];
-    if (
-      dx <= eyeDistancePx * 0.45 &&
-      dy <= eyeDistancePx * 0.35 &&
-      Math.abs(dz) <= eyeDistancePx * 0.5
-    ) {
-      anchor = [
-        bridge[0] * 0.68 + innerEyeMid[0] * 0.32,
-        bridge[1] * 0.32 + innerEyeMid[1] * 0.3 + eyeMidpoint[1] * 0.38,
-        bridge[2] * 0.72 + innerEyeMid[2] * 0.28,
-      ];
+  const rawSaddle = landmarks[FACE_LANDMARK_INDEX.nasalSaddle];
+  const rawLowerBridge = landmarks[FACE_LANDMARK_INDEX.lowerBridge];
+  const bridge = hasUsablePoint(rawBridge) ? p(FACE_LANDMARK_INDEX.noseBridge) : null;
+  const saddle = hasUsablePoint(rawSaddle) ? p(FACE_LANDMARK_INDEX.nasalSaddle) : null;
+  const lowerBridge = hasUsablePoint(rawLowerBridge)
+    ? p(FACE_LANDMARK_INDEX.lowerBridge)
+    : null;
+  const validBridge = bridge && isNearEyeCenter(bridge) ? bridge : null;
+  const validSaddle = saddle && isNearEyeCenter(saddle) ? saddle : null;
+  const validLower = lowerBridge && isNearEyeCenter(lowerBridge) ? lowerBridge : null;
+
+  if (validSaddle || validBridge) {
+    // Blend bony nasal crest points for X/Z so yaw rotation pivots squarely
+    // around the nasal saddle rather than the recessed eye-socket interior.
+    const xTerms: Array<[number, number]> = [[innerEyeMid[0], 0.25]];
+    const zTerms: Array<[number, number]> = [[innerEyeMid[2], 0.2]];
+    if (validSaddle) {
+      xTerms.push([validSaddle[0], 0.5]);
+      zTerms.push([validSaddle[2], 0.5]);
     }
+    if (validBridge) {
+      xTerms.push([validBridge[0], 0.35]);
+      zTerms.push([validBridge[2], 0.35]);
+    }
+    if (validLower) {
+      xTerms.push([validLower[0], 0.15]);
+      zTerms.push([validLower[2], 0.15]);
+    }
+    const weightedAvg = (terms: Array<[number, number]>): number => {
+      let sum = 0;
+      let w = 0;
+      for (const [val, weight] of terms) {
+        sum += val * weight;
+        w += weight;
+      }
+      return w > 0 ? sum / w : 0;
+    };
+
+    // Keep Y pinned close to the rigid medial-canthus / eye-corner line with
+    // only a light saddle bias so the frame sits naturally below the brows and
+    // pupils rest in the upper-middle of each lens.
+    const saddleY = validSaddle ? validSaddle[1] : validBridge![1];
+    anchor = [
+      weightedAvg(xTerms),
+      innerEyeMid[1] * 0.52 + eyeMidFallback[1] * 0.34 + saddleY * 0.14,
+      weightedAvg(zTerms),
+    ];
   }
 
   // Prefer MediaPipe's canonical rigid 4x4 transformation matrix when present:

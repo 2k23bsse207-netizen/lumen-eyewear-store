@@ -54,8 +54,8 @@ export function buildFaceLandmarkerOptions(
     outputFaceBlendshapes: false,
     outputFacialTransformationMatrixes: true,
     minFaceDetectionConfidence: 0.5,
-    minFacePresenceConfidence: 0.5,
-    minTrackingConfidence: 0.5,
+    minFacePresenceConfidence: 0.45,
+    minTrackingConfidence: 0.35,
   };
 }
 

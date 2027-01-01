@@ -80,7 +80,7 @@ export interface VirtualTryOnModalProps {
 type VtoPhase = 'initializing' | 'live' | 'error' | 'paused' | 'unsupported';
 type ModelStatus = 'idle' | 'loading' | 'ready' | 'error' | 'unavailable';
 
-const LOST_FACE_GRACE_MS = 650;
+const LOST_FACE_GRACE_MS = 750;
 const DETECT_INTERVAL_MS = 33;
 const LUMINANCE_SAMPLE_INTERVAL_MS = 1200;
 
@@ -148,6 +148,7 @@ export default function VirtualTryOnModal({
     bboxWidthUnits: number;
     frontWidthUnits: number;
     frameWidthMm: number;
+    bridgeYOffsetMm: number;
   } | null>(null);
   const sessionStopRef = useRef<(() => void) | null>(null);
   const calibrationRef = useRef<TryOnCalibration>({
@@ -318,7 +319,11 @@ export default function VirtualTryOnModal({
     let lastFaceSeenAt = -Infinity;
     let lastFaceFrame: FaceFrame | null = null;
     let faceDirty = false;
-    let lastSmoothedPose: GlassesPose | null = null;
+    let lastSmoothedInput: {
+      position: [number, number, number];
+      quaternion: [number, number, number, number];
+      scale: number;
+    } | null = null;
     let hadFace = false;
     let lastGuidanceKey = '';
     let lastLuminanceSampleAt = -Infinity;
@@ -491,7 +496,7 @@ export default function VirtualTryOnModal({
         hadFace = false;
         lastFaceFrame = null;
         faceDirty = false;
-        lastSmoothedPose = null;
+        lastSmoothedInput = null;
       }
       if (now - lastLuminanceSampleAt >= LUMINANCE_SAMPLE_INTERVAL_MS) {
         lastLuminanceSampleAt = now;
@@ -513,8 +518,8 @@ export default function VirtualTryOnModal({
         const withinGrace =
           Boolean(face) && now - lastFaceSeenAt <= LOST_FACE_GRACE_MS;
         if (face && withinGrace && loaded) {
-          if (faceDirty || !lastSmoothedPose) {
-            const smoothed = smoother.update(
+          if (faceDirty || !lastSmoothedInput) {
+            lastSmoothedInput = smoother.update(
               {
                 position: face.anchor,
                 quaternion: face.quaternion,
@@ -522,52 +527,36 @@ export default function VirtualTryOnModal({
               },
               now
             );
-            const activeProfile = faceAnalyzerRef.current.getProfile();
-            lastSmoothedPose = computeGlassesPose(
-              {
-                anchor: smoothed.position,
-                quaternion: smoothed.quaternion,
-                faceWidthPx: smoothed.scale,
-                faceHeightPx: face.faceHeightPx,
-                eyeDistancePx: face.eyeDistancePx,
-                yawDeg: face.yawDeg,
-                widthToHeightRatio: activeProfile.ready
-                  ? activeProfile.widthToHeightRatio
-                  : undefined,
-              },
-              {
-                frameWidthMm: loaded.frameWidthMm,
-                bboxWidthUnits: loaded.bboxWidthUnits,
-                frontWidthUnits: loaded.frontWidthUnits,
-              },
-              calibrationRef.current
-            );
             faceDirty = false;
-          } else {
-            // Recompute calibration offsets on the held pose without feeding
-            // duplicate stale face frames into PoseSmoother during brief loss.
-            const activeProfile = faceAnalyzerRef.current.getProfile();
-            lastSmoothedPose = computeGlassesPose(
-              {
-                anchor: face.anchor,
-                quaternion: face.quaternion,
-                faceWidthPx: face.faceWidthPx,
-                faceHeightPx: face.faceHeightPx,
-                eyeDistancePx: face.eyeDistancePx,
-                yawDeg: face.yawDeg,
-                widthToHeightRatio: activeProfile.ready
-                  ? activeProfile.widthToHeightRatio
-                  : undefined,
-              },
-              {
-                frameWidthMm: loaded.frameWidthMm,
-                bboxWidthUnits: loaded.bboxWidthUnits,
-                frontWidthUnits: loaded.frontWidthUnits,
-              },
-              calibrationRef.current
-            );
           }
-          renderer.setPose(lastSmoothedPose);
+          // Always compute pose from the latest SMOOTHED tracker state (never
+          // overwrite intermediate 60fps frames with raw unsmoothed landmarks).
+          const activeProfile = faceAnalyzerRef.current.getProfile();
+          const smoothedPose: GlassesPose | null = computeGlassesPose(
+            {
+              anchor: lastSmoothedInput.position,
+              quaternion: lastSmoothedInput.quaternion,
+              faceWidthPx: lastSmoothedInput.scale,
+              faceHeightPx: face.faceHeightPx,
+              eyeDistancePx: face.eyeDistancePx,
+              yawDeg: face.yawDeg,
+              pitchDeg: face.pitchDeg,
+              widthToHeightRatio: activeProfile.ready
+                ? activeProfile.widthToHeightRatio
+                : undefined,
+              ipdToWidthRatio: activeProfile.ready
+                ? activeProfile.ipdToWidthRatio
+                : undefined,
+            },
+            {
+              frameWidthMm: loaded.frameWidthMm,
+              bboxWidthUnits: loaded.bboxWidthUnits,
+              frontWidthUnits: loaded.frontWidthUnits,
+              bridgeYOffsetMm: loaded.bridgeYOffsetMm,
+            },
+            calibrationRef.current
+          );
+          renderer.setPose(smoothedPose);
         } else {
           renderer.setPose(null);
         }
@@ -758,6 +747,8 @@ export default function VirtualTryOnModal({
       scene: THREE.Object3D;
       centerX: number;
       centerY: number;
+      bridgeRearZ?: number;
+      bridgeYOffsetMm: number;
       bboxWidthUnits: number;
       frontWidthUnits: number;
     }>({
@@ -840,22 +831,48 @@ export default function VirtualTryOnModal({
               ? frontBox.getCenter(new THREE.Vector3()).x
               : center.x;
 
+        const bridgeBox = bridge ? new THREE.Box3().setFromObject(bridge) : null;
+        const bridgeRearZ =
+          bridgeBox && !bridgeBox.isEmpty() && Number.isFinite(bridgeBox.min.z)
+            ? bridgeBox.min.z
+            : undefined;
+        // High-bridge frames (round, aviator, rectangle) place the bridge bar
+        // ~10-13 mm above lensCenterY; nudging them slightly downward seats the
+        // bridge naturally on the nasal saddle with pupils in the upper lens.
+        const bridgeRelY =
+          bridgeBox && !bridgeBox.isEmpty()
+            ? (bridgeBox.getCenter(new THREE.Vector3()).y - centerY) *
+              (frameWidthMm / frontWidthUnits)
+            : 6;
+        const bridgeYOffsetMm = Math.max(
+          -4,
+          Math.min(1.5, -1.5 - Math.max(0, bridgeRelY - 7) * 0.32)
+        );
+
         return {
           scene: gltf.scene,
           centerX,
           centerY,
+          bridgeRearZ,
+          bridgeYOffsetMm,
           bboxWidthUnits,
           frontWidthUnits,
         };
       },
       commitModel: (model, url, frameColorOverride) => {
         applyFrameColorOverride(model.scene, frameColorOverride);
-        renderer.setModel(model.scene, model.centerX, model.centerY);
+        renderer.setModel(
+          model.scene,
+          model.centerX,
+          model.centerY,
+          model.bridgeRearZ
+        );
         loadedModelRef.current = {
           url,
           bboxWidthUnits: model.bboxWidthUnits,
           frontWidthUnits: model.frontWidthUnits,
           frameWidthMm,
+          bridgeYOffsetMm: model.bridgeYOffsetMm,
         };
         setLoadedUrl(url);
       },

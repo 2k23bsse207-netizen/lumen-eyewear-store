@@ -30,8 +30,10 @@ export class TryOnRenderer {
   private readonly occluderGroup: THREE.Group;
   private readonly occluderMaterial: THREE.MeshBasicMaterial;
   private readonly headOccluderGeo: THREE.SphereGeometry;
+  private readonly cheekOccluderGeo: THREE.CylinderGeometry;
   private readonly noseOccluderGeo: THREE.CylinderGeometry;
   private readonly headMesh: THREE.Mesh;
+  private readonly cheekMesh: THREE.Mesh;
   private readonly noseMesh: THREE.Mesh;
   private readonly envTarget: THREE.WebGLRenderTarget;
   private currentObject: THREE.Object3D | null = null;
@@ -101,22 +103,34 @@ export class TryOnRenderer {
       depthTest: true,
     });
 
-    // Head cranium/cheek ellipsoid (in model mm space; scaled automatically with pivot.scale!).
-    // Center sits ~82 mm behind the bridge plane, half-width ~66 mm (narrower than
-    // 138-144 mm frames so temples wrap cleanly along the outside before hooking in).
+    // Head cranium ellipsoid (model mm space; scaled automatically with pivot.scale).
+    // Front face sits just behind the bridge plane (-5 mm) and just inside the
+    // outer temple span so near temples stay crisp while the far temple hides
+    // naturally behind the head/skull on 45-65° turns and downward pitch.
     this.headOccluderGeo = new THREE.SphereGeometry(1, 24, 16);
     this.headMesh = new THREE.Mesh(this.headOccluderGeo, this.occluderMaterial);
-    this.headMesh.position.set(0, -10, -82);
-    this.headMesh.scale.set(65, 92, 74);
-    this.headMesh.renderOrder = -2;
+    this.headMesh.position.set(0, -4, -85);
+    this.headMesh.scale.set(67.5, 99, 82);
+    this.headMesh.renderOrder = -3;
     this.occluderGroup.add(this.headMesh);
 
-    // Upper cheek / side-face mask right behind the nose bridge plane so the
-    // rear rim edge and far temple clip realistically on strong yaw turns.
-    this.noseOccluderGeo = new THREE.CylinderGeometry(8.5, 11.5, 42, 14);
+    // Mid-face / cheek cylinder seated right behind the lens rim plane so the
+    // far hinge and front temple shaft disappear cleanly behind the face contour
+    // on 25°-65° yaw turns.
+    this.cheekOccluderGeo = new THREE.CylinderGeometry(1, 0.88, 122, 20);
+    this.cheekMesh = new THREE.Mesh(this.cheekOccluderGeo, this.occluderMaterial);
+    this.cheekMesh.position.set(0, -32, -55);
+    this.cheekMesh.scale.set(64, 1, 52);
+    this.cheekMesh.renderOrder = -2;
+    this.occluderGroup.add(this.cheekMesh);
+
+    // Anatomical forward-sloped nasal ridge occluder seated right behind the
+    // rear face of the frame bridge so the far rim's inner edge and pad tuck
+    // naturally behind the nose on strong profile turns (matching Zenni's 60° view).
+    this.noseOccluderGeo = new THREE.CylinderGeometry(6.0, 11.4, 44, 14);
     this.noseMesh = new THREE.Mesh(this.noseOccluderGeo, this.occluderMaterial);
-    this.noseMesh.position.set(0, -14, -9);
-    this.noseMesh.rotation.x = THREE.MathUtils.degToRad(16);
+    this.noseMesh.position.set(0, -14, -1.0);
+    this.noseMesh.rotation.x = THREE.MathUtils.degToRad(-24);
     this.noseMesh.renderOrder = -1;
     this.occluderGroup.add(this.noseMesh);
 
@@ -155,13 +169,21 @@ export class TryOnRenderer {
     const halfWidth = widthMm * 0.5;
     // Slightly narrower than outer cheekbone width so temple shafts glide past
     // cleanly before tucking behind the ear.
-    const headRx = Math.max(54, Math.min(76, halfWidth * 0.96));
-    const headRy = Math.max(76, Math.min(108, headRx / whRatio));
-    const headRz = Math.max(64, Math.min(86, headRx * 1.12));
+    const headRx = Math.max(57, Math.min(80, halfWidth * 0.985));
+    const headRy = Math.max(82, Math.min(115, headRx / whRatio));
+    const headRz = Math.max(70, Math.min(94, headRx * 1.2));
     this.headMesh.scale.set(headRx, headRy, headRz);
-    this.headMesh.position.set(0, -10 * (headRy / 92), -82 * (headRz / 74));
+    this.headMesh.position.set(0, -4 * (headRy / 99), -headRz - 5);
 
-    const noseWidthScale = Math.max(0.84, Math.min(1.2, (widthMm / 130) * (0.9 + (jawRatio - 0.78) * 0.4)));
+    const cheekRx = Math.max(53, Math.min(76, headRx * (0.94 + (jawRatio - 0.78) * 0.16)));
+    const cheekRz = Math.max(42, Math.min(64, headRz * 0.64));
+    this.cheekMesh.scale.set(cheekRx, headRy / 99, cheekRz);
+    this.cheekMesh.position.set(0, -32 * (headRy / 99), -cheekRz - 5);
+
+    const noseWidthScale = Math.max(
+      0.86,
+      Math.min(1.2, (widthMm / 137) * (0.94 + (jawRatio - 0.78) * 0.32))
+    );
     this.noseMesh.scale.set(noseWidthScale, 1, noseWidthScale);
   }
 
@@ -189,10 +211,16 @@ export class TryOnRenderer {
   }
 
   /**
-   * Places the loaded GLB so its front optical axis is centered in X/Y on the
-   * pivot origin; temples extend toward -Z behind the wearer's ears.
+   * Places the loaded GLB so its optical axis is centered in X/Y and its rear
+   * bridge face seats flush on the nasal saddle pivot (z = 0), with temples
+   * extending along -Z behind the wearer's ears.
    */
-  setModel(object: THREE.Object3D, centerX: number, centerY: number): void {
+  setModel(
+    object: THREE.Object3D,
+    centerX: number,
+    centerY: number,
+    bridgeRearZ?: number
+  ): void {
     if (this.disposed) {
       disposeViewerObject(object);
       return;
@@ -202,9 +230,14 @@ export class TryOnRenderer {
       disposeViewerObject(this.currentObject);
     }
     this.currentObject = object;
-    // Forward offset (+4.0 mm in model space) seats the rear nose bridge
-    // and pads cleanly against the nasal skin across pantoscopic tilt.
-    this.holder.position.set(-centerX, -centerY, 4.0);
+    // Align the measured rear face of the frame's Bridge just in front of the
+    // nasal saddle (z = +1.5 mm clearance) instead of a fixed +4 mm offset so
+    // every frame style seats naturally without floating or clipping into the nose.
+    const seatZ =
+      typeof bridgeRearZ === 'number' && Number.isFinite(bridgeRearZ)
+        ? Math.max(-2, Math.min(6, -bridgeRearZ + 1.5))
+        : 2.2;
+    this.holder.position.set(-centerX, -centerY, seatZ);
     this.holder.clear();
     this.holder.add(object);
   }
@@ -229,25 +262,19 @@ export class TryOnRenderer {
     }
     this.pivot.visible = true;
 
-    // Plane-locked perspective compensation: keeps the front rim plane exact on
-    // the 2D landmark coordinates while rear temples get authentic perspective
-    // foreshortening and recede naturally behind the ears.
-    const maxOffset = this.cameraZ * 0.45;
-    const clampedZ = Math.max(-maxOffset, Math.min(maxOffset, pose.position[2]));
-    const distFactor = Math.max(0.5, (this.cameraZ - clampedZ) / this.cameraZ);
-
-    this.pivot.position.set(
-      pose.position[0] * distFactor,
-      pose.position[1] * distFactor,
-      clampedZ
-    );
+    // Lock the nasal-saddle rotation pivot onto the calibrated z = 0 stage
+    // plane (1 world unit == 1 CSS pixel) so weak-perspective MediaPipe z noise
+    // never pumps the scale or drifts X/Y off the nose bridge, while the
+    // PerspectiveCamera applies authentic 3D foreshortening to the far rim and
+    // receding temples during head turns.
+    this.pivot.position.set(pose.position[0], pose.position[1], 0);
     this.pivot.quaternion.set(
       pose.quaternion[0],
       pose.quaternion[1],
       pose.quaternion[2],
       pose.quaternion[3]
     );
-    this.pivot.scale.setScalar(pose.scale * distFactor);
+    this.pivot.scale.setScalar(pose.scale);
   }
 
   render(): void {
@@ -264,6 +291,7 @@ export class TryOnRenderer {
     this.disposed = true;
     this.clearModel();
     this.headOccluderGeo.dispose();
+    this.cheekOccluderGeo.dispose();
     this.noseOccluderGeo.dispose();
     this.occluderMaterial.dispose();
     this.envTarget.dispose();
