@@ -49,12 +49,15 @@ export function resolveProductViewerModel(
   const shared = product?.model3d;
   if (!isUsableModel(shared)) return null;
 
+  const hasCustomPattern =
+    Boolean(shared.config.framePattern && shared.config.framePattern !== 'solid') ||
+    Boolean(shared.config.componentMaterials && Object.keys(shared.config.componentMaterials).length > 0);
+
   let frameColorOverride: string | undefined;
-  if (swatch?.hex) {
+  if (swatch?.hex && !hasCustomPattern) {
     try {
-      // Only the primary frame colour is mapped onto the shared model's frame
-      // material. Patterns/secondary tones are not invented because the saved
-      // generator config supports a single frame colour.
+      // Only map swatch hex onto solid single-color shared models; patterned
+      // multi-color frames keep their baked textures and component materials.
       frameColorOverride = normalizeHexColor(
         swatch.hex,
         shared.config.frameColor,

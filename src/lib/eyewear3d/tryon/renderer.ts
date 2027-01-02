@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   applyFrameColorOverride,
+  configureLoadedModel,
   disposeViewerObject,
 } from '@/lib/eyewear3d/viewerScene';
 import type { GlassesPose } from '@/lib/eyewear3d/tryon/fitting';
@@ -230,6 +231,15 @@ export class TryOnRenderer {
       disposeViewerObject(this.currentObject);
     }
     this.currentObject = object;
+    configureLoadedModel(object);
+    // Keep shadow maps disabled inside the transparent live-camera VTO overlay.
+    object.traverse((node) => {
+      const mesh = node as THREE.Mesh;
+      if (mesh.isMesh) {
+        mesh.castShadow = false;
+        mesh.receiveShadow = false;
+      }
+    });
     // Align the measured rear face of the frame's Bridge just in front of the
     // nasal saddle (z = +1.5 mm clearance) instead of a fixed +4 mm offset so
     // every frame style seats naturally without floating or clipping into the nose.

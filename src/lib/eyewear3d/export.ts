@@ -12,12 +12,16 @@ export interface ExportedMaterialSummary {
   opacity?: number;
   metalness?: number;
   roughness?: number;
+  hasMap?: boolean;
+  hasRoughnessMap?: boolean;
 }
 
 export interface GlbReloadVerification {
   valid: true;
   byteLength: number;
   meshCount: number;
+  textureCount: number;
+  textureSizes: Array<{ width: number; height: number }>;
   materials: ExportedMaterialSummary[];
 }
 
@@ -39,7 +43,8 @@ export function buildGlbFileName(stem: string): string {
 
 /**
  * Reloads a GLB with Three.js' GLTFLoader and extracts a compact summary used
- * to prove the exported file actually re-imports with meshes and materials.
+ * to prove the exported file actually re-imports with meshes, materials, and
+ * embedded textures.
  */
 export async function verifyExportedGlb(buffer: ArrayBuffer): Promise<GlbReloadVerification> {
   const structural = validateGlb(buffer);
@@ -49,13 +54,30 @@ export async function verifyExportedGlb(buffer: ArrayBuffer): Promise<GlbReloadV
   const loader = new GLTFLoader();
   const gltf = await loader.parseAsync(buffer, '');
   const materials = new Map<string, ExportedMaterialSummary>();
+  const textures = new Set<THREE.Texture>();
+  const textureSizes: Array<{ width: number; height: number }> = [];
   let meshCount = 0;
+
+  const trackTexture = (tex: THREE.Texture | null | undefined) => {
+    if (!tex || textures.has(tex)) return;
+    textures.add(tex);
+    const img = tex.image as { width?: number; height?: number } | undefined;
+    if (img && typeof img.width === 'number' && typeof img.height === 'number') {
+      textureSizes.push({ width: img.width, height: img.height });
+    }
+  };
+
   gltf.scene.traverse((object) => {
     const mesh = object as THREE.Mesh;
     if (!mesh.isMesh) return;
     meshCount += 1;
     const material = mesh.material as THREE.MeshStandardMaterial | THREE.MeshPhysicalMaterial;
     if (!material) return;
+    trackTexture(material.map);
+    trackTexture(material.roughnessMap);
+    trackTexture(material.normalMap);
+    trackTexture(material.metalnessMap);
+    trackTexture(material.alphaMap);
     const key = `${material.name || material.type}:${material.uuid}`;
     if (!materials.has(key)) {
       materials.set(key, {
@@ -68,6 +90,8 @@ export async function verifyExportedGlb(buffer: ArrayBuffer): Promise<GlbReloadV
         opacity: material.opacity,
         metalness: material.metalness,
         roughness: material.roughness,
+        hasMap: Boolean(material.map),
+        hasRoughnessMap: Boolean(material.roughnessMap),
       });
     }
   });
@@ -85,12 +109,15 @@ export async function verifyExportedGlb(buffer: ArrayBuffer): Promise<GlbReloadV
     else if (material) mats.add(material);
   });
   geometries.forEach((g) => g.dispose());
+  textures.forEach((t) => t.dispose());
   mats.forEach((m) => m.dispose());
 
   return {
     valid: true,
     byteLength: buffer.byteLength,
     meshCount,
+    textureCount: textures.size,
+    textureSizes,
     materials: Array.from(materials.values()),
   };
 }

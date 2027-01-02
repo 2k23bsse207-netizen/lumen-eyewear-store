@@ -20,8 +20,11 @@ import {
   FRAME_FINISHES,
   GLASSES_FRAME_SHAPES,
   GLASSES_GENERATOR_VERSION,
+  GRADIENT_DIRECTIONS,
+  MATERIAL_PATTERN_TYPES,
   resolveGlassesConfig,
   type ContourPoint,
+  type ExtractedPaletteColor,
   type ResolvedGlassesConfig,
 } from '@/lib/eyewear3d/types';
 import type {
@@ -230,6 +233,15 @@ const ContourPointSchema = new Schema<ContourPoint>(
   { _id: false }
 );
 
+const ExtractedPaletteColorSchema = new Schema<ExtractedPaletteColor>(
+  {
+    hex: { type: String, required: true, trim: true, match: [HEX_COLOR_REGEX, 'Palette colour must be #RRGGBB.'] },
+    weight: { type: Number, required: true, min: 0, max: 1 },
+    role: { type: String, enum: ['primary', 'secondary', 'accent', 'highlight'] },
+  },
+  { _id: false }
+);
+
 const Model3dConfigSchema = new Schema<ResolvedGlassesConfig>(
   {
     frameShape: { type: String, required: true, enum: [...GLASSES_FRAME_SHAPES] },
@@ -241,6 +253,18 @@ const Model3dConfigSchema = new Schema<ResolvedGlassesConfig>(
     frameThicknessMm: { type: Number, required: true, min: 1.5, max: 8 },
     frameColor: { type: String, required: true, trim: true, match: [HEX_COLOR_REGEX, 'Frame colour must be #RRGGBB.'] },
     frameFinish: { type: String, required: true, enum: [...FRAME_FINISHES] },
+    framePattern: { type: String, enum: [...MATERIAL_PATTERN_TYPES] },
+    frameSecondaryColor: { type: String, trim: true, match: [HEX_COLOR_REGEX, 'Secondary colour must be #RRGGBB.'] },
+    frameAccentColor: { type: String, trim: true, match: [HEX_COLOR_REGEX, 'Accent colour must be #RRGGBB.'] },
+    frameRoughness: { type: Number, min: 0.02, max: 1 },
+    frameMetalness: { type: Number, min: 0, max: 1 },
+    patternScale: { type: Number, min: 0.25, max: 4 },
+    patternRotationDeg: { type: Number, min: -180, max: 180 },
+    gradientDirection: { type: String, enum: [...GRADIENT_DIRECTIONS] },
+    framePatternPatchDataUrl: { type: String, maxlength: 120_000 },
+    useExtractedFrameTexture: { type: Boolean },
+    materialPalette: { type: [ExtractedPaletteColorSchema], default: undefined },
+    componentMaterials: { type: Schema.Types.Mixed, default: undefined },
     templeColor: { type: String, required: true, trim: true, match: [HEX_COLOR_REGEX, 'Temple colour must be #RRGGBB.'] },
     templeFinish: { type: String, required: true, enum: [...FRAME_FINISHES] },
     templeTipColor: { type: String, trim: true, match: [HEX_COLOR_REGEX, 'Ear-tip colour must be #RRGGBB.'] },

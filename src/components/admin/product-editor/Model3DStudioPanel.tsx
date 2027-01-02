@@ -45,6 +45,7 @@ import {
   GLASSES_GENERATOR_VERSION,
   type BridgeStyle,
   type ContourPoint,
+  type FrameComponentId,
   type FrameFinish,
   type GlassesConfigInput,
   type GlassesFrameShape,
@@ -65,6 +66,11 @@ import {
 } from '@/lib/eyewear3d/studio';
 import { exportGlassesGlb, type GlbReloadVerification } from '@/lib/eyewear3d/export';
 import type { MultiViewExtractionResult } from '@/lib/eyewear3d/referenceExtractor';
+import type {
+  DetectedComponentRegion,
+  MultiViewMaterialExtractionResult,
+} from '@/lib/eyewear3d/materialExtractor';
+import MaterialComponentEditor from '@/components/admin/product-editor/MaterialComponentEditor';
 import ReferenceGuidedTracer, {
   type ReferenceSlotMap,
 } from '@/components/admin/product-editor/ReferenceGuidedTracer';
@@ -490,7 +496,9 @@ function StudioPreview({ config, view, modelRef, onError }: StudioPreviewProps) 
           engine.scene.remove(existing.group);
           disposeGlassesModel(existing.group);
         }
-        const model = buildGlassesModel(config);
+        const model = buildGlassesModel(config, {
+          onTextureReady: () => engineRef.current?.requestRender(),
+        });
         model.group.traverse((object) => {
           if ((object as THREE.Mesh).isMesh) {
             object.castShadow = true;
@@ -505,7 +513,9 @@ function StudioPreview({ config, view, modelRef, onError }: StudioPreviewProps) 
         const box = new THREE.Box3().setFromObject(model.group);
         engine.ground.position.set(0, box.min.y - 4, (box.min.z + box.max.z) / 2);
       } else {
-        applyGlassesAppearance(existing, config);
+        applyGlassesAppearance(existing, config, {
+          onTextureReady: () => engineRef.current?.requestRender(),
+        });
         modelRef.current = existing;
       }
       engine.requestRender();
@@ -658,6 +668,8 @@ export default function Model3DStudioPanel({
     width: number;
     height: number;
   } | null>(null);
+  const [compareBefore, setCompareBefore] = useState(false);
+  const [beforeConfig, setBeforeConfig] = useState<ResolvedGlassesConfig | null>(null);
 
   const [exported, setExported] = useState<ReviewExport | null>(null);
   const [exportState, setExportState] = useState<'idle' | 'exporting' | 'review' | 'saving'>(
@@ -862,17 +874,25 @@ export default function Model3DStudioPanel({
 
   const handleApplyExtraction = (
     patch: GlassesConfigInput,
-    result: MultiViewExtractionResult
+    result: MultiViewExtractionResult,
+    materialResult?: MultiViewMaterialExtractionResult | null
   ) => {
     if (controlsLocked) return;
+    setBeforeConfig(config);
+    setCompareBefore(false);
     const next = applyStudioConfigPatch(config, patch);
     if (!next.ok) {
       setConfigError(next.error);
       return;
     }
     setConfigError(null);
+    const matSummary = materialResult
+      ? ` · Pattern: ${materialResult.framePattern} (${Math.round(
+          materialResult.overallConfidence * 100
+        )}%)`
+      : '';
     setConfigNote(
-      `Applied geometry from reference photos (${Math.round(result.overallConfidence * 100)}% confidence).`
+      `Applied reference geometry (${Math.round(result.overallConfidence * 100)}% confidence)${matSummary}.`
     );
     setConfig(next.config);
     clearReview();
@@ -881,6 +901,37 @@ export default function Model3DStudioPanel({
       setExtractedFrameBox(result.front.frameBox);
     }
     if (result.front) setView('front');
+  };
+
+  const handleApplyRegionMaterial = (
+    component: FrameComponentId,
+    region: DetectedComponentRegion
+  ) => {
+    if (controlsLocked) return;
+    const currentMap = config.componentMaterials ?? {};
+    const nextMap = {
+      ...currentMap,
+      [component]: {
+        ...(currentMap[component] ?? {}),
+        color: region.primaryHex,
+        ...(region.secondaryHex ? { secondaryColor: region.secondaryHex } : {}),
+        ...(region.finishHint ? { finish: region.finishHint } : {}),
+        ...(region.pattern !== 'solid' ? { pattern: region.pattern } : {}),
+        ...(region.transparencyEstimate > 0.2
+          ? { transparency: region.transparencyEstimate }
+          : {}),
+        ...(region.extractedPatchDataUrl
+          ? {
+              extractedPatchDataUrl: region.extractedPatchDataUrl,
+              useExtractedTexture: true,
+            }
+          : {}),
+      },
+    };
+    updateConfig({ componentMaterials: nextMap });
+    setConfigNote(
+      `Re-sampled ${region.label}: ${region.primaryHex} (${region.pattern}).`
+    );
   };
 
   const handleContourChange = (contour: ContourPoint[]) => {
@@ -1249,6 +1300,7 @@ export default function Model3DStudioPanel({
         referenceFrameWidthMm={config.frameWidthMm}
         hasCustomContour={Boolean(config.lensContour?.length)}
         onApplyExtraction={handleApplyExtraction}
+        onApplyRegionMaterial={handleApplyRegionMaterial}
         onContourChange={handleContourChange}
         onClearContour={handleClearContour}
         overlayEnabled={overlayEnabled}
@@ -1395,11 +1447,43 @@ export default function Model3DStudioPanel({
                   </button>
                 ))}
               </div>
+              {(beforeConfig || savedModel?.config) && (
+                <div className="pointer-events-auto inline-flex rounded-xl border border-white/80 bg-white/95 p-1 shadow-sm">
+                  <button
+                    type="button"
+                    onClick={() => setCompareBefore(true)}
+                    aria-pressed={compareBefore}
+                    className={`whitespace-nowrap rounded-lg px-2 py-1.5 text-[10.5px] font-semibold transition-colors ${
+                      compareBefore
+                        ? 'bg-[#054A50] text-white'
+                        : 'text-slate-600 hover:text-[#054A50]'
+                    }`}
+                  >
+                    Before
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCompareBefore(false)}
+                    aria-pressed={!compareBefore}
+                    className={`whitespace-nowrap rounded-lg px-2 py-1.5 text-[10.5px] font-semibold transition-colors ${
+                      !compareBefore
+                        ? 'bg-[#054A50] text-white'
+                        : 'text-slate-600 hover:text-[#054A50]'
+                    }`}
+                  >
+                    After
+                  </button>
+                </div>
+              )}
             </div>
 
             <div className="relative h-[350px] w-full overflow-hidden sm:h-[430px]">
               <StudioPreview
-                config={config}
+                config={
+                  compareBefore
+                    ? beforeConfig ?? savedModel?.config ?? config
+                    : config
+                }
                 view={view}
                 modelRef={modelRef}
                 onError={setWebglError}
@@ -1721,6 +1805,12 @@ export default function Model3DStudioPanel({
               />
             </div>
           </ControlGroup>
+
+          <MaterialComponentEditor
+            config={config}
+            onUpdateConfig={updateConfig}
+            disabled={controlsLocked}
+          />
 
           <ControlGroup
             icon={<Box className="h-3.5 w-3.5" />}
@@ -2080,7 +2170,7 @@ export default function Model3DStudioPanel({
               </span>
             </div>
 
-            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-5">
               <div className="rounded-lg border border-[#E8EEEF] bg-[#FBFDFD] px-3 py-2">
                 <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
                   Meshes
@@ -2095,6 +2185,14 @@ export default function Model3DStudioPanel({
                 </p>
                 <p className="font-display text-sm font-bold tabular-nums text-[#0B1F22]">
                   {exported.verification.materials.length}
+                </p>
+              </div>
+              <div className="rounded-lg border border-[#E8EEEF] bg-[#FBFDFD] px-3 py-2">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                  Textures
+                </p>
+                <p className="font-display text-sm font-bold tabular-nums text-[#0B1F22]">
+                  {exported.verification.textureCount ?? 0}
                 </p>
               </div>
               <div className="rounded-lg border border-[#E8EEEF] bg-[#FBFDFD] px-3 py-2">
@@ -2116,9 +2214,9 @@ export default function Model3DStudioPanel({
             </div>
 
             <div className="mt-3 flex flex-wrap gap-1.5">
-              {exported.verification.materials.map((material) => (
+              {exported.verification.materials.map((material, idx) => (
                 <span
-                  key={`${material.name}-${material.type}`}
+                  key={`${material.name}-${material.type}-${idx}`}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-[#E8EEEF] bg-[#FBFDFD] px-2 py-1 text-[10.5px] font-medium text-slate-600"
                 >
                   {material.colorHex && (
@@ -2128,6 +2226,9 @@ export default function Model3DStudioPanel({
                     />
                   )}
                   <span>{material.name}</span>
+                  {material.hasMap && (
+                    <span className="font-semibold text-[#054A50]">· Map</span>
+                  )}
                   {material.colorHex && (
                     <span className="font-mono uppercase text-slate-400">
                       {material.colorHex}

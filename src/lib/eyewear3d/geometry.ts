@@ -6,7 +6,42 @@ export interface Point2 {
   y: number;
 }
 
+export interface PlanarUvOptions {
+  /** Mesh X offset in FrontFrame space (mm) for seamless multi-part continuity. */
+  offsetX?: number;
+  /** Mesh Y offset in FrontFrame space (mm). */
+  offsetY?: number;
+  /** Physical tile size in mm mapped to [0, 1] UV range. */
+  tileSizeMm?: number;
+}
+
+const DEFAULT_FRONT_UV_TILE_MM = 54;
 const CONTOUR_SEGMENTS = 72;
+
+/**
+ * Projects continuous world-scaled planar UVs onto front-frame extruded parts
+ * so tortoiseshell, marble, mottled, gradient, and two-tone patterns align
+ * seamlessly across rims, bridge, endpieces, and integrated nose pads.
+ */
+export function applyPlanarFrontUVs(
+  geometry: THREE.BufferGeometry,
+  options: PlanarUvOptions = {}
+): THREE.BufferGeometry {
+  const pos = geometry.getAttribute('position');
+  if (!pos || pos.count === 0) return geometry;
+  const offsetX = options.offsetX ?? 0;
+  const offsetY = options.offsetY ?? 0;
+  const tile = Math.max(8, options.tileSizeMm ?? DEFAULT_FRONT_UV_TILE_MM);
+  const uvs = new Float32Array(pos.count * 2);
+  for (let i = 0; i < pos.count; i += 1) {
+    const x = pos.getX(i) + offsetX;
+    const y = pos.getY(i) + offsetY;
+    uvs[i * 2] = x / tile + 0.5;
+    uvs[i * 2 + 1] = y / tile + 0.5;
+  }
+  geometry.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  return geometry;
+}
 
 /**
  * Guarantees every normal attribute vector is finite and unit-length so
@@ -528,7 +563,7 @@ export function buildRimGeometry(
   innerContour: readonly Point2[],
   frameThicknessMm: number,
   rimDepthMm: number,
-  options?: { variableThickness?: boolean; sideSign?: -1 | 1 }
+  options?: { variableThickness?: boolean; sideSign?: -1 | 1; uv?: PlanarUvOptions }
 ): THREE.BufferGeometry {
   let maxY = -Infinity;
   let minY = Infinity;
@@ -575,6 +610,7 @@ export function buildRimGeometry(
     curveSegments: 1,
   });
   raw.translate(0, 0, -coreDepth / 2);
+  applyPlanarFrontUVs(raw, options?.uv);
   const indexed = indexAndNormalizeGeometry(raw);
   raw.dispose();
   return indexed;
@@ -667,8 +703,9 @@ export function buildSaddleBridgeGeometry(options: {
   depthMm: number;
   shape: GlassesFrameShape;
   keyhole?: boolean;
+  uv?: PlanarUvOptions;
 }): THREE.BufferGeometry {
-  const { halfSpan, yCenter, topHeight, archHeight, depthMm, shape, keyhole = false } = options;
+  const { halfSpan, yCenter, topHeight, archHeight, depthMm, shape, keyhole = false, uv } = options;
   const w = Math.max(halfSpan, 4);
   const topY = yCenter + topHeight;
   const archApexY = keyhole ? yCenter + topHeight * 0.1 : yCenter - archHeight * 0.25;
@@ -729,6 +766,7 @@ export function buildSaddleBridgeGeometry(options: {
     curveSegments: 4,
   });
   raw.translate(0, 0, -coreDepth / 2);
+  applyPlanarFrontUVs(raw, uv);
   const indexed = indexAndNormalizeGeometry(raw);
   raw.dispose();
   return indexed;
@@ -783,8 +821,9 @@ export function buildEndpieceWingGeometry(options: {
   rimDepthMm: number;
   frameThicknessMm: number;
   isMetal: boolean;
+  uv?: PlanarUvOptions;
 }): THREE.BufferGeometry {
-  const { shape, sideSign, rimDepthMm, frameThicknessMm, isMetal } = options;
+  const { shape, sideSign, rimDepthMm, frameThicknessMm, isMetal, uv } = options;
   const shape2d = new THREE.Shape();
 
   if (shape === 'cat-eye') {
@@ -868,6 +907,7 @@ export function buildEndpieceWingGeometry(options: {
     curveSegments: 4,
   });
   raw.translate(0, 0, -coreDepth / 2);
+  applyPlanarFrontUVs(raw, uv);
   const indexed = indexAndNormalizeGeometry(raw);
   raw.dispose();
   return indexed;
@@ -921,7 +961,11 @@ export function buildNosePadArmGeometry(sideSign: -1 | 1): THREE.TubeGeometry {
  * Molded integrated acetate nose pad sculpted onto the rear-inner nasal rim
  * shoulder of non-metal frames (clearly visible in front, side, and top views).
  */
-export function buildIntegratedNosePadGeometry(sideSign: -1 | 1, rimDepthMm: number): THREE.BufferGeometry {
+export function buildIntegratedNosePadGeometry(
+  sideSign: -1 | 1,
+  rimDepthMm: number,
+  uv?: PlanarUvOptions
+): THREE.BufferGeometry {
   // Elongated tear-fin hugging the nasal slope, oriented downward & slightly inward.
   const ctrl: Point2[] = [
     { x: 0, y: 7.4 },
@@ -951,6 +995,7 @@ export function buildIntegratedNosePadGeometry(sideSign: -1 | 1, rimDepthMm: num
   });
   // Extrude strictly backward (-Z) from the rear face of the rim so it never pokes forward.
   raw.translate(0, 0, -coreDepth - bevel);
+  applyPlanarFrontUVs(raw, uv);
   const indexed = indexAndNormalizeGeometry(raw);
   raw.dispose();
   return indexed;

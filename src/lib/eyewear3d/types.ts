@@ -18,6 +18,102 @@ export const FRAME_FINISHES = ['gloss', 'matte', 'metal'] as const;
 
 export type FrameFinish = (typeof FRAME_FINISHES)[number];
 
+export const MATERIAL_PATTERN_TYPES = [
+  'solid',
+  'tortoiseshell',
+  'marble',
+  'mottled',
+  'gradient',
+  'crystal',
+  'two-tone',
+] as const;
+
+export type MaterialPatternType = (typeof MATERIAL_PATTERN_TYPES)[number];
+
+export const GRADIENT_DIRECTIONS = ['vertical', 'horizontal', 'diagonal'] as const;
+
+export type GradientDirection = (typeof GRADIENT_DIRECTIONS)[number];
+
+export const FRAME_COMPONENT_IDS = [
+  'leftRim',
+  'rightRim',
+  'browBar',
+  'bridge',
+  'nosePads',
+  'leftEndpiece',
+  'rightEndpiece',
+  'hinges',
+  'leftTemple',
+  'rightTemple',
+  'leftTempleTip',
+  'rightTempleTip',
+  'decorations',
+] as const;
+
+export type FrameComponentId = (typeof FRAME_COMPONENT_IDS)[number];
+
+export const FRAME_COMPONENT_LABELS: Record<FrameComponentId, string> = {
+  leftRim: 'Left Rim',
+  rightRim: 'Right Rim',
+  browBar: 'Brow Bar',
+  bridge: 'Bridge',
+  nosePads: 'Nose Pads',
+  leftEndpiece: 'Left Endpiece',
+  rightEndpiece: 'Right Endpiece',
+  hinges: 'Hinges',
+  leftTemple: 'Left Temple',
+  rightTemple: 'Right Temple',
+  leftTempleTip: 'Left Ear-Tip',
+  rightTempleTip: 'Right Ear-Tip',
+  decorations: 'Decorations',
+};
+
+export interface ExtractedPaletteColor {
+  hex: string;
+  weight: number; // 0..1
+  role?: 'primary' | 'secondary' | 'accent' | 'highlight';
+}
+
+export interface ComponentMaterialConfig {
+  color?: string;
+  secondaryColor?: string;
+  accentColor?: string;
+  finish?: FrameFinish;
+  pattern?: MaterialPatternType;
+  patternScale?: number;
+  patternRotationDeg?: number;
+  gradientDirection?: GradientDirection;
+  roughness?: number;
+  metalness?: number;
+  transparency?: number;
+  visible?: boolean;
+  useExtractedTexture?: boolean;
+  /** Compact browser-extracted tileable patch data URL (PNG/WebP/JPEG). */
+  extractedPatchDataUrl?: string;
+}
+
+export type ComponentMaterialsMap = Partial<Record<FrameComponentId, ComponentMaterialConfig>>;
+
+export interface ResolvedComponentAppearance {
+  component: FrameComponentId;
+  color: string;
+  secondaryColor?: string;
+  accentColor?: string;
+  finish: FrameFinish;
+  pattern: MaterialPatternType;
+  patternScale: number;
+  patternRotationDeg: number;
+  gradientDirection: GradientDirection;
+  roughness: number;
+  metalness: number;
+  transparency: number;
+  visible: boolean;
+  useExtractedTexture: boolean;
+  extractedPatchDataUrl?: string;
+  /** True when the component diverges from the shared frame material. */
+  isOverridden: boolean;
+}
+
 /** Server-safe generator/model version markers (no Three.js imports). */
 export const GLASSES_GENERATOR_VERSION = 4;
 export const GLASSES_MODEL_FORMAT_VERSION = 'procedural-glb-v4';
@@ -50,6 +146,30 @@ export interface GlassesConfig {
   /** Hex colour, e.g. `#054A50`. */
   frameColor: string;
   frameFinish: FrameFinish;
+  /** Optional multi-color pattern applied to frame acetate/metal surfaces. */
+  framePattern?: MaterialPatternType;
+  /** Secondary hex colour for tortoiseshell, marble, mottled, gradient or two-tone frames. */
+  frameSecondaryColor?: string;
+  /** Optional tertiary accent hex colour for mottled/tortoiseshell flecks or veins. */
+  frameAccentColor?: string;
+  /** Optional explicit PBR roughness override (0.02–1). */
+  frameRoughness?: number;
+  /** Optional explicit PBR metalness override (0–1). */
+  frameMetalness?: number;
+  /** Pattern texture scale multiplier (0.25–4). */
+  patternScale?: number;
+  /** Pattern texture rotation in degrees (-180–180). */
+  patternRotationDeg?: number;
+  /** Gradient direction when framePattern === 'gradient' or 'two-tone'. */
+  gradientDirection?: GradientDirection;
+  /** Optional extracted tileable patch from the front reference photo. */
+  framePatternPatchDataUrl?: string;
+  /** Whether to prefer extracted photo texture patch over procedural fallback. */
+  useExtractedFrameTexture?: boolean;
+  /** Extracted multi-color palette from reference images. */
+  materialPalette?: ExtractedPaletteColor[];
+  /** Independent per-component material, pattern, PBR and visibility overrides. */
+  componentMaterials?: ComponentMaterialsMap;
   /** Optional temple colour for two-tone frames; defaults to frameColor. */
   templeColor?: string;
   /** Optional temple finish for mixed-material frames; defaults to frameFinish. */
@@ -113,6 +233,10 @@ export const GLASSES_CONFIG_LIMITS = {
   lensTransparency: { min: 0, max: 1 },
   frameTransparency: { min: 0, max: 1 },
   templeTipTransparency: { min: 0, max: 1 },
+  roughness: { min: 0.02, max: 1 },
+  metalness: { min: 0, max: 1 },
+  patternScale: { min: 0.25, max: 4 },
+  patternRotationDeg: { min: -180, max: 180 },
   bridgeHeightRatio: { min: 0, max: 0.45 },
   bridgeArchRatio: { min: 0.04, max: 0.32 },
   hingeHeightRatio: { min: -0.05, max: 0.45 },
@@ -122,6 +246,8 @@ export const GLASSES_CONFIG_LIMITS = {
   lensContourMinPoints: 8,
   lensContourMaxPoints: 64,
   lensContourCoordAbsMax: 1.25,
+  maxPaletteColors: 8,
+  maxExtractedPatchDataUrlLength: 120_000,
 } as const;
 
 const FRAME_WIDTH_SCALE_RANGE = { min: 0.75, max: 1.25 } as const;
@@ -385,6 +511,223 @@ export function resolveGlassesConfig(input: GlassesConfigInput = {}): ResolvedGl
     limits.templeHookInMm
   );
 
+  // --- Multi-color, pattern & component material validation (optional, backward-compatible) ---
+  const isValidDataImageUrl = (value: unknown): value is string =>
+    typeof value === 'string' &&
+    value.length <= limits.maxExtractedPatchDataUrlLength &&
+    /^data:image\/(?:png|webp|jpeg|jpg);base64,[A-Za-z0-9+/=]+$/.test(value);
+
+  const isPattern = (value: unknown): value is MaterialPatternType =>
+    typeof value === 'string' && (MATERIAL_PATTERN_TYPES as readonly string[]).includes(value);
+
+  const isGradientDir = (value: unknown): value is GradientDirection =>
+    typeof value === 'string' && (GRADIENT_DIRECTIONS as readonly string[]).includes(value);
+
+  let framePattern: MaterialPatternType | undefined;
+  if (input.framePattern !== undefined && input.framePattern !== null) {
+    if (!isPattern(input.framePattern)) {
+      throw new RangeError(
+        `framePattern must be one of: ${MATERIAL_PATTERN_TYPES.join(', ')}.`
+      );
+    }
+    framePattern = input.framePattern;
+  }
+
+  const frameSecondaryColor =
+    input.frameSecondaryColor !== undefined &&
+    input.frameSecondaryColor !== null &&
+    String(input.frameSecondaryColor).trim() !== ''
+      ? normalizeHexColor(input.frameSecondaryColor, frameColor, 'frameSecondaryColor')
+      : undefined;
+
+  const frameAccentColor =
+    input.frameAccentColor !== undefined &&
+    input.frameAccentColor !== null &&
+    String(input.frameAccentColor).trim() !== ''
+      ? normalizeHexColor(input.frameAccentColor, frameColor, 'frameAccentColor')
+      : undefined;
+
+  const frameRoughness = readOptionalNumber(input.frameRoughness, 'frameRoughness', limits.roughness);
+  const frameMetalness = readOptionalNumber(input.frameMetalness, 'frameMetalness', limits.metalness);
+  const patternScale = readOptionalNumber(input.patternScale, 'patternScale', limits.patternScale);
+  const patternRotationDeg = readOptionalNumber(
+    input.patternRotationDeg,
+    'patternRotationDeg',
+    limits.patternRotationDeg
+  );
+
+  let gradientDirection: GradientDirection | undefined;
+  if (input.gradientDirection !== undefined && input.gradientDirection !== null) {
+    if (!isGradientDir(input.gradientDirection)) {
+      throw new RangeError(
+        `gradientDirection must be one of: ${GRADIENT_DIRECTIONS.join(', ')}.`
+      );
+    }
+    gradientDirection = input.gradientDirection;
+  }
+
+  let framePatternPatchDataUrl: string | undefined;
+  if (input.framePatternPatchDataUrl !== undefined && input.framePatternPatchDataUrl !== null) {
+    if (input.framePatternPatchDataUrl !== '' && !isValidDataImageUrl(input.framePatternPatchDataUrl)) {
+      throw new RangeError('framePatternPatchDataUrl must be a compact base64 PNG, WebP or JPEG data URL.');
+    }
+    if (input.framePatternPatchDataUrl !== '') {
+      framePatternPatchDataUrl = input.framePatternPatchDataUrl;
+    }
+  }
+
+  const useExtractedFrameTexture =
+    typeof input.useExtractedFrameTexture === 'boolean' ? input.useExtractedFrameTexture : undefined;
+
+  let materialPalette: ExtractedPaletteColor[] | undefined;
+  if (input.materialPalette !== undefined && input.materialPalette !== null) {
+    if (!Array.isArray(input.materialPalette)) {
+      throw new RangeError('materialPalette must be an array.');
+    }
+    materialPalette = input.materialPalette.slice(0, limits.maxPaletteColors).map((entry, idx) => {
+      if (!entry || typeof entry !== 'object') {
+        throw new RangeError(`materialPalette[${idx}] must be an object.`);
+      }
+      const hex = normalizeHexColor(entry.hex, frameColor, `materialPalette[${idx}].hex`);
+      const weight = readNumber(entry.weight, 0, `materialPalette[${idx}].weight`, { min: 0, max: 1 });
+      const role =
+        entry.role === 'primary' ||
+        entry.role === 'secondary' ||
+        entry.role === 'accent' ||
+        entry.role === 'highlight'
+          ? entry.role
+          : undefined;
+      return {
+        hex,
+        weight: Math.round(weight * 1000) / 1000,
+        ...(role ? { role } : {}),
+      };
+    });
+    if (materialPalette.length === 0) materialPalette = undefined;
+  }
+
+  let componentMaterials: ComponentMaterialsMap | undefined;
+  if (input.componentMaterials !== undefined && input.componentMaterials !== null) {
+    if (typeof input.componentMaterials !== 'object' || Array.isArray(input.componentMaterials)) {
+      throw new RangeError('componentMaterials must be an object keyed by component id.');
+    }
+    const clean: ComponentMaterialsMap = {};
+    for (const componentId of FRAME_COMPONENT_IDS) {
+      const raw = input.componentMaterials[componentId];
+      if (!raw || typeof raw !== 'object') continue;
+      const entry: ComponentMaterialConfig = {};
+      if (raw.color !== undefined && raw.color !== null && String(raw.color).trim() !== '') {
+        entry.color = normalizeHexColor(raw.color, frameColor, `componentMaterials.${componentId}.color`);
+      }
+      if (
+        raw.secondaryColor !== undefined &&
+        raw.secondaryColor !== null &&
+        String(raw.secondaryColor).trim() !== ''
+      ) {
+        entry.secondaryColor = normalizeHexColor(
+          raw.secondaryColor,
+          frameColor,
+          `componentMaterials.${componentId}.secondaryColor`
+        );
+      }
+      if (
+        raw.accentColor !== undefined &&
+        raw.accentColor !== null &&
+        String(raw.accentColor).trim() !== ''
+      ) {
+        entry.accentColor = normalizeHexColor(
+          raw.accentColor,
+          frameColor,
+          `componentMaterials.${componentId}.accentColor`
+        );
+      }
+      if (raw.finish !== undefined && raw.finish !== null) {
+        if (!isFinish(raw.finish)) {
+          throw new RangeError(
+            `componentMaterials.${componentId}.finish must be one of: ${FRAME_FINISHES.join(', ')}.`
+          );
+        }
+        entry.finish = raw.finish;
+      }
+      if (raw.pattern !== undefined && raw.pattern !== null) {
+        if (!isPattern(raw.pattern)) {
+          throw new RangeError(
+            `componentMaterials.${componentId}.pattern must be one of: ${MATERIAL_PATTERN_TYPES.join(', ')}.`
+          );
+        }
+        entry.pattern = raw.pattern;
+      }
+      if (raw.patternScale !== undefined && raw.patternScale !== null) {
+        entry.patternScale = readNumber(
+          raw.patternScale,
+          1,
+          `componentMaterials.${componentId}.patternScale`,
+          limits.patternScale
+        );
+      }
+      if (raw.patternRotationDeg !== undefined && raw.patternRotationDeg !== null) {
+        entry.patternRotationDeg = readNumber(
+          raw.patternRotationDeg,
+          0,
+          `componentMaterials.${componentId}.patternRotationDeg`,
+          limits.patternRotationDeg
+        );
+      }
+      if (raw.gradientDirection !== undefined && raw.gradientDirection !== null) {
+        if (!isGradientDir(raw.gradientDirection)) {
+          throw new RangeError(
+            `componentMaterials.${componentId}.gradientDirection must be one of: ${GRADIENT_DIRECTIONS.join(', ')}.`
+          );
+        }
+        entry.gradientDirection = raw.gradientDirection;
+      }
+      if (raw.roughness !== undefined && raw.roughness !== null) {
+        entry.roughness = readNumber(
+          raw.roughness,
+          0.2,
+          `componentMaterials.${componentId}.roughness`,
+          limits.roughness
+        );
+      }
+      if (raw.metalness !== undefined && raw.metalness !== null) {
+        entry.metalness = readNumber(
+          raw.metalness,
+          0,
+          `componentMaterials.${componentId}.metalness`,
+          limits.metalness
+        );
+      }
+      if (raw.transparency !== undefined && raw.transparency !== null) {
+        entry.transparency = readNumber(
+          raw.transparency,
+          0,
+          `componentMaterials.${componentId}.transparency`,
+          limits.frameTransparency
+        );
+      }
+      if (typeof raw.visible === 'boolean') {
+        entry.visible = raw.visible;
+      }
+      if (typeof raw.useExtractedTexture === 'boolean') {
+        entry.useExtractedTexture = raw.useExtractedTexture;
+      }
+      if (raw.extractedPatchDataUrl !== undefined && raw.extractedPatchDataUrl !== null && raw.extractedPatchDataUrl !== '') {
+        if (!isValidDataImageUrl(raw.extractedPatchDataUrl)) {
+          throw new RangeError(
+            `componentMaterials.${componentId}.extractedPatchDataUrl must be a compact base64 PNG, WebP or JPEG data URL.`
+          );
+        }
+        entry.extractedPatchDataUrl = raw.extractedPatchDataUrl;
+      }
+      if (Object.keys(entry).length > 0) {
+        clean[componentId] = entry;
+      }
+    }
+    if (Object.keys(clean).length > 0) {
+      componentMaterials = clean;
+    }
+  }
+
   return {
     frameShape: shape,
     frameWidthMm,
@@ -395,6 +738,18 @@ export function resolveGlassesConfig(input: GlassesConfigInput = {}): ResolvedGl
     frameThicknessMm,
     frameColor,
     frameFinish: finishRaw,
+    ...(framePattern ? { framePattern } : {}),
+    ...(frameSecondaryColor ? { frameSecondaryColor } : {}),
+    ...(frameAccentColor ? { frameAccentColor } : {}),
+    ...(frameRoughness !== undefined ? { frameRoughness } : {}),
+    ...(frameMetalness !== undefined ? { frameMetalness } : {}),
+    ...(patternScale !== undefined ? { patternScale } : {}),
+    ...(patternRotationDeg !== undefined ? { patternRotationDeg } : {}),
+    ...(gradientDirection ? { gradientDirection } : {}),
+    ...(framePatternPatchDataUrl ? { framePatternPatchDataUrl } : {}),
+    ...(useExtractedFrameTexture !== undefined ? { useExtractedFrameTexture } : {}),
+    ...(materialPalette ? { materialPalette } : {}),
+    ...(componentMaterials ? { componentMaterials } : {}),
     templeColor: normalizeHexColor(input.templeColor, frameColor, 'templeColor'),
     templeFinish: templeFinishRaw,
     ...(hasTipColor
@@ -415,5 +770,157 @@ export function resolveGlassesConfig(input: GlassesConfigInput = {}): ResolvedGl
     ...(templeDropMm !== undefined ? { templeDropMm } : {}),
     ...(templeBowMm !== undefined ? { templeBowMm } : {}),
     ...(templeHookInMm !== undefined ? { templeHookInMm } : {}),
+  };
+}
+
+/** Default PBR roughness for a given frame finish and transparency level. */
+export function defaultRoughnessForFinish(finish: FrameFinish, transparency = 0): number {
+  const clear = transparency > 0.001;
+  if (finish === 'matte') return 0.66;
+  if (finish === 'metal') return 0.24;
+  return clear ? 0.08 : 0.2;
+}
+
+/** Default PBR metalness for a given frame finish. */
+export function defaultMetalnessForFinish(finish: FrameFinish): number {
+  return finish === 'metal' ? 0.95 : 0;
+}
+
+/**
+ * Resolves the effective appearance (color, secondary/accent colors, pattern,
+ * finish, roughness, metalness, transparency, visibility, extracted texture)
+ * for any eyewear component while maintaining full backward compatibility.
+ */
+export function resolveComponentAppearance(
+  config: ResolvedGlassesConfig,
+  component: FrameComponentId
+): ResolvedComponentAppearance {
+  const override = config.componentMaterials?.[component];
+  const basePattern: MaterialPatternType = config.framePattern ?? 'solid';
+
+  // Component defaults before explicit componentMaterials override.
+  let color = config.frameColor;
+  let secondaryColor = config.frameSecondaryColor;
+  let accentColor = config.frameAccentColor;
+  let finish: FrameFinish = config.frameFinish;
+  let pattern: MaterialPatternType = basePattern;
+  let roughness = config.frameRoughness ?? defaultRoughnessForFinish(finish, config.frameTransparency);
+  let metalness = config.frameMetalness ?? defaultMetalnessForFinish(finish);
+  let transparency = config.frameTransparency;
+  let patternScale = config.patternScale ?? 1;
+  let patternRotationDeg = config.patternRotationDeg ?? 0;
+  let gradientDirection: GradientDirection = config.gradientDirection ?? 'vertical';
+  let useExtractedTexture = config.useExtractedFrameTexture ?? Boolean(config.framePatternPatchDataUrl);
+  let extractedPatchDataUrl = config.framePatternPatchDataUrl;
+
+  if (component === 'leftTemple' || component === 'rightTemple') {
+    color = config.templeColor ?? config.frameColor;
+    finish = config.templeFinish ?? config.frameFinish;
+    const inheritsFrame =
+      color === config.frameColor && finish === config.frameFinish;
+    if (!inheritsFrame) {
+      pattern = 'solid';
+      secondaryColor = undefined;
+      accentColor = undefined;
+      transparency = 0;
+      roughness = defaultRoughnessForFinish(finish, 0);
+      metalness = defaultMetalnessForFinish(finish);
+      useExtractedTexture = false;
+      extractedPatchDataUrl = undefined;
+    }
+  } else if (component === 'leftTempleTip' || component === 'rightTempleTip') {
+    color = config.templeTipColor ?? config.templeColor ?? config.frameColor;
+    finish = config.templeTipFinish ?? (config.templeTipColor ? 'gloss' : config.templeFinish ?? config.frameFinish);
+    transparency = config.templeTipColor ? config.templeTipTransparency : 0;
+    pattern = 'solid';
+    secondaryColor = undefined;
+    accentColor = undefined;
+    roughness = defaultRoughnessForFinish(finish, transparency);
+    metalness = defaultMetalnessForFinish(finish);
+    useExtractedTexture = false;
+    extractedPatchDataUrl = undefined;
+  } else if (component === 'hinges' || component === 'decorations') {
+    color = '#c6cfd2';
+    finish = 'metal';
+    pattern = 'solid';
+    secondaryColor = undefined;
+    accentColor = undefined;
+    roughness = 0.24;
+    metalness = 0.92;
+    transparency = 0;
+    useExtractedTexture = false;
+    extractedPatchDataUrl = undefined;
+  } else if (component === 'nosePads') {
+    const isMetalFrame = config.frameFinish === 'metal';
+    if (isMetalFrame) {
+      color = '#eef5f6';
+      finish = 'gloss';
+      pattern = 'solid';
+      secondaryColor = undefined;
+      accentColor = undefined;
+      roughness = 0.18;
+      metalness = 0;
+      transparency = 0.72;
+      useExtractedTexture = false;
+      extractedPatchDataUrl = undefined;
+    }
+  }
+
+  const isOverridden = Boolean(override && Object.keys(override).length > 0);
+  if (override) {
+    // If an admin overrides a component's colour or finish without explicitly
+    // requesting a pattern, treat that part as a clean solid override rather than
+    // silently inheriting the parent frame's multi-colour texture map.
+    if (
+      override.pattern === undefined &&
+      (override.color !== undefined || override.finish !== undefined)
+    ) {
+      pattern = 'solid';
+      secondaryColor = undefined;
+      accentColor = undefined;
+      useExtractedTexture = false;
+      extractedPatchDataUrl = undefined;
+    }
+    if (override.color !== undefined) color = override.color;
+    if (override.secondaryColor !== undefined) secondaryColor = override.secondaryColor;
+    if (override.accentColor !== undefined) accentColor = override.accentColor;
+    if (override.finish !== undefined) {
+      finish = override.finish;
+      // Re-anchor default PBR values when finish changes unless explicitly set.
+      if (override.roughness === undefined) {
+        roughness = defaultRoughnessForFinish(finish, override.transparency ?? transparency);
+      }
+      if (override.metalness === undefined) {
+        metalness = defaultMetalnessForFinish(finish);
+      }
+    }
+    if (override.pattern !== undefined) pattern = override.pattern;
+    if (override.patternScale !== undefined) patternScale = override.patternScale;
+    if (override.patternRotationDeg !== undefined) patternRotationDeg = override.patternRotationDeg;
+    if (override.gradientDirection !== undefined) gradientDirection = override.gradientDirection;
+    if (override.roughness !== undefined) roughness = override.roughness;
+    if (override.metalness !== undefined) metalness = override.metalness;
+    if (override.transparency !== undefined) transparency = override.transparency;
+    if (override.useExtractedTexture !== undefined) useExtractedTexture = override.useExtractedTexture;
+    if (override.extractedPatchDataUrl !== undefined) extractedPatchDataUrl = override.extractedPatchDataUrl;
+  }
+
+  return {
+    component,
+    color,
+    ...(secondaryColor ? { secondaryColor } : {}),
+    ...(accentColor ? { accentColor } : {}),
+    finish,
+    pattern,
+    patternScale,
+    patternRotationDeg,
+    gradientDirection,
+    roughness,
+    metalness,
+    transparency,
+    visible: override?.visible !== false,
+    useExtractedTexture,
+    ...(extractedPatchDataUrl ? { extractedPatchDataUrl } : {}),
+    isOverridden,
   };
 }

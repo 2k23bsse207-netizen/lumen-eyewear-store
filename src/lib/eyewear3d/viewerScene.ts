@@ -74,7 +74,16 @@ export function computeViewerFraming(
 }
 
 function isFrameMaterial(material: THREE.Material): boolean {
-  return /^frame(?:[_\s-]|$)/i.test(material.name.trim());
+  const trimmed = material.name.trim();
+  if (/^(?:Hinge_|Accent_|NosePad_|Lens_|FrameComp_|FrameTemple_|FrameTip_)/i.test(trimmed)) {
+    return false;
+  }
+  const userData = material.userData as Record<string, unknown>;
+  if (userData?.__lumenPreserveColor === true) return false;
+  const std = material as THREE.MeshStandardMaterial;
+  // Never overwrite embedded multi-color textures (tortoiseshell, marble, gradient, etc.).
+  if (std.map) return false;
+  return /^frame(?:[_\s-]|$)/i.test(trimmed);
 }
 
 function collectFrameMaterials(root: THREE.Object3D): Set<THREE.Material> {
@@ -91,7 +100,7 @@ function collectFrameMaterials(root: THREE.Object3D): Set<THREE.Material> {
 
   if (materials.size > 0) return materials;
 
-  // Fallback if an exported GLB lost material names: use frame mesh names.
+  // Fallback if an exported GLB lost material names: only recolor untextured frame meshes.
   root.traverse((object) => {
     const mesh = object as THREE.Mesh;
     if (!mesh.isMesh) return;
@@ -99,7 +108,11 @@ function collectFrameMaterials(root: THREE.Object3D): Set<THREE.Material> {
     if (!/^(Rim_|Bridge$|TempleArm_)/.test(name)) return;
     const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
     for (const material of list) {
-      if (material) materials.add(material);
+      if (!material) continue;
+      const std = material as THREE.MeshStandardMaterial;
+      const userData = material.userData as Record<string, unknown>;
+      if (std.map || userData?.__lumenPreserveColor === true) continue;
+      materials.add(material);
     }
   });
   return materials;
@@ -107,9 +120,8 @@ function collectFrameMaterials(root: THREE.Object3D): Set<THREE.Material> {
 
 /**
  * Runtime-only frame recolour for colour-only variants inheriting a shared
- * GLB. Only materials named `Frame_*` (or frame meshes as a fallback) change;
- * lens, hinge and saved finish/lens settings remain untouched. Passing no hex
- * restores the GLB's original frame colour.
+ * GLB. Only solid untextured `Frame_*` materials change; textured multi-color
+ * patterns, component overrides, lenses, hinges and accent hardware remain untouched.
  */
 export function applyFrameColorOverride(
   root: THREE.Object3D,
@@ -142,15 +154,35 @@ export function applyFrameColorOverride(
   return materials.size;
 }
 
-/** Enables shadow casting/receiving on loaded GLB meshes; returns mesh count. */
+/**
+ * Enables shadow casting/receiving on loaded GLB meshes and normalizes texture
+ * color spaces/filtering so Product3DViewer and VirtualTryOn match Admin Studio.
+ */
 export function configureLoadedModel(root: THREE.Object3D): number {
   let meshCount = 0;
+  const seenTextures = new Set<THREE.Texture>();
   root.traverse((object) => {
     const mesh = object as THREE.Mesh;
     if (!mesh.isMesh) return;
     meshCount += 1;
     mesh.castShadow = true;
     mesh.receiveShadow = true;
+    const list = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    for (const mat of list) {
+      if (!mat) continue;
+      const std = mat as THREE.MeshStandardMaterial;
+      if (std.map && !seenTextures.has(std.map)) {
+        seenTextures.add(std.map);
+        std.map.colorSpace = THREE.SRGBColorSpace;
+        std.map.anisotropy = Math.max(std.map.anisotropy || 1, 4);
+        std.map.needsUpdate = true;
+      }
+      if (std.roughnessMap && !seenTextures.has(std.roughnessMap)) {
+        seenTextures.add(std.roughnessMap);
+        std.roughnessMap.colorSpace = THREE.NoColorSpace;
+        std.roughnessMap.needsUpdate = true;
+      }
+    }
   });
   return meshCount;
 }

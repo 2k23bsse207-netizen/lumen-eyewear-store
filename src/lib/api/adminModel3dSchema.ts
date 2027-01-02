@@ -2,9 +2,12 @@ import { z } from 'zod';
 import { ApiError } from '@/lib/api/response';
 import {
   BRIDGE_STYLES,
+  FRAME_COMPONENT_IDS,
   FRAME_FINISHES,
   GLASSES_CONFIG_LIMITS,
   GLASSES_FRAME_SHAPES,
+  GRADIENT_DIRECTIONS,
+  MATERIAL_PATTERN_TYPES,
   resolveGlassesConfig,
   type GlassesConfigInput,
   type ResolvedGlassesConfig,
@@ -15,6 +18,7 @@ export const MODEL3D_SWATCH_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 export const MODEL3D_REFERENCE_ID_REGEX = /^[a-zA-Z0-9_-]+$/;
 export const MODEL3D_GALLERY_ASSET_ID_REGEX = /^[a-zA-Z0-9_.:-]+$/;
 const HEX_COLOR_INPUT_REGEX = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+const DATA_IMAGE_URL_REGEX = /^data:image\/(?:png|webp|jpeg|jpg);base64,[A-Za-z0-9+/=]+$/;
 
 const optionalSwatchIdSchema = z
   .string()
@@ -24,7 +28,16 @@ const optionalSwatchIdSchema = z
   .regex(MODEL3D_SWATCH_ID_REGEX, { message: 'Invalid swatch identifier.' })
   .optional();
 
-function boundedNumber(key: Exclude<keyof typeof GLASSES_CONFIG_LIMITS, 'lensContourMinPoints' | 'lensContourMaxPoints' | 'lensContourCoordAbsMax'>) {
+function boundedNumber(
+  key: Exclude<
+    keyof typeof GLASSES_CONFIG_LIMITS,
+    | 'lensContourMinPoints'
+    | 'lensContourMaxPoints'
+    | 'lensContourCoordAbsMax'
+    | 'maxPaletteColors'
+    | 'maxExtractedPatchDataUrlLength'
+  >
+) {
   const { min, max } = GLASSES_CONFIG_LIMITS[key];
   const label = key;
   return z
@@ -54,6 +67,48 @@ const hexColorSchema = z
   .trim()
   .regex(HEX_COLOR_INPUT_REGEX, { message: 'Colour must be a hex value such as #054A50.' });
 
+const extractedPatchDataUrlSchema = z
+  .string()
+  .max(GLASSES_CONFIG_LIMITS.maxExtractedPatchDataUrlLength, {
+    message: 'Extracted pattern texture patch is too large.',
+  })
+  .regex(DATA_IMAGE_URL_REGEX, {
+    message: 'Pattern patch must be a base64 PNG, WebP or JPEG data URL.',
+  });
+
+const paletteEntrySchema = z
+  .object({
+    hex: hexColorSchema,
+    weight: z.number().finite().min(0).max(1),
+    role: z.enum(['primary', 'secondary', 'accent', 'highlight']).optional(),
+  })
+  .strict();
+
+const componentMaterialSchema = z
+  .object({
+    color: hexColorSchema.optional(),
+    secondaryColor: hexColorSchema.optional(),
+    accentColor: hexColorSchema.optional(),
+    finish: z.enum(FRAME_FINISHES as unknown as [string, ...string[]]).optional(),
+    pattern: z.enum(MATERIAL_PATTERN_TYPES as unknown as [string, ...string[]]).optional(),
+    patternScale: boundedNumber('patternScale').optional(),
+    patternRotationDeg: boundedNumber('patternRotationDeg').optional(),
+    gradientDirection: z.enum(GRADIENT_DIRECTIONS as unknown as [string, ...string[]]).optional(),
+    roughness: boundedNumber('roughness').optional(),
+    metalness: boundedNumber('metalness').optional(),
+    transparency: boundedNumber('frameTransparency').optional(),
+    visible: z.boolean().optional(),
+    useExtractedTexture: z.boolean().optional(),
+    extractedPatchDataUrl: extractedPatchDataUrlSchema.optional(),
+  })
+  .strict();
+
+const componentMaterialsShape = Object.fromEntries(
+  FRAME_COMPONENT_IDS.map((id) => [id, componentMaterialSchema.optional()])
+) as Record<(typeof FRAME_COMPONENT_IDS)[number], z.ZodOptional<typeof componentMaterialSchema>>;
+
+const componentMaterialsSchema = z.object(componentMaterialsShape).strict();
+
 /** Strict 3D model config patch; stored/displayed config is always resolved. */
 export const model3dConfigInputSchema = z
   .object({
@@ -68,6 +123,21 @@ export const model3dConfigInputSchema = z
     frameThicknessMm: boundedNumber('frameThicknessMm').optional(),
     frameColor: hexColorSchema.optional(),
     frameFinish: z.enum(FRAME_FINISHES as unknown as [string, ...string[]]).optional(),
+    framePattern: z.enum(MATERIAL_PATTERN_TYPES as unknown as [string, ...string[]]).optional(),
+    frameSecondaryColor: hexColorSchema.optional(),
+    frameAccentColor: hexColorSchema.optional(),
+    frameRoughness: boundedNumber('roughness').optional(),
+    frameMetalness: boundedNumber('metalness').optional(),
+    patternScale: boundedNumber('patternScale').optional(),
+    patternRotationDeg: boundedNumber('patternRotationDeg').optional(),
+    gradientDirection: z.enum(GRADIENT_DIRECTIONS as unknown as [string, ...string[]]).optional(),
+    framePatternPatchDataUrl: extractedPatchDataUrlSchema.optional(),
+    useExtractedFrameTexture: z.boolean().optional(),
+    materialPalette: z
+      .array(paletteEntrySchema)
+      .max(GLASSES_CONFIG_LIMITS.maxPaletteColors)
+      .optional(),
+    componentMaterials: componentMaterialsSchema.optional(),
     templeColor: hexColorSchema.optional(),
     templeFinish: z.enum(FRAME_FINISHES as unknown as [string, ...string[]]).optional(),
     templeTipColor: hexColorSchema.optional(),

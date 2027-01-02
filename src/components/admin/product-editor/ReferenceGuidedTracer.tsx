@@ -21,7 +21,19 @@ import {
   type ReferenceSlot,
   type ReferenceSlotImages,
 } from '@/lib/eyewear3d/referenceExtractor';
-import type { ContourPoint, GlassesConfigInput } from '@/lib/eyewear3d/types';
+import {
+  extractMaterialsFromReferenceViews,
+  resampleReferenceRegion,
+  type DetectedComponentRegion,
+  type MultiViewMaterialExtractionResult,
+  type NormalizedBox,
+} from '@/lib/eyewear3d/materialExtractor';
+import type {
+  ComponentMaterialsMap,
+  ContourPoint,
+  FrameComponentId,
+  GlassesConfigInput,
+} from '@/lib/eyewear3d/types';
 import { AdminButton } from '@/components/admin/ui/AdminUI';
 
 export interface ReferenceSlotEntry {
@@ -54,7 +66,15 @@ interface ReferenceGuidedTracerProps {
   galleryAssets: ProductImageAsset[];
   referenceFrameWidthMm: number;
   hasCustomContour: boolean;
-  onApplyExtraction: (patch: GlassesConfigInput, result: MultiViewExtractionResult) => void;
+  onApplyExtraction: (
+    patch: GlassesConfigInput,
+    result: MultiViewExtractionResult,
+    materialResult?: MultiViewMaterialExtractionResult | null
+  ) => void;
+  onApplyRegionMaterial?: (
+    component: FrameComponentId,
+    region: DetectedComponentRegion
+  ) => void;
   onContourChange: (contour: ContourPoint[]) => void;
   onClearContour: () => void;
   overlayEnabled: boolean;
@@ -71,6 +91,7 @@ export default function ReferenceGuidedTracer({
   referenceFrameWidthMm,
   hasCustomContour,
   onApplyExtraction,
+  onApplyRegionMaterial,
   onContourChange,
   onClearContour,
   overlayEnabled,
@@ -81,15 +102,31 @@ export default function ReferenceGuidedTracer({
 }: ReferenceGuidedTracerProps) {
   const fileInputs = useRef<Partial<Record<ReferenceSlot, HTMLInputElement | null>>>({});
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const boxSvgRef = useRef<SVGSVGElement | null>(null);
   const draggingIndexRef = useRef<number | null>(null);
+  const boxDragRef = useRef<{
+    mode: 'move' | 'resize';
+    startX: number;
+    startY: number;
+    initial: NormalizedBox;
+  } | null>(null);
 
   const [analyzing, setAnalyzing] = useState(false);
+  const [resampling, setResampling] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [lastResult, setLastResult] = useState<MultiViewExtractionResult | null>(null);
+  const [lastMaterialResult, setLastMaterialResult] =
+    useState<MultiViewMaterialExtractionResult | null>(null);
+  const [regions, setRegions] = useState<DetectedComponentRegion[]>([]);
+  const [showRegionOverlays, setShowRegionOverlays] = useState(true);
+  const [selectedRegionKey, setSelectedRegionKey] = useState<string | null>(null);
   const [editPoints, setEditPoints] = useState<ContourPoint[] | null>(null);
   const [pickerSlot, setPickerSlot] = useState<ReferenceSlot | null>(null);
 
   const loadedCount = SLOT_DEFS.filter((s) => Boolean(slots[s.id]?.url)).length;
+  const regionKey = (r: DetectedComponentRegion) => `${r.view}:${r.component}`;
+  const selectedRegion =
+    regions.find((r) => regionKey(r) === selectedRegionKey) ?? null;
 
   const setSlotFile = (slot: ReferenceSlot, file: File | undefined) => {
     if (!file) return;
@@ -190,20 +227,40 @@ export default function ReferenceGuidedTracer({
         right: slots.right?.url ?? null,
         top: slots.top?.url ?? null,
       };
-      const result = await extractFromReferenceViews(views, {
-        referenceFrameWidthMm,
-      });
+      const [result, matResult] = await Promise.all([
+        extractFromReferenceViews(views, {
+          referenceFrameWidthMm,
+        }),
+        extractMaterialsFromReferenceViews(views),
+      ]);
       setLastResult(result);
+      setLastMaterialResult(matResult);
+      setRegions(matResult.regions);
+      if (matResult.regions.length > 0) {
+        setSelectedRegionKey(regionKey(matResult.regions[0]!));
+      }
       if (result.front?.imageRightLensPoints?.length) {
         setEditPoints(result.front.imageRightLensPoints);
       }
-      if (Object.keys(result.patch).length === 0) {
+      const mergedPatch: GlassesConfigInput = {
+        ...result.patch,
+        ...matResult.patch,
+        ...(matResult.patch.componentMaterials
+          ? {
+              componentMaterials: {
+                ...(result.patch.componentMaterials ?? {}),
+                ...matResult.patch.componentMaterials,
+              } as ComponentMaterialsMap,
+            }
+          : {}),
+      };
+      if (Object.keys(mergedPatch).length === 0) {
         setError(
           result.notes[0] ||
             'Could not extract frame geometry from these photos. Try cleaner studio images on a solid background.'
         );
       } else {
-        onApplyExtraction(result.patch, result);
+        onApplyExtraction(mergedPatch, result, matResult);
       }
     } catch (err) {
       setError(
@@ -211,6 +268,65 @@ export default function ReferenceGuidedTracer({
       );
     } finally {
       setAnalyzing(false);
+    }
+  };
+
+  const handleBoxPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
+    const drag = boxDragRef.current;
+    const svg = boxSvgRef.current;
+    if (!drag || !svg || !selectedRegion) return;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const dx = (event.clientX - drag.startX) / rect.width;
+    const dy = (event.clientY - drag.startY) / rect.height;
+    let nextBox: NormalizedBox;
+    if (drag.mode === 'move') {
+      const nx = Math.min(1 - drag.initial.width, Math.max(0, drag.initial.x + dx));
+      const ny = Math.min(1 - drag.initial.height, Math.max(0, drag.initial.y + dy));
+      nextBox = {
+        ...drag.initial,
+        x: Number(nx.toFixed(4)),
+        y: Number(ny.toFixed(4)),
+      };
+    } else {
+      const nw = Math.min(1 - drag.initial.x, Math.max(0.04, drag.initial.width + dx));
+      const nh = Math.min(1 - drag.initial.y, Math.max(0.04, drag.initial.height + dy));
+      nextBox = {
+        ...drag.initial,
+        width: Number(nw.toFixed(4)),
+        height: Number(nh.toFixed(4)),
+      };
+    }
+    const key = regionKey(selectedRegion);
+    setRegions((prev) => prev.map((r) => (regionKey(r) === key ? { ...r, box: nextBox } : r)));
+  };
+
+  const handleResampleSelectedRegion = async () => {
+    if (!selectedRegion || resampling || disabled) return;
+    const slotUrl = slots[selectedRegion.view]?.url;
+    if (!slotUrl) return;
+    setResampling(true);
+    setError(null);
+    try {
+      const updated = await resampleReferenceRegion(
+        slotUrl,
+        selectedRegion.view,
+        selectedRegion.component,
+        selectedRegion.box
+      );
+      if (!updated) {
+        setError(
+          `Not enough clean frame pixels inside ${selectedRegion.label}. Move or widen the box onto the frame.`
+        );
+        return;
+      }
+      const key = regionKey(selectedRegion);
+      setRegions((prev) => prev.map((r) => (regionKey(r) === key ? updated : r)));
+      onApplyRegionMaterial?.(updated.component, updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to re-sample this region.');
+    } finally {
+      setResampling(false);
     }
   };
 
@@ -307,11 +423,42 @@ export default function ReferenceGuidedTracer({
               </div>
               <div className="relative flex h-24 items-center justify-center bg-[#F4F8F9]">
                 {entry ? (
-                  <img
-                    src={entry.url}
-                    alt={`${slot.label} eyewear reference`}
-                    className="h-full w-full object-contain p-1.5"
-                  />
+                  <>
+                    <img
+                      src={entry.url}
+                      alt={`${slot.label} eyewear reference`}
+                      className="h-full w-full object-contain p-1.5"
+                    />
+                    {showRegionOverlays &&
+                      regions.some((r) => r.view === slot.id) && (
+                        <svg
+                          viewBox="0 0 100 100"
+                          preserveAspectRatio="none"
+                          className="absolute inset-0 h-full w-full p-1.5"
+                        >
+                          {regions
+                            .filter((r) => r.view === slot.id)
+                            .map((r) => {
+                              const k = regionKey(r);
+                              const active = selectedRegionKey === k;
+                              return (
+                                <rect
+                                  key={k}
+                                  x={r.box.x * 100}
+                                  y={r.box.y * 100}
+                                  width={r.box.width * 100}
+                                  height={r.box.height * 100}
+                                  fill={active ? `${r.primaryHex}33` : 'transparent'}
+                                  stroke={active ? '#F7D426' : '#054A50'}
+                                  strokeWidth={active ? 1.8 : 1.0}
+                                  className="cursor-pointer"
+                                  onClick={() => setSelectedRegionKey(k)}
+                                />
+                              );
+                            })}
+                        </svg>
+                      )}
+                  </>
                 ) : (
                   <p className="px-2 text-center text-[10px] leading-snug text-slate-400">
                     {slot.hint}
@@ -425,6 +572,20 @@ export default function ReferenceGuidedTracer({
               </span>
             </label>
           )}
+          {regions.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowRegionOverlays((prev) => !prev)}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                showRegionOverlays
+                  ? 'border-[#054A50] bg-[#E3F2F6] text-[#054A50]'
+                  : 'border-[#DCE3E3] bg-white text-slate-600 hover:border-[#054A50]'
+              }`}
+            >
+              <Scan className="h-3.5 w-3.5" />
+              <span>{showRegionOverlays ? 'Region boxes ON' : 'Show region boxes'}</span>
+            </button>
+          )}
           {hasCustomContour && (
             <button
               type="button"
@@ -509,23 +670,177 @@ export default function ReferenceGuidedTracer({
         </div>
       )}
 
+      {/* Interactive Component Sampling Box Editor */}
+      {selectedRegion && slots[selectedRegion.view]?.url && (
+        <div className="space-y-2.5 rounded-xl border border-[#DCE8EA] bg-white p-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-[11px] font-semibold text-[#0B1F22]">
+                Material Region Editor · {selectedRegion.label} ({selectedRegion.view.toUpperCase()})
+              </p>
+              <p className="text-[10px] text-slate-500">
+                Drag box to reposition, drag corner handle to resize, then re-sample real pixels.
+              </p>
+            </div>
+            <AdminButton
+              variant="secondary"
+              size="sm"
+              disabled={disabled || resampling}
+              onClick={() => void handleResampleSelectedRegion()}
+            >
+              {resampling && <Loader2 className="h-3 w-3 animate-spin" />}
+              Re-sample region
+            </AdminButton>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-[10.5px] text-slate-600">
+            <span
+              className="h-4 w-4 rounded border border-black/15"
+              style={{ backgroundColor: selectedRegion.primaryHex }}
+            />
+            <span className="font-mono font-semibold uppercase text-[#0B1F22]">
+              {selectedRegion.primaryHex}
+            </span>
+            <span className="capitalize">
+              · {selectedRegion.pattern} · {Math.round(selectedRegion.confidence * 100)}% confidence
+              ({selectedRegion.sampleCount} px)
+            </span>
+            {selectedRegion.finishHint && (
+              <span className="capitalize text-[#054A50]">
+                · hint: {selectedRegion.finishHint}
+              </span>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {regions.map((r) => {
+              const k = regionKey(r);
+              const active = k === selectedRegionKey;
+              return (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setSelectedRegionKey(k)}
+                  className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[9.5px] font-semibold ${
+                    active
+                      ? 'border-[#054A50] bg-[#054A50] text-white'
+                      : 'border-[#DCE3E3] bg-[#FBFDFD] text-slate-600 hover:border-[#054A50]/50'
+                  }`}
+                >
+                  <span
+                    className="h-2.5 w-2.5 rounded-full border border-black/15"
+                    style={{ backgroundColor: r.primaryHex }}
+                  />
+                  {r.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="relative mx-auto w-full max-w-md overflow-hidden rounded-lg border border-[#E5ECEE] bg-[#F4F8F9]">
+            <img
+              src={slots[selectedRegion.view]!.url}
+              alt={`${selectedRegion.view} sampling canvas`}
+              className="block w-full select-none object-contain"
+              draggable={false}
+            />
+            <svg
+              ref={boxSvgRef}
+              viewBox="0 0 100 100"
+              preserveAspectRatio="none"
+              className="absolute inset-0 h-full w-full touch-none"
+              onPointerMove={handleBoxPointerMove}
+              onPointerUp={() => {
+                boxDragRef.current = null;
+              }}
+              onPointerLeave={() => {
+                boxDragRef.current = null;
+              }}
+            >
+              <rect
+                x={selectedRegion.box.x * 100}
+                y={selectedRegion.box.y * 100}
+                width={selectedRegion.box.width * 100}
+                height={selectedRegion.box.height * 100}
+                fill={`${selectedRegion.primaryHex}28`}
+                stroke="#054A50"
+                strokeWidth={0.8}
+                className="cursor-move"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  (e.currentTarget.ownerSVGElement as SVGSVGElement | null)?.setPointerCapture?.(
+                    e.pointerId
+                  );
+                  boxDragRef.current = {
+                    mode: 'move',
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    initial: selectedRegion.box,
+                  };
+                }}
+              />
+              <rect
+                x={(selectedRegion.box.x + selectedRegion.box.width) * 100 - 2.2}
+                y={(selectedRegion.box.y + selectedRegion.box.height) * 100 - 2.2}
+                width={4.4}
+                height={4.4}
+                fill="#F7D426"
+                stroke="#054A50"
+                strokeWidth={0.6}
+                className="cursor-nwse-resize"
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  (e.currentTarget.ownerSVGElement as SVGSVGElement | null)?.setPointerCapture?.(
+                    e.pointerId
+                  );
+                  boxDragRef.current = {
+                    mode: 'resize',
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    initial: selectedRegion.box,
+                  };
+                }}
+              />
+            </svg>
+          </div>
+        </div>
+      )}
+
       {/* Analysis summary */}
-      {lastResult && lastResult.notes.length > 0 && (
+      {(lastResult || lastMaterialResult) && (
         <div className="rounded-xl border border-[#DCE8EA] bg-white px-3.5 py-2.5 text-[11px] text-slate-600">
-          <div className="mb-1 flex items-center gap-2 font-semibold text-[#054A50]">
+          <div className="mb-1 flex flex-wrap items-center gap-2 font-semibold text-[#054A50]">
             <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
             <span>
-              Reference analysis complete · {confidencePercent}% confidence (
+              Geometry {confidencePercent}% (
               {confidencePercent >= 75
                 ? 'High'
                 : confidencePercent >= 50
                   ? 'Fair'
                   : 'Refine manually'}
               )
+              {lastMaterialResult
+                ? ` · Material ${lastMaterialResult.framePattern} (${Math.round(
+                    lastMaterialResult.overallConfidence * 100
+                  )}%)`
+                : ''}
             </span>
           </div>
+          {lastMaterialResult && lastMaterialResult.palette.length > 0 && (
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              {lastMaterialResult.palette.map((c, idx) => (
+                <span key={idx} className="inline-flex items-center gap-1 text-[10px] font-mono text-slate-600">
+                  <span
+                    className="h-3 w-3 rounded border border-black/15"
+                    style={{ backgroundColor: c.hex }}
+                  />
+                  {c.hex} ({Math.round(c.weight * 100)}%)
+                </span>
+              ))}
+            </div>
+          )}
           <ul className="ml-5 list-disc space-y-0.5 text-[11px] text-slate-500">
-            {lastResult.notes.map((note, idx) => (
+            {[
+              ...(lastResult?.notes ?? []),
+              ...(lastMaterialResult?.notes ?? []),
+            ].map((note, idx) => (
               <li key={idx}>{note}</li>
             ))}
           </ul>

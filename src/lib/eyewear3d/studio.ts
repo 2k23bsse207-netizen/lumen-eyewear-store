@@ -110,11 +110,20 @@ export function studioGeometrySignature(config: GlassesConfigInput): string {
   const contourSig = Array.isArray(config.lensContour)
     ? config.lensContour.map((p) => `${p.x},${p.y}`).join(';')
     : '';
-  const hasTip = config.templeTipColor ? 'tip1' : 'tip0';
+  const hasTip =
+    config.templeTipColor ||
+    config.componentMaterials?.leftTempleTip ||
+    config.componentMaterials?.rightTempleTip
+      ? 'tip1'
+      : 'tip0';
   const finishKey = `${config.frameFinish === 'metal' ? 'metal' : 'acetate'}|${
     config.templeFinish === 'metal' ? 'metal' : 'acetate'
   }|${(config.frameTransparency ?? 0) > 0.001 ? 'ft1' : 'ft0'}`;
-  return `${base}#${contourSig}#${hasTip}#${finishKey}`;
+  const overrideKeys = config.componentMaterials
+    ? Object.keys(config.componentMaterials).sort().join(',')
+    : '';
+  const patternKey = config.framePattern && config.framePattern !== 'solid' ? config.framePattern : 'solid';
+  return `${base}#${contourSig}#${hasTip}#${finishKey}#${patternKey}#${overrideKeys}`;
 }
 
 export type StudioConfigResult =

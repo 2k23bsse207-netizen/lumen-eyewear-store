@@ -20,11 +20,21 @@ import {
   type Point2,
 } from '@/lib/eyewear3d/geometry';
 import {
+  createPatternTextureBundle,
+  patternTextureKey,
+  textureSpecFromAppearance,
+  type GeneratedTextureBundle,
+} from '@/lib/eyewear3d/textures';
+import {
+  FRAME_COMPONENT_IDS,
   GLASSES_GENERATOR_VERSION,
+  resolveComponentAppearance,
   resolveGlassesConfig,
+  type FrameComponentId,
   type FrameFinish,
   type GlassesConfigInput,
   type GlassesFrameShape,
+  type ResolvedComponentAppearance,
   type ResolvedGlassesConfig,
 } from '@/lib/eyewear3d/types';
 
@@ -41,6 +51,8 @@ export interface GlassesModelParts {
   hinges: Record<GlassesSide, { group: THREE.Group; block: THREE.Mesh; barrel: THREE.Mesh }>;
   temples: Record<GlassesSide, { pivot: THREE.Group; arm: THREE.Mesh; tip?: THREE.Mesh }>;
   nosePads?: Record<GlassesSide, { arm: THREE.Mesh; pad: THREE.Mesh }>;
+  integratedNosePads?: Record<GlassesSide, THREE.Mesh>;
+  decorations?: THREE.Mesh[];
 }
 
 export interface GlassesModel {
@@ -93,6 +105,9 @@ const TEMPLE_WRAP_RADIANS = THREE.MathUtils.degToRad(1);
 export const PANTOSCOPIC_TILT_RADIANS = THREE.MathUtils.degToRad(6.5);
 export const FRONT_WRAP_RADIANS = THREE.MathUtils.degToRad(4);
 
+// Neutral roughness scale factor encoded by synthesizePatternPixels (185/255).
+const ROUGHNESS_MAP_NEUTRAL = 185 / 255;
+
 export function lensOpacityForTransparency(transparency: number): number {
   // transparency 1 -> 0.16 (optically clear), transparency 0 -> 0.88 (opaque tint)
   return THREE.MathUtils.clamp(0.16 + (1 - transparency) * 0.72, 0.16, 0.88);
@@ -103,38 +118,162 @@ export function frameOpacityForTransparency(transparency: number): number {
   return THREE.MathUtils.clamp(1 - 0.62 * transparency, 0.34, 1);
 }
 
-function configureFrameMaterial(
-  material: THREE.MeshPhysicalMaterial,
-  color: string,
-  finish: FrameFinish,
-  transparency: number,
-  name: string
-): void {
-  const clear = transparency > 0.001;
-  material.color.set(color);
-  material.metalness = finish === 'metal' ? 0.95 : 0;
-  material.roughness = finish === 'matte' ? 0.66 : finish === 'metal' ? 0.24 : clear ? 0.08 : 0.2;
-  material.clearcoat = finish === 'gloss' ? 1 : finish === 'metal' ? 0.3 : 0.15;
-  material.clearcoatRoughness =
-    finish === 'gloss' ? (clear ? 0.03 : 0.06) : finish === 'metal' ? 0.26 : 0.58;
-  material.reflectivity = finish === 'matte' ? 0.45 : clear ? 0.86 : 0.78;
-  material.envMapIntensity = finish === 'metal' ? 1.4 : clear ? 1.5 : 1.05;
-  material.transparent = clear;
-  material.opacity = clear ? frameOpacityForTransparency(transparency) : 1;
-  material.depthWrite = !clear;
-  material.name = name;
-  material.needsUpdate = true;
+function appearanceMaterialSlotKey(appearance: ResolvedComponentAppearance): string {
+  // Solid crystal-clear transparency is kept distinct so alpha sorting stays right.
+  const texKey = patternTextureKey(textureSpecFromAppearance(appearance));
+  return [
+    appearance.finish,
+    appearance.color.toLowerCase(),
+    appearance.roughness.toFixed(3),
+    appearance.metalness.toFixed(3),
+    appearance.transparency.toFixed(3),
+    texKey,
+  ].join('::');
 }
 
-function createFrameMaterial(
-  color: string,
-  finish: FrameFinish,
-  namePrefix = 'Frame',
-  transparency = 0
-): THREE.MeshPhysicalMaterial {
-  const material = new THREE.MeshPhysicalMaterial();
-  configureFrameMaterial(material, color, finish, transparency, `${namePrefix}_${finish}`);
-  return material;
+/**
+ * Compact topology key indicating which components own distinct materials
+ * (used by the Admin Studio to rebuild only when material sharing changes,
+ * while live-updating colors/roughness/patterns/visibility in place).
+ */
+export function componentMaterialTopologySignature(input: GlassesConfigInput): string {
+  const config = resolveGlassesConfig(input);
+  const buckets = new Map<string, string[]>();
+  for (const id of FRAME_COMPONENT_IDS) {
+    const app = resolveComponentAppearance(config, id);
+    const key = `${app.isOverridden ? 'ovr' : 'std'}|${app.pattern}|${app.transparency > 0.001 ? 't1' : 't0'}|${appearanceMaterialSlotKey(app)}`;
+    // Collapse purely equal visual appearances so identical slots stay paired.
+    const slotKey =
+      id === 'hinges' || id === 'decorations'
+        ? `hw|${app.isOverridden ? 'o' : 's'}|${app.pattern !== 'solid' ? app.pattern : 'solid'}`
+        : id === 'nosePads'
+          ? `np|${config.frameFinish === 'metal' ? 'm' : 'a'}|${app.isOverridden ? 'o' : 's'}`
+          : key;
+    const list = buckets.get(slotKey) ?? [];
+    list.push(id);
+    buckets.set(slotKey, list);
+  }
+  const hasTip = Boolean(
+    config.templeTipColor ||
+      config.componentMaterials?.leftTempleTip ||
+      config.componentMaterials?.rightTempleTip
+  );
+  // Encode canonical partition of components sharing each material.
+  const groups = Array.from(buckets.values())
+    .map((ids) => ids.sort().join(','))
+    .sort()
+    .join(';');
+  const patternFlag = config.framePattern ?? 'solid';
+  return `${groups}|tip:${hasTip ? '1' : '0'}|fp:${patternFlag}`;
+}
+
+function defaultMaterialNameForComponent(
+  component: FrameComponentId,
+  appearance: ResolvedComponentAppearance,
+  isPrimaryFrameShared: boolean
+): string {
+  if (isPrimaryFrameShared) return `Frame_${appearance.finish}`;
+  switch (component) {
+    case 'hinges':
+      return appearance.isOverridden ? `Hinge_${appearance.finish}` : 'Hinge_Metal';
+    case 'decorations':
+      return appearance.isOverridden ? `Accent_${appearance.finish}` : 'Hinge_Metal';
+    case 'nosePads':
+      return appearance.isOverridden ? `NosePad_${appearance.finish}` : 'NosePad_Silicone';
+    case 'leftTemple':
+    case 'rightTemple':
+      return `FrameTemple_${appearance.finish}`;
+    case 'leftTempleTip':
+    case 'rightTempleTip':
+      return `FrameTip_${appearance.finish}`;
+    default:
+      return `FrameComp_${component}_${appearance.finish}`;
+  }
+}
+
+function applyAppearanceToPhysicalMaterial(
+  material: THREE.MeshPhysicalMaterial,
+  appearance: ResolvedComponentAppearance,
+  name: string,
+  textureCache: Map<string, GeneratedTextureBundle>,
+  options?: {
+    preserveColor?: boolean;
+    onTextureReady?: () => void;
+    disposeReplacedTextures?: Set<THREE.Texture>;
+  }
+): void {
+  const clear = appearance.transparency > 0.001;
+  const spec = textureSpecFromAppearance(appearance);
+  const texKey = patternTextureKey(spec);
+
+  // Track previous maps for safe disposal only after replacement.
+  const prevMap = material.map;
+  const prevRoughnessMap = material.roughnessMap;
+  const prevKey = material.userData.__lumenPatternKey as string | undefined;
+
+  let bundle = textureCache.get(texKey);
+  if (!bundle) {
+    bundle = createPatternTextureBundle(spec, {
+      targetMaterial: material,
+      onExtractedReady: options?.onTextureReady,
+    });
+    textureCache.set(texKey, bundle);
+  }
+
+  const nextMap = bundle.map ?? null;
+  const nextRoughnessMap = bundle.roughnessMap ?? null;
+
+  if (prevMap && prevMap !== nextMap && prevKey !== texKey) {
+    options?.disposeReplacedTextures?.add(prevMap);
+  }
+  if (prevRoughnessMap && prevRoughnessMap !== nextRoughnessMap && prevKey !== texKey) {
+    options?.disposeReplacedTextures?.add(prevRoughnessMap);
+  }
+
+  material.map = nextMap;
+  material.roughnessMap = nextRoughnessMap;
+  material.userData.__lumenPatternKey = texKey;
+
+  // When a multi-color albedo texture is bound, set base color to pure white
+  // so PBR multiplication does not double-tint or darken the pattern.
+  if (nextMap) {
+    material.color.set('#ffffff');
+  } else {
+    material.color.set(appearance.color);
+  }
+
+  material.metalness = THREE.MathUtils.clamp(appearance.metalness, 0, 1);
+  const targetRoughness = THREE.MathUtils.clamp(appearance.roughness, 0.02, 1);
+  material.roughness = nextRoughnessMap
+    ? THREE.MathUtils.clamp(targetRoughness / ROUGHNESS_MAP_NEUTRAL, 0.04, 1)
+    : targetRoughness;
+
+  material.clearcoat =
+    appearance.finish === 'gloss' ? 1 : appearance.finish === 'metal' ? 0.3 : 0.15;
+  material.clearcoatRoughness =
+    appearance.finish === 'gloss'
+      ? clear
+        ? 0.03
+        : 0.06
+      : appearance.finish === 'metal'
+        ? 0.26
+        : 0.58;
+  material.reflectivity = appearance.finish === 'matte' ? 0.45 : clear ? 0.86 : 0.78;
+  material.envMapIntensity =
+    appearance.finish === 'metal' ? 1.4 : clear ? 1.5 : nextMap ? 1.15 : 1.05;
+
+  // Crystal acetate / translucent silicone rendering.
+  material.transparent = clear;
+  material.opacity = clear ? frameOpacityForTransparency(appearance.transparency) : 1;
+  material.depthWrite = !clear;
+
+  material.name = name;
+  if (options?.preserveColor || Boolean(nextMap)) {
+    material.userData.__lumenPreserveColor = true;
+  } else {
+    delete material.userData.__lumenPreserveColor;
+  }
+  material.needsUpdate = true;
 }
 
 function createLensMaterial(config: ResolvedGlassesConfig, opacity: number): THREE.MeshPhysicalMaterial {
@@ -155,13 +294,16 @@ function createLensMaterial(config: ResolvedGlassesConfig, opacity: number): THR
   return material;
 }
 
-function createHingeMaterial(): THREE.MeshStandardMaterial {
-  const material = new THREE.MeshStandardMaterial({
+function createHingeMaterial(): THREE.MeshPhysicalMaterial {
+  const material = new THREE.MeshPhysicalMaterial({
     color: new THREE.Color('#c6cfd2'),
     metalness: 0.92,
     roughness: 0.24,
+    clearcoat: 0.25,
+    clearcoatRoughness: 0.24,
   });
   material.name = 'Hinge_Metal';
+  material.userData.__lumenPreserveColor = true;
   return material;
 }
 
@@ -178,6 +320,7 @@ function createNosePadMaterial(): THREE.MeshPhysicalMaterial {
     depthWrite: false,
   });
   material.name = 'NosePad_Silicone';
+  material.userData.__lumenPreserveColor = true;
   return material;
 }
 
@@ -208,6 +351,7 @@ function buildBridgeMesh(
   config: ResolvedGlassesConfig,
   lensCenterX: number,
   rimDepthMm: number,
+  uvTileMm: number,
   material: THREE.MeshPhysicalMaterial
 ): THREE.Mesh {
   const { frameShape, frameFinish, lensWidthMm, lensHeightMm, bridgeWidthMm, frameThicknessMm } =
@@ -261,6 +405,7 @@ function buildBridgeMesh(
       depthMm: rimDepthMm * 0.94,
       shape: frameShape,
       keyhole: isKeyhole,
+      uv: { offsetX: 0, offsetY: 0, tileSizeMm: uvTileMm },
     });
   } else {
     const isMetal = frameFinish === 'metal' || style === 'wire' || style === 'double';
@@ -302,7 +447,7 @@ function buildHingeAndTemple(
     frame: THREE.MeshPhysicalMaterial;
     temple: THREE.MeshPhysicalMaterial;
     tip?: THREE.MeshPhysicalMaterial;
-    hinge: THREE.MeshStandardMaterial;
+    hinge: THREE.MeshPhysicalMaterial;
   }
 ): {
   hingeGroup: THREE.Group;
@@ -317,9 +462,6 @@ function buildHingeAndTemple(
   const isWireTemple = templeFinish === 'metal';
   const isMetal = isWireTemple || config.frameFinish === 'metal';
 
-  // Hinge block starts inside/against the outer rim edge and extends behind
-  // the sculpted endpiece lug/wing so the rim, endpiece and hinge stay welded
-  // across pantoscopic tilt and face-form wrap.
   const blockHeight = isMetal ? 2.2 : 3.8;
   const blockDepth = isMetal ? 2.0 : Math.min(3.2, rimDepthMm * 0.78);
   const innerAnchorX = rimOuterWorldX - 0.9;
@@ -361,7 +503,6 @@ function buildHingeAndTemple(
   const templePivot = new THREE.Group();
   templePivot.name = `Temple_${side}`;
   templePivot.position.set(barrelX, hingeY, barrelZ);
-  // Wrap the arm gently inward toward the wearer's head.
   templePivot.rotation.y = sign * TEMPLE_WRAP_RADIANS;
 
   const hasTipSleeve = Boolean(materials.tip);
@@ -386,6 +527,8 @@ function buildHingeAndTemple(
 
   let templeTip: THREE.Mesh | undefined;
   if (materials.tip) {
+    const tipComponentId: FrameComponentId = side === 'Left' ? 'leftTempleTip' : 'rightTempleTip';
+    const tipApp = resolveComponentAppearance(config, tipComponentId);
     templeTip = new THREE.Mesh(
       buildTempleTipGeometry(
         config.templeLengthMm,
@@ -398,7 +541,7 @@ function buildHingeAndTemple(
       materials.tip
     );
     templeTip.name = `TempleTip_${side}`;
-    templeTip.renderOrder = config.templeTipTransparency > 0.001 ? 2 : 0;
+    templeTip.renderOrder = tipApp.transparency > 0.001 ? 2 : 0;
     templePivot.add(templeTip);
   }
 
@@ -416,7 +559,10 @@ function buildHingeAndTemple(
  * Builds a complete pair of glasses from configuration alone.
  * Front faces +Z, temples extend toward -Z, units are millimetres.
  */
-export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel {
+export function buildGlassesModel(
+  input: GlassesConfigInput = {},
+  options?: { onTextureReady?: () => void }
+): GlassesModel {
   const config = resolveGlassesConfig(input);
   const {
     frameShape,
@@ -428,8 +574,7 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
   } = config;
   const isMetal = frameFinish === 'metal';
 
-  const naturalWidthMm =
-    2 * lensWidthMm + bridgeWidthMm + 2 * frameThicknessMm;
+  const naturalWidthMm = 2 * lensWidthMm + bridgeWidthMm + 2 * frameThicknessMm;
   const frameScaleX = config.frameWidthMm / naturalWidthMm;
   const lensCenterX = bridgeWidthMm / 2 + lensWidthMm / 2;
   const rimDepthMm = isMetal
@@ -437,35 +582,91 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
     : THREE.MathUtils.clamp(frameThicknessMm * 0.85, 2.6, 5.8);
   const rimBevelMm = Math.min(0.48, rimDepthMm * 0.22);
   const lensOpacity = lensOpacityForTransparency(config.lensTransparency);
+  // Continuous front-frame UV tile roughly matching overall lens height + rim walls.
+  const uvTileMm = THREE.MathUtils.clamp(lensHeightMm + 2 * frameThicknessMm + 4, 36, 72);
 
   const unitRight = unitLensContour(frameShape, config.lensContour);
   const unitLeft = mirrorContour(unitRight);
   const innerRightMm = scaleContour(unitRight, lensWidthMm / 2, lensHeightMm / 2);
   const innerLeftMm = scaleContour(unitLeft, lensWidthMm / 2, lensHeightMm / 2);
 
-  const frameMaterial = createFrameMaterial(
-    config.frameColor,
-    config.frameFinish,
-    'Frame',
-    config.frameTransparency
+  // Material resolver with deduplication so identical appearances share a single
+  // material & embedded texture (default single-color frames stay at 3 materials).
+  const textureCache = new Map<string, GeneratedTextureBundle>();
+  const materialPool = new Map<string, THREE.MeshPhysicalMaterial>();
+
+  const primaryAnchor: FrameComponentId = (
+    ['leftRim', 'rightRim', 'bridge'] as const
+  ).find((id) => !config.componentMaterials?.[id]) ?? 'leftRim';
+  const primaryApp = resolveComponentAppearance(config, primaryAnchor);
+  const primaryFrameKey = appearanceMaterialSlotKey(primaryApp);
+  const frameMaterial = new THREE.MeshPhysicalMaterial();
+  applyAppearanceToPhysicalMaterial(
+    frameMaterial,
+    primaryApp,
+    `Frame_${primaryApp.finish}`,
+    textureCache,
+    {
+      preserveColor: Boolean(config.framePattern && config.framePattern !== 'solid'),
+      onTextureReady: options?.onTextureReady,
+    }
   );
-  const templeFinish = config.templeFinish ?? config.frameFinish;
-  const templeColor = config.templeColor ?? config.frameColor;
-  const sameTempleMaterial =
-    templeColor === config.frameColor && templeFinish === config.frameFinish;
-  const templeMaterial = sameTempleMaterial
-    ? frameMaterial
-    : createFrameMaterial(templeColor, templeFinish, 'FrameTemple');
-  const tipMaterial = config.templeTipColor
-    ? createFrameMaterial(
-        config.templeTipColor,
-        config.templeTipFinish ?? 'gloss',
-        'FrameTip',
-        config.templeTipTransparency
-      )
-    : undefined;
+  materialPool.set(primaryFrameKey, frameMaterial);
+
+  const getComponentMaterial = (
+    component: FrameComponentId
+  ): { material: THREE.MeshPhysicalMaterial; appearance: ResolvedComponentAppearance } => {
+    const appearance = resolveComponentAppearance(config, component);
+
+    // Hardware defaults keep their dedicated crisp materials when un-overridden.
+    if (
+      (component === 'hinges' || component === 'decorations') &&
+      !appearance.isOverridden
+    ) {
+      const hwKey = 'hardware::hinges';
+      let mat = materialPool.get(hwKey);
+      if (!mat) {
+        mat = createHingeMaterial();
+        materialPool.set(hwKey, mat);
+      }
+      return { material: mat, appearance };
+    }
+    if (component === 'nosePads' && isMetal && !appearance.isOverridden) {
+      const npKey = 'hardware::nosePads';
+      let mat = materialPool.get(npKey);
+      if (!mat) {
+        mat = createNosePadMaterial();
+        materialPool.set(npKey, mat);
+      }
+      return { material: mat, appearance };
+    }
+
+    const key = appearanceMaterialSlotKey(appearance);
+    const existing = materialPool.get(key);
+    if (existing) {
+      return { material: existing, appearance };
+    }
+
+    const isPrimary = key === primaryFrameKey;
+    const isNonPrimary =
+      component === 'leftTemple' ||
+      component === 'rightTemple' ||
+      component === 'leftTempleTip' ||
+      component === 'rightTempleTip' ||
+      component === 'hinges' ||
+      component === 'decorations' ||
+      appearance.isOverridden;
+    const name = defaultMaterialNameForComponent(component, appearance, isPrimary);
+    const mat = new THREE.MeshPhysicalMaterial();
+    applyAppearanceToPhysicalMaterial(mat, appearance, name, textureCache, {
+      preserveColor: isNonPrimary,
+      onTextureReady: options?.onTextureReady,
+    });
+    materialPool.set(key, mat);
+    return { material: mat, appearance };
+  };
+
   const lensMaterial = createLensMaterial(config, lensOpacity);
-  const hingeMaterial = createHingeMaterial();
 
   const group = new THREE.Group();
   group.name = 'LumenGlasses';
@@ -482,25 +683,28 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
   frontFrame.rotation.x = PANTOSCOPIC_TILT_RADIANS;
   group.add(frontFrame);
 
-  const isTranslucentFrame = config.frameTransparency > 0.001;
   const rims = {} as Record<GlassesSide, THREE.Mesh>;
   const lenses = {} as Record<GlassesSide, THREE.Mesh>;
 
   for (const { side, sign } of SIDES) {
     const contour = side === 'Right' ? innerRightMm : innerLeftMm;
     const eyeYaw = sign * FRONT_WRAP_RADIANS;
+    const rimCompId: FrameComponentId = side === 'Left' ? 'leftRim' : 'rightRim';
+    const { material: rimMat, appearance: rimApp } = getComponentMaterial(rimCompId);
 
     const rim = new THREE.Mesh(
       buildRimGeometry(contour, frameThicknessMm, rimDepthMm, {
         variableThickness: !isMetal,
         sideSign: sign,
+        uv: { offsetX: sign * lensCenterX, offsetY: 0, tileSizeMm: uvTileMm },
       }),
-      frameMaterial
+      rimMat
     );
     rim.name = `Rim_${side}`;
     rim.position.set(sign * lensCenterX, 0, 0);
     rim.rotation.y = eyeYaw;
-    rim.renderOrder = isTranslucentFrame ? 1 : 0;
+    rim.renderOrder = rimApp.transparency > 0.001 ? 1 : 0;
+    rim.visible = rimApp.visible;
     frontFrame.add(rim);
     rims[side] = rim;
 
@@ -513,7 +717,17 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
     lenses[side] = lens;
   }
 
-  const bridge = buildBridgeMesh(innerRightMm, config, lensCenterX, rimDepthMm, frameMaterial);
+  const { material: bridgeMaterial, appearance: bridgeApp } = getComponentMaterial('bridge');
+  const bridge = buildBridgeMesh(
+    innerRightMm,
+    config,
+    lensCenterX,
+    rimDepthMm,
+    uvTileMm,
+    bridgeMaterial
+  );
+  bridge.visible = bridgeApp.visible;
+  bridge.renderOrder = bridgeApp.transparency > 0.001 ? 1 : 0;
   frontFrame.add(bridge);
 
   // Pilot aviator / explicit double-bridge signature upper brow bar.
@@ -522,6 +736,7 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
     config.bridgeStyle === 'double' ||
     ((config.bridgeStyle === undefined || config.bridgeStyle === 'auto') && frameShape === 'aviator');
   if (hasDoubleBrowBar) {
+    const { material: browMat, appearance: browApp } = getComponentMaterial('browBar');
     const yBar = lensHeightMm * 0.44;
     const outerRightForBar = offsetContour(innerRightMm, frameThicknessMm);
     const innerTopX = boundaryXAtY(outerRightForBar, yBar, 'min');
@@ -539,14 +754,14 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
         radius: barRadius,
         zOffset: isMetal ? 0.3 : 0.15,
       }),
-      frameMaterial
+      browMat
     );
     browBar.name = 'BrowBar';
+    browBar.visible = browApp.visible;
+    browBar.renderOrder = browApp.transparency > 0.001 ? 1 : 0;
     frontFrame.add(browBar);
   }
 
-  // Same offset routine used for the rim geometry so endpieces and hinges
-  // anchor tightly onto the outer rim boundary.
   const outerRightMm = offsetContour(innerRightMm, frameThicknessMm);
 
   let hingeY = lensHeightMm * (config.hingeHeightRatio ?? HINGE_Y_FACTOR[frameShape]);
@@ -560,27 +775,19 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
     hingeY = 0;
   }
 
-  // Sculpted outer acetate wings / endpieces (Vesper Cat-Eye horns, Mercer
-  // wayfarer lugs, Atelier geometric lugs, minimal metal endpiece tabs).
   const hasWing = usesEndpieceWing(frameShape, frameFinish);
   const wingOverhangMm = hasWing ? endpieceOverhangMm(frameShape, frameFinish) : 0;
   const endpieces = hasWing ? ({} as Record<GlassesSide, THREE.Mesh>) : undefined;
+  const decorations: THREE.Mesh[] = [];
+  const { material: hingeMat, appearance: hingeApp } = getComponentMaterial('hinges');
+  const { material: decoMat, appearance: decoApp } = getComponentMaterial('decorations');
 
   if (hasWing && endpieces) {
     const sharedRivetGeo = normalizeUnitNormals(new THREE.CylinderGeometry(0.42, 0.42, 0.45, 10));
     const sharedPinGeo = normalizeUnitNormals(new THREE.BoxGeometry(3.8, 1.35, 0.65));
     for (const { side, sign } of SIDES) {
-      const wing = new THREE.Mesh(
-        buildEndpieceWingGeometry({
-          shape: frameShape,
-          sideSign: sign,
-          rimDepthMm,
-          frameThicknessMm,
-          isMetal,
-        }),
-        frameMaterial
-      );
-      wing.name = `Endpiece_${side}`;
+      const epId: FrameComponentId = side === 'Left' ? 'leftEndpiece' : 'rightEndpiece';
+      const { material: epMat, appearance: epApp } = getComponentMaterial(epId);
       const wingRelX =
         frameShape === 'rectangle' || frameShape === 'square'
           ? lensWidthMm / 2 + frameThicknessMm - 0.15
@@ -595,25 +802,41 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
             : frameShape === 'square'
               ? lensHeightMm * 0.2
               : hingeY;
+
+      const wing = new THREE.Mesh(
+        buildEndpieceWingGeometry({
+          shape: frameShape,
+          sideSign: sign,
+          rimDepthMm,
+          frameThicknessMm,
+          isMetal,
+          uv: { offsetX: wingX, offsetY: wingY, tileSizeMm: uvTileMm },
+        }),
+        epMat
+      );
+      wing.name = `Endpiece_${side}`;
       wing.position.set(wingX, wingY, wingZ);
       wing.rotation.y = sign * FRONT_WRAP_RADIANS;
-      wing.renderOrder = isTranslucentFrame ? 1 : 0;
+      wing.renderOrder = epApp.transparency > 0.001 ? 1 : 0;
+      wing.visible = epApp.visible;
       frontFrame.add(wing);
       endpieces[side] = wing;
 
-      // Embedded silver hinge core pin visible through crystal/translucent lugs.
+      // Embedded hinge core pin visible through crystal/translucent lugs.
       if (!isMetal && config.frameTransparency > 0.15) {
-        const corePin = new THREE.Mesh(sharedPinGeo, hingeMaterial);
+        const corePin = new THREE.Mesh(sharedPinGeo, decoMat);
         corePin.name = `HingePin_${side}`;
         corePin.position.set(wingX + sign * 1.15, hingeY, wingZ - 0.1);
         corePin.rotation.y = sign * FRONT_WRAP_RADIANS;
+        corePin.visible = decoApp.visible;
         frontFrame.add(corePin);
+        decorations.push(corePin);
       }
 
-      // Subtle dual silver rivet pins on acetate wayfarer/cat-eye lugs.
+      // Dual rivet pins on acetate wayfarer/cat-eye lugs.
       if (!isMetal && (frameShape === 'rectangle' || frameShape === 'cat-eye')) {
         for (const offset of [-0.95, 0.95]) {
-          const rivet = new THREE.Mesh(sharedRivetGeo, hingeMaterial);
+          const rivet = new THREE.Mesh(sharedRivetGeo, decoMat);
           rivet.rotation.x = Math.PI / 2;
           rivet.name = `Rivet_${side}_${offset < 0 ? 'A' : 'B'}`;
           rivet.position.set(
@@ -621,16 +844,20 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
             wingY + (frameShape === 'cat-eye' ? 5.2 : 1.4),
             wingZ + rimDepthMm / 2 + 0.06
           );
+          rivet.visible = decoApp.visible;
           frontFrame.add(rivet);
+          decorations.push(rivet);
         }
       }
     }
   }
 
-  // Adjustable clear silicone nose pads on delicate curved pad arms for metal frames.
+  // Nose pads (silicone on curved pad arms for metal frames, sculpted acetate otherwise).
   let nosePads: GlassesModelParts['nosePads'];
+  let integratedNosePads: GlassesModelParts['integratedNosePads'];
+  const { material: nosePadMat, appearance: nosePadApp } = getComponentMaterial('nosePads');
+
   if (isMetal) {
-    const padMaterial = createNosePadMaterial();
     const padGeometry = buildNosePadGeometry();
     nosePads = {} as NonNullable<GlassesModelParts['nosePads']>;
     const padAnchorY = lensHeightMm * 0.06;
@@ -642,39 +869,46 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
       const arm = new THREE.Mesh(buildNosePadArmGeometry(sign), frameMaterial);
       arm.name = `NosePadArm_${side}`;
       arm.position.set(sign * padAnchorX, padAnchorY, -rimDepthMm * 0.4);
+      arm.visible = nosePadApp.visible;
       frontFrame.add(arm);
 
-      const pad = new THREE.Mesh(padGeometry, padMaterial);
+      const pad = new THREE.Mesh(padGeometry, nosePadMat);
       pad.name = `NosePad_${side}`;
       pad.position.set(sign * (padAnchorX - 3.6), padAnchorY - 6.3, -rimDepthMm * 0.4 - 8.6);
       pad.rotation.y = sign * THREE.MathUtils.degToRad(58);
       pad.rotation.x = THREE.MathUtils.degToRad(14);
       pad.renderOrder = 3;
+      pad.visible = nosePadApp.visible;
       frontFrame.add(pad);
 
       nosePads[side] = { arm, pad };
     }
   } else {
-    // Sculpted integrated acetate nose pads molded smoothly onto the lower-inner
-    // nasal shoulders (reusing frameMaterial so default material count stays 3).
+    integratedNosePads = {} as NonNullable<GlassesModelParts['integratedNosePads']>;
     const padAnchorY = -lensHeightMm * 0.08;
     const padBoundaryRel =
       boundaryXAtY(innerRightMm, padAnchorY, 'min') ?? -lensWidthMm * 0.45;
     const padAnchorX = lensCenterX + padBoundaryRel - frameThicknessMm * 0.35;
     for (const { side, sign } of SIDES) {
       const molded = new THREE.Mesh(
-        buildIntegratedNosePadGeometry(sign, rimDepthMm),
-        frameMaterial
+        buildIntegratedNosePadGeometry(sign, rimDepthMm, {
+          offsetX: sign * padAnchorX,
+          offsetY: padAnchorY,
+          tileSizeMm: uvTileMm,
+        }),
+        nosePadMat
       );
       molded.name = `IntegratedNosePad_${side}`;
       molded.position.set(sign * padAnchorX, padAnchorY, -rimDepthMm * 0.32);
       molded.rotation.z = sign * THREE.MathUtils.degToRad(14);
       molded.rotation.y = sign * THREE.MathUtils.degToRad(16);
+      molded.visible = nosePadApp.visible;
+      molded.renderOrder = nosePadApp.transparency > 0.001 ? 1 : 0;
       frontFrame.add(molded);
+      integratedNosePads[side] = molded;
     }
   }
 
-  // Hinge Z follows both the pantoscopic tilt at hingeY and the outer-rim wrap pullback.
   const hingeWrapZ = -outerBoundaryRel * Math.sin(FRONT_WRAP_RADIANS);
   const hingeTiltZ = hingeY * Math.sin(PANTOSCOPIC_TILT_RADIANS);
   const hingeZOffset = hingeWrapZ + hingeTiltZ;
@@ -685,6 +919,14 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
   const temples = {} as GlassesModelParts['temples'];
 
   for (const { side, sign } of SIDES) {
+    const templeCompId: FrameComponentId = side === 'Left' ? 'leftTemple' : 'rightTemple';
+    const tipCompId: FrameComponentId = side === 'Left' ? 'leftTempleTip' : 'rightTempleTip';
+    const { material: templeMat, appearance: templeApp } = getComponentMaterial(templeCompId);
+    const hasTip = Boolean(
+      config.templeTipColor || config.componentMaterials?.[tipCompId]
+    );
+    const tipResolved = hasTip ? getComponentMaterial(tipCompId) : undefined;
+
     const built = buildHingeAndTemple(
       side,
       sign,
@@ -698,11 +940,16 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
       },
       {
         frame: frameMaterial,
-        temple: templeMaterial,
-        ...(tipMaterial ? { tip: tipMaterial } : {}),
-        hinge: hingeMaterial,
+        temple: templeMat,
+        ...(tipResolved ? { tip: tipResolved.material } : {}),
+        hinge: hingeMat,
       }
     );
+    built.hingeGroup.visible = hingeApp.visible;
+    built.templeArm.visible = templeApp.visible;
+    if (built.templeTip && tipResolved) {
+      built.templeTip.visible = tipResolved.appearance.visible;
+    }
     group.add(built.hingeGroup);
     group.add(built.templePivot);
     hinges[side] = {
@@ -742,19 +989,21 @@ export function buildGlassesModel(input: GlassesConfigInput = {}): GlassesModel 
       hinges,
       temples,
       ...(nosePads ? { nosePads } : {}),
+      ...(integratedNosePads ? { integratedNosePads } : {}),
+      ...(decorations.length > 0 ? { decorations } : {}),
     },
     dispose,
   };
 }
 
 /**
- * Updates colour/finish/lens appearance in place without rebuilding geometry.
- * Geometry fields in `input` must match the existing model; callers should
- * rebuild with `buildGlassesModel` when dimensions or shape change.
+ * Updates colour, patterns, textures, PBR parameters, finish, lens appearance
+ * and component visibility in place without rebuilding geometry.
  */
 export function applyGlassesAppearance(
   model: GlassesModel,
-  input: GlassesConfigInput
+  input: GlassesConfigInput,
+  options?: { onTextureReady?: () => void }
 ): GlassesModel {
   const current = model.config;
   const next = resolveGlassesConfig({
@@ -790,38 +1039,89 @@ export function applyGlassesAppearance(
     throw new Error('applyGlassesAppearance requires matching geometry; rebuild the model instead.');
   }
 
-  const frameMaterial = model.parts.bridge.material as THREE.MeshPhysicalMaterial;
-  const finish: FrameFinish = next.frameFinish;
-  configureFrameMaterial(
-    frameMaterial,
-    next.frameColor,
-    finish,
-    next.frameTransparency,
-    `Frame_${finish}`
-  );
+  const textureCache = new Map<string, GeneratedTextureBundle>();
+  const disposeCandidates = new Set<THREE.Texture>();
+  const updatedMaterials = new Set<THREE.Material>();
 
-  const templeMaterial = model.parts.temples.Left.arm.material as THREE.MeshPhysicalMaterial;
-  if (templeMaterial !== frameMaterial) {
-    const tFinish: FrameFinish = next.templeFinish ?? finish;
-    configureFrameMaterial(
-      templeMaterial,
-      next.templeColor ?? next.frameColor,
-      tFinish,
-      0,
-      `FrameTemple_${tFinish}`
-    );
+  const updateMeshComponent = (
+    mesh: THREE.Mesh | undefined,
+    component: FrameComponentId,
+    isPrimary = false
+  ) => {
+    if (!mesh) return;
+    const appearance = resolveComponentAppearance(next, component);
+    mesh.visible = appearance.visible;
+    const mat = mesh.material as THREE.MeshPhysicalMaterial;
+    if (!mat || updatedMaterials.has(mat)) return;
+    updatedMaterials.add(mat);
+    const preserve =
+      !isPrimary || Boolean(next.framePattern && next.framePattern !== 'solid');
+    const name = defaultMaterialNameForComponent(component, appearance, isPrimary);
+    applyAppearanceToPhysicalMaterial(mat, appearance, name, textureCache, {
+      preserveColor: preserve,
+      onTextureReady: options?.onTextureReady,
+      disposeReplacedTextures: disposeCandidates,
+    });
+    mesh.renderOrder = appearance.transparency > 0.001 ? 1 : 0;
+  };
+
+  // Update primary anchor first so shared primary frame material name stays Frame_*.
+  const primaryAnchor: FrameComponentId = (
+    ['leftRim', 'rightRim', 'bridge'] as const
+  ).find((id) => !next.componentMaterials?.[id]) ?? 'leftRim';
+  updateMeshComponent(model.parts.rims.Left, 'leftRim', primaryAnchor === 'leftRim');
+  updateMeshComponent(model.parts.rims.Right, 'rightRim', primaryAnchor === 'rightRim');
+  updateMeshComponent(model.parts.bridge, 'bridge', primaryAnchor === 'bridge');
+  updateMeshComponent(model.parts.browBar, 'browBar', false);
+  updateMeshComponent(model.parts.endpieces?.Left, 'leftEndpiece', false);
+  updateMeshComponent(model.parts.endpieces?.Right, 'rightEndpiece', false);
+
+  const noseApp = resolveComponentAppearance(next, 'nosePads');
+  if (model.parts.nosePads) {
+    model.parts.nosePads.Left.arm.visible = noseApp.visible;
+    model.parts.nosePads.Right.arm.visible = noseApp.visible;
+    updateMeshComponent(model.parts.nosePads.Left.pad, 'nosePads', false);
+    model.parts.nosePads.Right.pad.visible = noseApp.visible;
+  }
+  if (model.parts.integratedNosePads) {
+    updateMeshComponent(model.parts.integratedNosePads.Left, 'nosePads', false);
+    updateMeshComponent(model.parts.integratedNosePads.Right, 'nosePads', false);
   }
 
-  const tipMesh = model.parts.temples.Left.tip ?? model.parts.temples.Right.tip;
-  if (tipMesh && next.templeTipColor) {
-    const tipFinish: FrameFinish = next.templeTipFinish ?? 'gloss';
-    configureFrameMaterial(
-      tipMesh.material as THREE.MeshPhysicalMaterial,
-      next.templeTipColor,
-      tipFinish,
-      next.templeTipTransparency,
-      `FrameTip_${tipFinish}`
-    );
+  const hingeApp = resolveComponentAppearance(next, 'hinges');
+  model.parts.hinges.Left.group.visible = hingeApp.visible;
+  model.parts.hinges.Right.group.visible = hingeApp.visible;
+  updateMeshComponent(model.parts.hinges.Left.block, 'hinges', false);
+  updateMeshComponent(model.parts.hinges.Left.barrel, 'hinges', false);
+  updateMeshComponent(model.parts.hinges.Right.block, 'hinges', false);
+  updateMeshComponent(model.parts.hinges.Right.barrel, 'hinges', false);
+
+  if (model.parts.decorations?.length) {
+    const decoApp = resolveComponentAppearance(next, 'decorations');
+    for (const deco of model.parts.decorations) {
+      deco.visible = decoApp.visible;
+      updateMeshComponent(deco, 'decorations', false);
+    }
+  }
+
+  updateMeshComponent(model.parts.temples.Left.arm, 'leftTemple', false);
+  updateMeshComponent(model.parts.temples.Right.arm, 'rightTemple', false);
+  updateMeshComponent(model.parts.temples.Left.tip, 'leftTempleTip', false);
+  updateMeshComponent(model.parts.temples.Right.tip, 'rightTempleTip', false);
+
+  // Dispose replaced textures only if no active material still references them.
+  const activeTextures = new Set<THREE.Texture>();
+  model.group.traverse((obj) => {
+    const m = (obj as THREE.Mesh).material as THREE.MeshPhysicalMaterial | undefined;
+    if (!m) return;
+    if (m.map) activeTextures.add(m.map);
+    if (m.roughnessMap) activeTextures.add(m.roughnessMap);
+    if (m.normalMap) activeTextures.add(m.normalMap);
+    if (m.metalnessMap) activeTextures.add(m.metalnessMap);
+    if (m.alphaMap) activeTextures.add(m.alphaMap);
+  });
+  for (const tex of disposeCandidates) {
+    if (!activeTextures.has(tex)) tex.dispose();
   }
 
   const lensOpacity = lensOpacityForTransparency(next.lensTransparency);
@@ -842,11 +1142,12 @@ export function applyGlassesAppearance(
 
 /**
  * Releases every geometry, material and texture owned by a generated model.
- * Safe to call multiple times; shared materials are disposed once.
+ * Safe to call multiple times; shared materials and textures are disposed once.
  */
 export function disposeGlassesModel(root: THREE.Object3D): void {
   const geometries = new Set<THREE.BufferGeometry>();
   const materials = new Set<THREE.Material>();
+  const textures = new Set<THREE.Texture>();
 
   root.traverse((object) => {
     const withGeometry = object as THREE.Object3D & { geometry?: THREE.BufferGeometry };
@@ -866,10 +1167,15 @@ export function disposeGlassesModel(root: THREE.Object3D): void {
       map?: THREE.Texture | null;
       normalMap?: THREE.Texture | null;
       roughnessMap?: THREE.Texture | null;
+      metalnessMap?: THREE.Texture | null;
+      alphaMap?: THREE.Texture | null;
     };
-    mat.map?.dispose();
-    mat.normalMap?.dispose();
-    mat.roughnessMap?.dispose();
+    if (mat.map) textures.add(mat.map);
+    if (mat.normalMap) textures.add(mat.normalMap);
+    if (mat.roughnessMap) textures.add(mat.roughnessMap);
+    if (mat.metalnessMap) textures.add(mat.metalnessMap);
+    if (mat.alphaMap) textures.add(mat.alphaMap);
     material.dispose();
   }
+  for (const tex of textures) tex.dispose();
 }
